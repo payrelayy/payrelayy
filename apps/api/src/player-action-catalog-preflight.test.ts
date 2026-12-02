@@ -6,6 +6,7 @@ import {
   PLAYER_ACTION_CBE_BIRR_CATALOG_PREFLIGHT_SQL,
   PLAYER_ACTION_CATALOG_PREFLIGHT_SQL,
   PLAYER_ACTION_RECEIVER_SMS_CATALOG_PREFLIGHT_SQL,
+  PLAYER_ACTION_REFERRAL_HANDOFF_CATALOG_PREFLIGHT_SQL,
   playerActionCatalogPreflightPassed,
 } from './player-action-catalog-preflight.js';
 
@@ -188,6 +189,34 @@ describe('Player-ID action catalog preflight', () => {
     expect(PLAYER_ACTION_CATALOG_PREFLIGHT_SQL).not.toContain(
       'app.capture_telegram_routine_telebirr_untrusted_proof',
     );
+  });
+
+  it('accepts only all four referral grants or none during the staged API handoff', async () => {
+    const sql = PLAYER_ACTION_REFERRAL_HANDOFF_CATALOG_PREFLIGHT_SQL;
+    expect(sql).toContain('count(*) in (31,35)');
+    expect(sql).toContain('count(*) filter (where routine.oid in (');
+    expect(sql).toContain('= 31');
+    expect(sql).toContain('select count(*) = 35 and pg_catalog.bool_and(');
+    expect(sql).toContain('app.capture_telegram_referral(uuid,text)');
+    expect(sql).toContain('app.request_telegram_referral_payout(uuid,text)');
+    const queries: string[] = [];
+    await expect(
+      playerActionCatalogPreflightPassed(
+        {
+          async query(query) {
+            queries.push(query);
+            return { rows: [passingRow] };
+          },
+        },
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+      ),
+    ).resolves.toBe(true);
+    expect(queries).toEqual([sql]);
   });
 
   it('requires the exact private candidate RPC only when the staging route is selected', async () => {

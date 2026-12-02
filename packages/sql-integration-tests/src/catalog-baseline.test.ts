@@ -279,6 +279,8 @@ const ownerBusinessAnalyticsMigrationName = '20261127000041_owner_business_analy
 const ownerUserDirectoryAttributionMigrationName =
   '20261127005036_owner_user_directory_attribution.sql';
 const referralRewardsMigrationName = '20261202134445_referral_rewards.sql';
+const referralRuntimeHandoffRevokeMigrationName =
+  '20261202172516_referral_runtime_handoff_revoke.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -807,7 +809,8 @@ describe('disposable SQL migration baseline', () => {
         name !== platformPlayDestinationsMigrationName &&
         name !== ownerBusinessAnalyticsMigrationName &&
         name !== ownerUserDirectoryAttributionMigrationName &&
-        name !== referralRewardsMigrationName,
+        name !== referralRewardsMigrationName &&
+        name !== referralRuntimeHandoffRevokeMigrationName,
     );
     const appliedRows = await client.query<{ readonly filename: string }>(`
       select filename
@@ -10797,6 +10800,7 @@ describe('production deposit policy cutovers', () => {
       ownerBusinessAnalyticsMigrationName,
       ownerUserDirectoryAttributionMigrationName,
       referralRewardsMigrationName,
+      referralRuntimeHandoffRevokeMigrationName,
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),

@@ -1531,6 +1531,141 @@ describe('Owner-control HTTP boundary', () => {
     }
   });
 
+  it('keeps referral reward controls behind the Owner session and exact mutation headers', async () => {
+    const calls: unknown[] = [];
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
+      fetch: verifiedAuthFetch(),
+      runtime: runtime({
+        referrals: {
+          dashboard: async (actor) => {
+            calls.push(['dashboard', actor]);
+            return {
+              enabled: true,
+              rewardMinor: '1000',
+              minimumFirstDepositMinor: '2500',
+              minimumPayoutMinor: '2500',
+              version: '1',
+              invitedCount: 3,
+              qualifiedCount: 2,
+              pendingCount: 1,
+              pendingMinor: '3000',
+              requests: [
+                {
+                  id: pilotRevisionId,
+                  telegramId: '123456789',
+                  amountMinor: '3000',
+                  playerId: '32584710',
+                  requestedAt: '2026-12-02T10:00:00.000Z',
+                },
+              ],
+            };
+          },
+          setReward: async (actor, amount) => {
+            calls.push(['set', actor, amount]);
+            return { rewardMinor: amount, version: '2' };
+          },
+          setEnabled: async (actor, enabled) => {
+            calls.push(['enabled', actor, enabled]);
+            return { enabled, version: '3' };
+          },
+          decide: async (actor, id, decision) => {
+            calls.push(['decide', actor, id, decision]);
+            return { id, status: decision };
+          },
+        },
+      }),
+    });
+    const mutationHeaders = {
+      authorization: `Bearer ${bearer}`,
+      'content-type': 'application/json',
+      origin: 'http://127.0.0.1:3002',
+      'x-fetanagent-owner-csrf': 'owner-referrals-v1',
+      'x-idempotency-key': pilotRequestId,
+    };
+    try {
+      expect((await app.inject({ method: 'GET', url: '/v1/owner/referrals' })).statusCode).toBe(
+        403,
+      );
+      const dashboard = await app.inject({
+        method: 'GET',
+        url: '/v1/owner/referrals',
+        headers: { authorization: `Bearer ${bearer}` },
+      });
+      expect(dashboard.statusCode).toBe(200);
+      expect(dashboard.headers['cache-control']).toContain('no-store');
+      expect(dashboard.json().requests[0].playerId).toBe('32584710');
+
+      const rewardUrl = '/v1/owner/referrals/reward';
+      const rewardPayload = { rewardMinor: '1200', requestId: pilotRequestId };
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: rewardUrl,
+            headers: { ...mutationHeaders, 'x-fetanagent-owner-csrf': 'wrong' },
+            payload: rewardPayload,
+          })
+        ).statusCode,
+      ).toBe(400);
+      const changed = await app.inject({
+        method: 'POST',
+        url: rewardUrl,
+        headers: mutationHeaders,
+        payload: rewardPayload,
+      });
+      expect(changed.statusCode).toBe(200);
+      expect(changed.json().rewardMinor).toBe('1200');
+
+      const enabledUrl = '/v1/owner/referrals/enabled';
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: enabledUrl,
+            headers: { ...mutationHeaders, 'x-fetanagent-owner-csrf': 'wrong' },
+            payload: { enabled: false, requestId: pilotRequestId },
+          })
+        ).statusCode,
+      ).toBe(400);
+      const disabled = await app.inject({
+        method: 'POST',
+        url: enabledUrl,
+        headers: mutationHeaders,
+        payload: { enabled: false, requestId: pilotRequestId },
+      });
+      expect(disabled.statusCode).toBe(200);
+      expect(disabled.json()).toEqual({ enabled: false, version: '3' });
+
+      const decisionUrl = `/v1/owner/referrals/${pilotRevisionId}/decision`;
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: decisionUrl,
+            headers: mutationHeaders,
+            payload: { decision: 'paid', decisionConfirmed: false, requestId: pilotRequestId },
+          })
+        ).statusCode,
+      ).toBe(400);
+      const decided = await app.inject({
+        method: 'POST',
+        url: decisionUrl,
+        headers: mutationHeaders,
+        payload: { decision: 'rejected', decisionConfirmed: true, requestId: pilotRequestId },
+      });
+      expect(decided.statusCode).toBe(200);
+      expect(decided.json()).toEqual({ id: pilotRevisionId, status: 'rejected' });
+      expect(calls).toEqual([
+        ['dashboard', authUserId],
+        ['set', authUserId, '1200'],
+        ['enabled', authUserId, false],
+        ['decide', authUserId, pilotRevisionId, 'rejected'],
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('registers support configuration with verified Owner identity and no-store public projection', async () => {
     const baseline = { telegramUsername: null, revision: 0, updatedAt: null };
     const calls: unknown[] = [];

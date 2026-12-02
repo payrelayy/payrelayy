@@ -34,10 +34,15 @@ import { PostgresOwnerRoutineTelebirrReceipt } from './owner-routine-telebirr-re
 import { PostgresOwnerTelebirrShadowVerificationStatus } from './owner-telebirr-shadow-verification-status.js';
 import { PostgresOwnerBrowserSessions } from './owner-browser-session.js';
 import { PostgresOwnerBusinessAnalytics } from './owner-business-analytics.js';
+import { PostgresOwnerReferrals } from './owner-referrals.js';
 
 export interface OwnerControlPostgresRuntime {
   readonly browserSessions: Pick<PostgresOwnerBrowserSessions, 'run'>;
   readonly businessAnalytics?: Pick<PostgresOwnerBusinessAnalytics, 'metrics' | 'listUsers'>;
+  readonly referrals?: Pick<
+    PostgresOwnerReferrals,
+    'dashboard' | 'setReward' | 'setEnabled' | 'decide'
+  >;
   readonly assessments: Pick<PostgresOwnerDryRunFixtureAssessments, 'assess' | 'list' | 'review'>;
   readonly companionDevicePairing?: Pick<PostgresOwnerCompanionDevicePairing, 'issue'> | undefined;
   readonly companionConnection?: Pick<PostgresOwnerCompanionConnection, 'status'> | undefined;
@@ -477,6 +482,10 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
         + (to_regprocedure('app.get_owner_system_overview(uuid)') is not null)::integer
         + (to_regprocedure('app.get_owner_business_metrics(uuid)') is not null)::integer
         + (to_regprocedure('app.list_owner_telegram_users(uuid,text,integer,integer)') is not null)::integer
+        + (to_regprocedure('app.get_owner_referral_dashboard(uuid)') is not null)::integer
+        + (to_regprocedure('app.set_owner_referral_reward(uuid,bigint)') is not null)::integer
+        + (to_regprocedure('app.set_owner_referral_enabled(uuid,boolean)') is not null)::integer
+        + (to_regprocedure('app.decide_owner_referral_payout(uuid,uuid,text,boolean)') is not null)::integer
         + (to_regprocedure('app.decide_owner_manual_payment_case(uuid,uuid,text,text)') is not null)::integer
         + (to_regprocedure('app.complete_owner_manual_payment_case(uuid,uuid,uuid,bigint,uuid,boolean,boolean)') is not null)::integer
         + (to_regprocedure('app.list_owner_submitted_payments(uuid,text,integer,integer)') is not null)::integer
@@ -586,6 +595,10 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
           ,coalesce(to_regprocedure('app.get_owner_system_overview(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.get_owner_business_metrics(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.list_owner_telegram_users(uuid,text,integer,integer)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.get_owner_referral_dashboard(uuid)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.set_owner_referral_reward(uuid,bigint)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.set_owner_referral_enabled(uuid,boolean)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.decide_owner_referral_payout(uuid,uuid,text,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.decide_owner_manual_payment_case(uuid,uuid,text,text)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.complete_owner_manual_payment_case(uuid,uuid,uuid,bigint,uuid,boolean,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.list_owner_submitted_payments(uuid,text,integer,integer)')::oid, 0::oid)
@@ -721,6 +734,9 @@ export async function createOwnerControlPostgresRuntime(
 
   let closed = false;
   return {
+    referrals: new PostgresOwnerReferrals({
+      query: async (sql, values) => pool.query(sql, [...values]),
+    }),
     businessAnalytics: new PostgresOwnerBusinessAnalytics({
       query: async (sql, values) => pool.query(sql, [...values]),
     }),

@@ -27,6 +27,37 @@ const config = {
 };
 
 describe('Telegram private-action bot client', () => {
+  it('requires referral availability in the overview and accepts a paused payout', async () => {
+    const overview = {
+      version: 1,
+      outcome: 'referral_overview',
+      enabled: false,
+      code: 'a'.repeat(32),
+      rewardMinor: '1000',
+      minimumFirstDepositMinor: '2500',
+      minimumPayoutMinor: '2500',
+      invitedCount: 0,
+      qualifiedCount: 0,
+      earnedMinor: '0',
+      availableMinor: '0',
+      pendingMinor: '0',
+      pendingPlayerId: null,
+      latestPayoutStatus: null,
+    };
+    const deliver = (result: unknown) =>
+      deliverTelegramPrivateAction(action, config, {
+        fetch: async () => ({ status: 200, json: async () => result }),
+      });
+    await expect(deliver(overview)).resolves.toEqual(overview);
+    const { enabled: _enabled, ...invalid } = overview;
+    await expect(deliver(invalid)).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+    await expect(
+      deliver({ version: 1, outcome: 'referral_payout_preview', status: 'paused' }),
+    ).resolves.toMatchObject({ status: 'paused' });
+    await expect(
+      deliver({ version: 1, outcome: 'referral_payout_request', status: 'paused' }),
+    ).resolves.toMatchObject({ status: 'paused' });
+  });
   it('accepts only bounded screenshot correction indexes', async () => {
     const probe: TelegramPrivateActionEnvelope = {
       version: 1,

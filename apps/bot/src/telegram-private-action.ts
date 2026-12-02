@@ -266,10 +266,34 @@ export function isTelegramSavedPlayerChangeCommand(
 export function reduceTelegramRootMenuAction(
   metadata: TelegramRootMenuMetadata,
 ): TelegramPrivateActionEnvelope | undefined {
-  if (metadata.command !== '/start' && metadata.command !== '/menu') return undefined;
-
+  const referral = /^\/start r_([0-9a-f]{32})$/u.exec(metadata.command ?? '');
+  if (metadata.command !== '/start' && metadata.command !== '/menu' && !referral) return undefined;
   const identity = toTelegramPrivateActionIdentity(metadata);
-  return identity ? { ...identity, kind: 'root_menu' } : undefined;
+  if (!identity) return undefined;
+  if (metadata.command === '/start' || metadata.command === '/menu')
+    return { ...identity, kind: 'root_menu' };
+  return referral?.[1] ? { ...identity, kind: 'root_menu', referralCode: referral[1] } : undefined;
+}
+
+export function reduceTelegramReferralCommandAction(
+  metadata: TelegramRootMenuMetadata,
+): TelegramPrivateActionEnvelope | undefined {
+  if (metadata.command !== '/invite') return undefined;
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity ? { ...identity, kind: 'referral_overview_command' } : undefined;
+}
+
+export function reduceTelegramReferralCallbackAction(
+  metadata: TelegramPlayerRegistrationCallbackMetadata,
+): TelegramPrivateActionEnvelope | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  if (!identity || typeof metadata.callbackData !== 'string') return undefined;
+  if (metadata.callbackData === 'rwp1.preview')
+    return { ...identity, kind: 'referral_payout_preview_command' };
+  const confirmation = /^rwp1\.confirm\.([0-9a-f]{32})$/u.exec(metadata.callbackData);
+  return confirmation?.[1]
+    ? { ...identity, kind: 'referral_payout_confirm_command', confirmationToken: confirmation[1] }
+    : undefined;
 }
 
 /**

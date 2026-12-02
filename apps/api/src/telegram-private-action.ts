@@ -102,6 +102,8 @@ const ROOT_MENU_KEYS = new Set([
   'privateChatId',
   'preferredLocale',
 ]);
+const REFERRAL_ROOT_KEYS = new Set([...ROOT_MENU_KEYS, 'referralCode']);
+const REFERRAL_CONFIRM_KEYS = new Set([...ROOT_MENU_KEYS, 'confirmationToken']);
 const COMBINED_DESTINATION_KEYS = new Set([...ROOT_MENU_KEYS, 'providerCodes']);
 const SAVED_PROOF_KEYS = new Set([...ROOT_MENU_KEYS, 'transactionReference']);
 const SAVED_RECEIVER_SMS_PROOF_KEYS = new Set([
@@ -463,9 +465,32 @@ export function parseTelegramPrivateActionEnvelope(
         telegramMessageId: parsed.telegramMessageId as number | null,
       };
     case 'root_menu': {
+      if (!hasOnlyKeys(parsed, REFERRAL_ROOT_KEYS)) return undefined;
+      const identity = parseActionIdentity(parsed);
+      if (!identity) return undefined;
+      if (parsed.referralCode === undefined) return { ...identity, kind: 'root_menu' };
+      return typeof parsed.referralCode === 'string' && /^[0-9a-f]{32}$/u.test(parsed.referralCode)
+        ? { ...identity, kind: 'root_menu', referralCode: parsed.referralCode }
+        : undefined;
+    }
+    case 'referral_overview_command':
+    case 'referral_payout_preview_command': {
       if (!hasOnlyKeys(parsed, ROOT_MENU_KEYS)) return undefined;
       const identity = parseActionIdentity(parsed);
-      return identity ? { ...identity, kind: 'root_menu' } : undefined;
+      return identity ? { ...identity, kind: parsed.kind } : undefined;
+    }
+    case 'referral_payout_confirm_command': {
+      if (!hasOnlyKeys(parsed, REFERRAL_CONFIRM_KEYS)) return undefined;
+      const identity = parseActionIdentity(parsed);
+      return identity &&
+        typeof parsed.confirmationToken === 'string' &&
+        /^[0-9a-f]{32}$/u.test(parsed.confirmationToken)
+        ? {
+            ...identity,
+            kind: 'referral_payout_confirm_command',
+            confirmationToken: parsed.confirmationToken,
+          }
+        : undefined;
     }
     case 'saved_telebirr_destination_command': {
       if (!hasOnlyKeys(parsed, ROOT_MENU_KEYS)) return undefined;

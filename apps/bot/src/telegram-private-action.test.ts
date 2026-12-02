@@ -26,6 +26,8 @@ import {
   reduceTelegramStandalonePlayerIdSubmission,
   reduceTelegramPlayerRegistrationCallbackAction,
   reduceTelegramRootMenuAction,
+  reduceTelegramReferralCommandAction,
+  reduceTelegramReferralCallbackAction,
   reduceTelegramSavedTelebirrDestinationAction,
   reduceTelegramSavedCombinedDestinationAction,
   reduceTelegramSavedCbeSmsMediaSubmission,
@@ -80,6 +82,40 @@ const priorPaymentPrompt = [
 ].join('\n');
 
 describe('private Telegram action reducers', () => {
+  it('accepts exact referral deep links and payout callbacks only from the private chat', () => {
+    const code = 'a'.repeat(32);
+    expect(
+      reduceTelegramRootMenuAction({ ...privateMetadata, command: '/start r_' + code }),
+    ).toMatchObject({ kind: 'root_menu', referralCode: code });
+    expect(
+      reduceTelegramRootMenuAction({ ...privateMetadata, command: '/start r_' + code + 'x' }),
+    ).toBeUndefined();
+    expect(
+      reduceTelegramReferralCommandAction({ ...privateMetadata, command: '/invite' }),
+    ).toMatchObject({ kind: 'referral_overview_command' });
+    expect(
+      reduceTelegramReferralCallbackAction({ ...privateMetadata, callbackData: 'rwp1.preview' }),
+    ).toMatchObject({ kind: 'referral_payout_preview_command' });
+    expect(
+      reduceTelegramReferralCallbackAction({
+        ...privateMetadata,
+        callbackData: 'rwp1.confirm.' + code,
+      }),
+    ).toMatchObject({ kind: 'referral_payout_confirm_command', confirmationToken: code });
+    expect(
+      reduceTelegramReferralCallbackAction({
+        ...privateMetadata,
+        callbackData: 'rwp1.confirm.' + code.slice(1),
+      }),
+    ).toBeUndefined();
+    expect(
+      reduceTelegramReferralCommandAction({
+        ...privateMetadata,
+        chat: { id: 123456789, type: 'group' },
+        command: '/invite',
+      }),
+    ).toBeUndefined();
+  });
   it('requests only enabled methods and recognizes the exact combined Owner-configured card', () => {
     expect(
       reduceTelegramSavedCombinedDestinationAction(privateMetadata, {

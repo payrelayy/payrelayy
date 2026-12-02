@@ -51,6 +51,7 @@ import { registerPrivateLiveExecutionActivationEpochSqlTests } from './private-l
 import { registerPrivateLiveTelebirrProofLineageSqlTests } from './private-live-telebirr-proof-lineage.suite.js';
 import { registerPublicTelegramActionOnboardingSqlTests } from './public-telegram-action-onboarding.suite.js';
 import { registerTelegramSavedPlayerSelectionSqlTests } from './telegram-saved-player-selection.suite.js';
+import { registerReferralRewardsSqlTests } from './referral-rewards.suite.js';
 import { registerTelegramPlayerValidationRequestSqlTests } from './telegram-player-validation-requests.suite.js';
 import {
   registerFastPlayerValidationSupersessionSqlTests,
@@ -277,6 +278,7 @@ const platformPlayDestinationsMigrationName = '20261124133235_platform_play_dest
 const ownerBusinessAnalyticsMigrationName = '20261127000041_owner_business_analytics.sql';
 const ownerUserDirectoryAttributionMigrationName =
   '20261127005036_owner_user_directory_attribution.sql';
+const referralRewardsMigrationName = '20261202134445_referral_rewards.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -804,7 +806,8 @@ describe('disposable SQL migration baseline', () => {
         name !== receiverSmsFastSettlementMigrationName &&
         name !== platformPlayDestinationsMigrationName &&
         name !== ownerBusinessAnalyticsMigrationName &&
-        name !== ownerUserDirectoryAttributionMigrationName,
+        name !== ownerUserDirectoryAttributionMigrationName &&
+        name !== referralRewardsMigrationName,
     );
     const appliedRows = await client.query<{ readonly filename: string }>(`
       select filename
@@ -10793,6 +10796,7 @@ describe('production deposit policy cutovers', () => {
       platformPlayDestinationsMigrationName,
       ownerBusinessAnalyticsMigrationName,
       ownerUserDirectoryAttributionMigrationName,
+      referralRewardsMigrationName,
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),
@@ -11824,5 +11828,9 @@ describe('production deposit policy cutovers', () => {
         ssl: false,
         user: 'fetanagent_routine_deposit_broker_runtime',
       }),
+  );
+  registerReferralRewardsSqlTests(
+    () => postCutoverClient,
+    () => ownerAuthUserId,
   );
 });

@@ -129,6 +129,14 @@ export type TelegramPrivateActionEnvelope =
     }
   | (TelegramPrivateActionIdentity & {
       readonly kind: 'root_menu';
+      /** Opaque referral code from a Telegram /start deep link. */
+      readonly referralCode?: string;
+    })
+  | (TelegramPrivateActionIdentity & { readonly kind: 'referral_overview_command' })
+  | (TelegramPrivateActionIdentity & { readonly kind: 'referral_payout_preview_command' })
+  | (TelegramPrivateActionIdentity & {
+      readonly kind: 'referral_payout_confirm_command';
+      readonly confirmationToken: string;
     })
   | (TelegramPrivateActionIdentity & {
       readonly kind: 'save_player_selection_command';
@@ -335,6 +343,47 @@ export type TelegramPrivateActionResult =
       readonly outcome: 'menu';
       readonly callbackData: string;
       readonly selectedPlayerId: string | null;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'referral_overview';
+      readonly enabled: boolean;
+      readonly code: string;
+      readonly rewardMinor: string;
+      readonly minimumFirstDepositMinor: string;
+      readonly minimumPayoutMinor: string;
+      readonly invitedCount: number;
+      readonly qualifiedCount: number;
+      readonly earnedMinor: string;
+      readonly availableMinor: string;
+      readonly pendingMinor: string;
+      readonly pendingPlayerId: string | null;
+      readonly latestPayoutStatus: 'pending' | 'paid' | 'rejected' | null;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'referral_payout_preview';
+      readonly status: 'pending' | 'paused' | 'below_minimum' | 'player_missing';
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'referral_payout_preview';
+      readonly status: 'ready';
+      readonly amountMinor: string;
+      readonly playerId: string;
+      readonly confirmationToken: string;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'referral_payout_request';
+      readonly status: 'pending' | 'paid' | 'rejected';
+      readonly amountMinor: string;
+      readonly playerId: string;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'referral_payout_request';
+      readonly status: 'paused' | 'below_minimum' | 'player_missing' | 'changed';
     }
   | {
       readonly version: 1;
@@ -608,6 +657,8 @@ export function redactTelegramPrivateActionForLog(action: TelegramPrivateActionE
     preferredLocale: 'preferredLocale' in action ? action.preferredLocale : 'en',
     customerInputPresent:
       action.kind !== 'root_menu' &&
+      action.kind !== 'referral_overview_command' &&
+      action.kind !== 'referral_payout_preview_command' &&
       action.kind !== 'deposit_outcome_claim' &&
       action.kind !== 'deposit_outcome_complete' &&
       action.kind !== 'player_validation_outcome_claim' &&

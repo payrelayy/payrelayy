@@ -50,6 +50,86 @@ export function registerReferralRewardsSqlTests(
   getOwnerAuthUserId: () => string,
 ): void {
   describe('referral rewards', () => {
+    it('stops new captures and rewards while off without retroactively earning after reactivation', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await createPilotPrerequisites(client);
+        const inviterEvent = await inbound(client, telegramNumber(800000000000n));
+        const inviterCustomer = await customerForEvent(client, inviterEvent);
+        const snapshot = await asPlayer<{ result: { code: string; enabled: boolean } }>(
+          client,
+          'select app.get_telegram_referral_snapshot($1::uuid) as result',
+          [inviterEvent],
+        );
+        expect(snapshot[0]!.result.enabled).toBe(true);
+        const code = snapshot[0]!.result.code;
+        const firstEvent = await inbound(client, telegramNumber(900000000000n));
+        const first = await asPlayer<{ accepted: boolean }>(
+          client,
+          'select app.capture_telegram_referral($1::uuid,$2::text) as accepted',
+          [firstEvent, code],
+        );
+        expect(first[0]!.accepted).toBe(true);
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        try {
+          await client.query('select app.set_owner_referral_enabled($1::uuid,false)', [
+            getOwnerAuthUserId(),
+          ]);
+        } finally {
+          await client.query('reset session authorization');
+        }
+        const pausedSnapshot = await asPlayer<{ result: { enabled: boolean } }>(
+          client,
+          'select app.get_telegram_referral_snapshot($1::uuid) as result',
+          [inviterEvent],
+        );
+        expect(pausedSnapshot[0]!.result.enabled).toBe(false);
+        const secondEvent = await inbound(client, telegramNumber(900000000000n));
+        const blocked = await asPlayer<{ accepted: boolean }>(
+          client,
+          'select app.capture_telegram_referral($1::uuid,$2::text) as accepted',
+          [secondEvent, code],
+        );
+        expect(blocked[0]!.accepted).toBe(false);
+        const firstCustomer = await customerForEvent(client, firstEvent);
+        await client.query(
+          "select app.record_referral_first_deposit($1::uuid,'automatic',$2::uuid,2500,clock_timestamp())",
+          [firstCustomer, randomUUID()],
+        );
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        try {
+          await client.query('select app.set_owner_referral_enabled($1::uuid,true)', [
+            getOwnerAuthUserId(),
+          ]);
+        } finally {
+          await client.query('reset session authorization');
+        }
+        await client.query(
+          "select app.record_referral_first_deposit($1::uuid,'automatic',$2::uuid,2500,clock_timestamp())",
+          [firstCustomer, randomUUID()],
+        );
+        const accepted = await asPlayer<{ accepted: boolean }>(
+          client,
+          'select app.capture_telegram_referral($1::uuid,$2::text) as accepted',
+          [secondEvent, code],
+        );
+        expect(accepted[0]!.accepted).toBe(true);
+        await client.query(
+          "select app.record_referral_first_deposit($1::uuid,'automatic',$2::uuid,2500,clock_timestamp())",
+          [await customerForEvent(client, secondEvent), randomUUID()],
+        );
+        const earned = await client.query<{ count: string }>(
+          'select count(*)::text from app.referral_rewards where inviter_customer_id = $1::uuid',
+          [inviterCustomer],
+        );
+        expect(earned.rows[0]!.count).toBe('1');
+      } finally {
+        await client.query('rollback');
+        await client.query('reset session authorization');
+      }
+    });
+
     it('uses only the first confirmed deposit, snapshots future reward changes, and reserves manual payout once', async () => {
       const client = getClient();
       await client.query('begin');
@@ -211,6 +291,11 @@ export function registerReferralRewardsSqlTests(
         ).rows[0]!.id;
         await client.query('set session authorization fetanagent_owner_control_runtime');
         try {
+          const disabled = await client.query<{ result: { enabled: boolean } }>(
+            'select app.set_owner_referral_enabled($1::uuid,false) as result',
+            [getOwnerAuthUserId()],
+          );
+          expect(disabled.rows[0]!.result.enabled).toBe(false);
           const decided = await client.query<{ result: { status: string } }>(
             `select app.decide_owner_referral_payout(
               $1::uuid,$2::uuid,'rejected'::text,true) as result`,
@@ -225,6 +310,28 @@ export function registerReferralRewardsSqlTests(
           [inviterCustomer],
         );
         expect(balance.rows[0]!.available_minor).toBe('3400');
+        const paused = await asPlayer<{ result: { status: string } }>(
+          client,
+          'select app.preview_telegram_referral_payout($1::uuid) as result',
+          [requestEvent],
+        );
+        expect(paused[0]!.result.status).toBe('paused');
+        const pausedRequest = await asPlayer<{ result: { status: string } }>(
+          client,
+          'select app.request_telegram_referral_payout($1::uuid,$2::text) as result',
+          [await inbound(client, inviterTelegramId), preview[0]!.result.confirmationToken],
+        );
+        expect(pausedRequest[0]!.result.status).toBe('paused');
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        try {
+          const enabled = await client.query<{ result: { enabled: boolean } }>(
+            'select app.set_owner_referral_enabled($1::uuid,true) as result',
+            [getOwnerAuthUserId()],
+          );
+          expect(enabled.rows[0]!.result.enabled).toBe(true);
+        } finally {
+          await client.query('reset session authorization');
+        }
         await client.query(
           `update app.telegram_player_selections set player_account_id = $2::uuid
            where telegram_identity_id = $1::uuid`,

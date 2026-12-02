@@ -8,6 +8,7 @@ alter default privileges for role postgres in schema app revoke execute on funct
 
 create table app.referral_settings (
   key text primary key check (key = 'default'),
+  enabled boolean not null default true,
   reward_amount_minor bigint not null check (reward_amount_minor between 100 and 100000),
   minimum_first_deposit_minor bigint not null default 2500 check (minimum_first_deposit_minor = 2500),
   minimum_payout_minor bigint not null default 2500 check (minimum_payout_minor = 2500),
@@ -129,11 +130,13 @@ $$;
 
 create function app.capture_telegram_referral(p_inbound_event_id uuid,p_code text)
 returns boolean language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
-declare v_invitee uuid; v_inviter uuid; v_existing uuid;
+declare v_invitee uuid; v_inviter uuid; v_existing uuid; v_enabled boolean;
 begin
   v_invitee := app.referral_customer_for_inbound(p_inbound_event_id);
   if p_code is null or p_code !~ '^[0-9a-f]{32}$' then return false; end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('referral:'||v_invitee::text,20261202));
+  select enabled into v_enabled from app.referral_settings where key = 'default' for share;
+  if v_enabled is distinct from true then return false; end if;
   select attribution.inviter_customer_id into v_existing
     from app.referral_attributions attribution where attribution.invitee_customer_id = v_invitee;
   if v_existing is not null then
@@ -184,10 +187,10 @@ begin
   on conflict (invitee_customer_id) do nothing;
   v_inserted := found;
   if not v_inserted then return; end if;
-  -- Read the committed reward amount without waiting on an Owner settings edit.
-  select * into v_settings from app.referral_settings where key = 'default';
+  -- Serialize this first reward decision with Owner availability and amount edits.
+  select * into v_settings from app.referral_settings where key = 'default' for share;
   if v_settings.key is null then raise exception 'Referral settings are unavailable.'; end if;
-  if p_amount_minor < v_settings.minimum_first_deposit_minor then return; end if;
+  if not v_settings.enabled or p_amount_minor < v_settings.minimum_first_deposit_minor then return; end if;
   insert into app.referral_rewards(invitee_customer_id,inviter_customer_id,amount_minor)
     values (p_customer_id,v_inviter,v_settings.reward_amount_minor);
 end;
@@ -284,7 +287,7 @@ begin
   select * into v_pending from app.referral_payout_requests
     where inviter_customer_id = v_customer_id and status = 'pending';
   return pg_catalog.jsonb_build_object(
-    'code',v_code,'rewardMinor',v_settings.reward_amount_minor::text,
+    'code',v_code,'enabled',v_settings.enabled,'rewardMinor',v_settings.reward_amount_minor::text,
     'minimumFirstDepositMinor',v_settings.minimum_first_deposit_minor::text,
     'minimumPayoutMinor',v_settings.minimum_payout_minor::text,
     'invitedCount',(select count(*) from app.referral_attributions where inviter_customer_id = v_customer_id),
@@ -318,6 +321,7 @@ begin
   select * into v_balance from app.referral_balance(v_customer_id);
   select * into v_settings from app.referral_settings where key = 'default';
   if v_balance.pending_minor > 0 then return '{"status":"pending"}'::jsonb; end if;
+  if not v_settings.enabled then return '{"status":"paused"}'::jsonb; end if;
   if v_balance.available_minor < v_settings.minimum_payout_minor then
     return '{"status":"below_minimum"}'::jsonb;
   end if;
@@ -350,13 +354,14 @@ begin
       'amountMinor',v_existing.amount_minor::text,'playerId',v_existing.player_id_snapshot);
   end if;
   select * into v_balance from app.referral_balance(v_customer_id);
-  select * into v_settings from app.referral_settings where key = 'default';
+  select * into v_settings from app.referral_settings where key = 'default' for share;
   if v_balance.pending_minor > 0 then
     select * into v_existing from app.referral_payout_requests
       where inviter_customer_id = v_customer_id and status = 'pending';
     return pg_catalog.jsonb_build_object('status','pending',
       'amountMinor',v_existing.amount_minor::text,'playerId',v_existing.player_id_snapshot);
   end if;
+  if not v_settings.enabled then return '{"status":"paused"}'::jsonb; end if;
   if v_balance.available_minor < v_settings.minimum_payout_minor then
     return '{"status":"below_minimum"}'::jsonb;
   end if;
@@ -391,7 +396,7 @@ begin
     raise exception using errcode = '42501', message = 'An active Owner is required.';
   end if;
   select pg_catalog.jsonb_build_object(
-    'rewardMinor',settings.reward_amount_minor::text,
+    'enabled',settings.enabled,'rewardMinor',settings.reward_amount_minor::text,
     'minimumFirstDepositMinor',settings.minimum_first_deposit_minor::text,
     'minimumPayoutMinor',settings.minimum_payout_minor::text,
     'version',settings.version::text,
@@ -438,6 +443,30 @@ begin
 end;
 $$;
 
+create function app.set_owner_referral_enabled(p_actor_auth_user_id uuid,p_enabled boolean)
+returns jsonb language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
+declare v_admin_id uuid; v_settings app.referral_settings%rowtype;
+begin
+  if session_user <> 'fetanagent_owner_control_runtime' or p_actor_auth_user_id is null
+    or p_enabled is null then
+    raise exception using errcode = '42501', message = 'An active Owner is required.';
+  end if;
+  select id into v_admin_id from app.admin_users where auth_user_id = p_actor_auth_user_id
+    and role = 'owner' and status = 'active';
+  if v_admin_id is null then raise exception using errcode = '42501', message = 'An active Owner is required.'; end if;
+  select * into v_settings from app.referral_settings where key = 'default' for update;
+  if v_settings.enabled is distinct from p_enabled then
+    update app.referral_settings set enabled = p_enabled,
+      version = version + 1,updated_at = pg_catalog.clock_timestamp(),updated_by_admin_id = v_admin_id
+      where key = 'default' returning * into v_settings;
+    insert into app.audit_events(actor_kind,actor_admin_id,action,resource_type,metadata)
+      values ('admin',v_admin_id,'referral.availability_changed','referral_settings',
+        pg_catalog.jsonb_build_object('enabled',p_enabled));
+  end if;
+  return pg_catalog.jsonb_build_object('enabled',v_settings.enabled,'version',v_settings.version::text);
+end;
+$$;
+
 create function app.decide_owner_referral_payout(
   p_actor_auth_user_id uuid,p_request_id uuid,p_decision text,p_confirmed boolean
 ) returns jsonb language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
@@ -478,14 +507,16 @@ revoke all on function app.reject_referral_immutable_mutation(),
   app.referral_balance(uuid),app.get_telegram_referral_snapshot(uuid),
   app.referral_selected_player(uuid),app.preview_telegram_referral_payout(uuid),
   app.request_telegram_referral_payout(uuid,text),app.get_owner_referral_dashboard(uuid),
-  app.set_owner_referral_reward(uuid,bigint),app.decide_owner_referral_payout(uuid,uuid,text,boolean)
+  app.set_owner_referral_reward(uuid,bigint),app.set_owner_referral_enabled(uuid,boolean),
+  app.decide_owner_referral_payout(uuid,uuid,text,boolean)
   from public,anon,authenticated,service_role,fetanagent_player_actions,
     fetanagent_player_actions_runtime,fetanagent_owner_control,fetanagent_owner_control_runtime;
 grant execute on function app.capture_telegram_referral(uuid,text),
   app.get_telegram_referral_snapshot(uuid),app.preview_telegram_referral_payout(uuid),
   app.request_telegram_referral_payout(uuid,text) to fetanagent_player_actions;
 grant execute on function app.get_owner_referral_dashboard(uuid),
-  app.set_owner_referral_reward(uuid,bigint),app.decide_owner_referral_payout(uuid,uuid,text,boolean)
+  app.set_owner_referral_reward(uuid,bigint),app.set_owner_referral_enabled(uuid,boolean),
+  app.decide_owner_referral_payout(uuid,uuid,text,boolean)
   to fetanagent_owner_control;
 
 commit;

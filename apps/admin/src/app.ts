@@ -3046,6 +3046,37 @@ export function buildOwnerControlApp(
     }
   });
 
+  app.post('/v1/owner/referrals/enabled', async (request, reply) => {
+    try {
+      const body = exactObject(request.body, ['enabled', 'requestId']);
+      if (
+        !body ||
+        typeof body.enabled !== 'boolean' ||
+        typeof body.requestId !== 'string' ||
+        !UUID_V4_PATTERN.test(body.requestId) ||
+        Object.keys(request.query as Record<string, unknown>).length !== 0 ||
+        exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
+        !privatePilotMutationOrigins.has(exactRawHeader(request.raw.rawHeaders, 'origin') ?? '') ||
+        exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
+          'owner-referrals-v1' ||
+        exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId
+      )
+        return reply.code(400).send({ error: 'invalid_request' });
+      const actor = await ownerSubject(request.raw.rawHeaders);
+      if (!dependencies.runtime.referrals)
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      const setting = await dependencies.runtime.referrals.setEnabled(actor, body.enabled);
+      return reply.header('Cache-Control', 'no-store').code(200).send(setting);
+    } catch (error) {
+      if (error instanceof OwnerAuthenticationRejectedError)
+        return reply.code(403).send({ error: 'forbidden' });
+      if (error instanceof OwnerReferralsRejectedError)
+        return reply.code(400).send({ error: 'invalid_request' });
+      request.log.warn('Owner referral availability update is unavailable.');
+      return reply.code(503).send({ error: 'owner_control_unavailable' });
+    }
+  });
+
   app.post<{ Params: { requestId: string } }>(
     '/v1/owner/referrals/:requestId/decision',
     async (request, reply) => {

@@ -9,6 +9,7 @@ describe('Telegram referral presentation', () => {
       {
         version: 1,
         outcome: 'referral_overview',
+        enabled: true,
         code,
         rewardMinor: '1000',
         minimumFirstDepositMinor: '2500',
@@ -29,6 +30,38 @@ describe('Telegram referral presentation', () => {
       expect.objectContaining({ text: '📤 Share my link' }),
       { text: '💳 Request credit', callbackData: 'rwp1.preview' },
     ]);
+  });
+
+  it('hides the invite link and credit action while referrals are off', () => {
+    const presentation = presentTelegramReferral(
+      {
+        version: 1,
+        outcome: 'referral_overview',
+        enabled: false,
+        code: 'c'.repeat(32),
+        rewardMinor: '1000',
+        minimumFirstDepositMinor: '2500',
+        minimumPayoutMinor: '2500',
+        invitedCount: 3,
+        qualifiedCount: 3,
+        earnedMinor: '3000',
+        availableMinor: '3000',
+        pendingMinor: '0',
+        pendingPlayerId: null,
+        latestPayoutStatus: null,
+      },
+      'FetanAgentBot',
+    );
+    expect(presentation.text).toContain('temporarily off');
+    expect(presentation.text).toContain('Available: 30.00 ETB');
+    expect(presentation.text).not.toContain('https://t.me/');
+    expect(presentation.buttons).toEqual([]);
+    expect(
+      presentTelegramReferral(
+        { version: 1, outcome: 'referral_payout_preview', status: 'paused' },
+        'FetanAgentBot',
+      ).text,
+    ).toContain('temporarily off');
   });
 
   it('captures the reviewed Player ID in the confirmation button and keeps pending requests separate', () => {

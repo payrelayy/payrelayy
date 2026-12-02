@@ -1540,6 +1540,7 @@ describe('Owner-control HTTP boundary', () => {
           dashboard: async (actor) => {
             calls.push(['dashboard', actor]);
             return {
+              enabled: true,
               rewardMinor: '1000',
               minimumFirstDepositMinor: '2500',
               minimumPayoutMinor: '2500',
@@ -1562,6 +1563,10 @@ describe('Owner-control HTTP boundary', () => {
           setReward: async (actor, amount) => {
             calls.push(['set', actor, amount]);
             return { rewardMinor: amount, version: '2' };
+          },
+          setEnabled: async (actor, enabled) => {
+            calls.push(['enabled', actor, enabled]);
+            return { enabled, version: '3' };
           },
           decide: async (actor, id, decision) => {
             calls.push(['decide', actor, id, decision]);
@@ -1611,6 +1616,26 @@ describe('Owner-control HTTP boundary', () => {
       expect(changed.statusCode).toBe(200);
       expect(changed.json().rewardMinor).toBe('1200');
 
+      const enabledUrl = '/v1/owner/referrals/enabled';
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: enabledUrl,
+            headers: { ...mutationHeaders, 'x-fetanagent-owner-csrf': 'wrong' },
+            payload: { enabled: false, requestId: pilotRequestId },
+          })
+        ).statusCode,
+      ).toBe(400);
+      const disabled = await app.inject({
+        method: 'POST',
+        url: enabledUrl,
+        headers: mutationHeaders,
+        payload: { enabled: false, requestId: pilotRequestId },
+      });
+      expect(disabled.statusCode).toBe(200);
+      expect(disabled.json()).toEqual({ enabled: false, version: '3' });
+
       const decisionUrl = `/v1/owner/referrals/${pilotRevisionId}/decision`;
       expect(
         (
@@ -1633,6 +1658,7 @@ describe('Owner-control HTTP boundary', () => {
       expect(calls).toEqual([
         ['dashboard', authUserId],
         ['set', authUserId, '1200'],
+        ['enabled', authUserId, false],
         ['decide', authUserId, pilotRevisionId, 'rejected'],
       ]);
     } finally {

@@ -94,7 +94,8 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
   const minor = (input: unknown): input is string =>
     typeof input === 'string' && /^(0|[1-9][0-9]{0,14})$/u.test(input);
   if (value.outcome === 'referral_overview') {
-    return keys.length === 13 &&
+    return keys.length === 14 &&
+      typeof value.enabled === 'boolean' &&
       typeof value.code === 'string' &&
       /^[0-9a-f]{32}$/u.test(value.code) &&
       minor(value.rewardMinor) &&
@@ -126,7 +127,7 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
         ? (value as unknown as TelegramPrivateActionResult)
         : undefined;
     return keys.length === 3 &&
-      ['pending', 'below_minimum', 'player_missing'].includes(String(value.status))
+      ['pending', 'paused', 'below_minimum', 'player_missing'].includes(String(value.status))
       ? (value as unknown as TelegramPrivateActionResult)
       : undefined;
   }
@@ -136,7 +137,7 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
         ? (value as unknown as TelegramPrivateActionResult)
         : undefined;
     return keys.length === 3 &&
-      ['below_minimum', 'player_missing', 'changed'].includes(String(value.status))
+      ['paused', 'below_minimum', 'player_missing', 'changed'].includes(String(value.status))
       ? (value as unknown as TelegramPrivateActionResult)
       : undefined;
   }

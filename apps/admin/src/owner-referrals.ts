@@ -18,6 +18,7 @@ export interface OwnerReferralRequest {
 }
 
 export interface OwnerReferralDashboard {
+  readonly enabled: boolean;
   readonly rewardMinor: string;
   readonly minimumFirstDepositMinor: string;
   readonly minimumPayoutMinor: string;
@@ -100,6 +101,7 @@ export class PostgresOwnerReferrals {
       if (!Array.isArray(value.requests) || value.requests.length > 50)
         throw new OwnerReferralsUnavailableError();
       const dashboard: OwnerReferralDashboard = {
+        enabled: value.enabled === true,
         rewardMinor: minor(value.rewardMinor),
         minimumFirstDepositMinor: minor(value.minimumFirstDepositMinor),
         minimumPayoutMinor: minor(value.minimumPayoutMinor),
@@ -111,6 +113,7 @@ export class PostgresOwnerReferrals {
         requests: value.requests.map(parseRequest),
       };
       if (
+        typeof value.enabled !== 'boolean' ||
         dashboard.pendingCount < dashboard.requests.length ||
         BigInt(dashboard.pendingMinor) <
           dashboard.requests.reduce((total, row) => total + BigInt(row.amountMinor), 0n)
@@ -145,6 +148,28 @@ export class PostgresOwnerReferrals {
         ),
       );
       return { rewardMinor: minor(value.rewardMinor), version: minor(value.version) };
+    } catch {
+      throw new OwnerReferralsUnavailableError();
+    }
+  }
+
+  async setEnabled(
+    actor: string,
+    enabled: boolean,
+  ): Promise<{ readonly enabled: boolean; readonly version: string }> {
+    if (!UUID.test(actor) || typeof enabled !== 'boolean') throw new OwnerReferralsRejectedError();
+    try {
+      const value = object(
+        oneValue(
+          await this.database.query(
+            'select app.set_owner_referral_enabled($1::uuid,$2::boolean) as result',
+            [actor, enabled],
+          ),
+          'result',
+        ),
+      );
+      if (value.enabled !== enabled) throw new OwnerReferralsUnavailableError();
+      return { enabled, version: minor(value.version) };
     } catch {
       throw new OwnerReferralsUnavailableError();
     }

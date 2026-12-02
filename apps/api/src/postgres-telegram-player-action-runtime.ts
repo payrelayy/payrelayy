@@ -727,6 +727,7 @@ async function handleReferralOverview(
   if (
     typeof value.code !== 'string' ||
     !/^[0-9a-f]{32}$/u.test(value.code) ||
+    typeof value.enabled !== 'boolean' ||
     !referralMinor(value.rewardMinor) ||
     !referralMinor(value.minimumFirstDepositMinor) ||
     !referralMinor(value.minimumPayoutMinor) ||
@@ -745,6 +746,7 @@ async function handleReferralOverview(
   return {
     version: 1,
     outcome: 'referral_overview',
+    enabled: value.enabled,
     code: value.code,
     rewardMinor: value.rewardMinor,
     minimumFirstDepositMinor: value.minimumFirstDepositMinor,
@@ -784,6 +786,8 @@ async function handleReferralPreview(
     };
   if (
     value.status === 'pending' ||
+    value.status === 'paused' ||
+    value.status === 'paused' ||
     value.status === 'below_minimum' ||
     value.status === 'player_missing'
   )

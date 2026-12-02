@@ -347,6 +347,7 @@ export type TelegramPrivateActionResult =
   | {
       readonly version: 1;
       readonly outcome: 'referral_overview';
+      readonly enabled: boolean;
       readonly code: string;
       readonly rewardMinor: string;
       readonly minimumFirstDepositMinor: string;
@@ -362,7 +363,7 @@ export type TelegramPrivateActionResult =
   | {
       readonly version: 1;
       readonly outcome: 'referral_payout_preview';
-      readonly status: 'pending' | 'below_minimum' | 'player_missing';
+      readonly status: 'pending' | 'paused' | 'below_minimum' | 'player_missing';
     }
   | {
       readonly version: 1;
@@ -382,7 +383,7 @@ export type TelegramPrivateActionResult =
   | {
       readonly version: 1;
       readonly outcome: 'referral_payout_request';
-      readonly status: 'below_minimum' | 'player_missing' | 'changed';
+      readonly status: 'paused' | 'below_minimum' | 'player_missing' | 'changed';
     }
   | {
       readonly version: 1;

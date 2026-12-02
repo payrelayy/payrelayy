@@ -25,15 +25,19 @@ export function presentTelegramReferral(
     const link = `https://t.me/${botUsername}?start=r_${result.code}`;
     const text = [
       '🎁 Invite & Earn',
-      `Share your link. Earn ${etb(result.rewardMinor)} ETB once when a friend's first confirmed deposit is at least ${etb(result.minimumFirstDepositMinor)} ETB.`,
+      result.enabled
+        ? `Share your link. Earn ${etb(result.rewardMinor)} ETB once when a friend's first confirmed deposit is at least ${etb(result.minimumFirstDepositMinor)} ETB.`
+        : 'Referrals are temporarily off. Your earned balance and pending requests are safe.',
       '',
-      `Your link: ${link}`,
+      result.enabled ? `Your link: ${link}` : '',
       `Qualified invites: ${result.qualifiedCount}`,
       `Earned: ${etb(result.earnedMinor)} ETB`,
       `Available: ${etb(result.availableMinor)} ETB`,
       result.pendingMinor !== '0'
         ? `Awaiting Owner credit: ${etb(result.pendingMinor)} ETB to Player ID ${result.pendingPlayerId}`
-        : `Request credit from ${etb(result.minimumPayoutMinor)} ETB. Credit goes to your saved, verified Player ID.`,
+        : result.enabled
+          ? `Request credit from ${etb(result.minimumPayoutMinor)} ETB. Credit goes to your saved, verified Player ID.`
+          : '',
       result.pendingMinor === '0' && result.latestPayoutStatus === 'paid'
         ? 'Your last reward credit was marked completed by Owner.'
         : result.pendingMinor === '0' && result.latestPayoutStatus === 'rejected'
@@ -42,10 +46,16 @@ export function presentTelegramReferral(
     ]
       .filter(Boolean)
       .join('\n');
-    const buttons: PrivateTelegramMenuButton[] = [
-      { text: '📤 Share my link', url: `https://t.me/share/url?url=${encodeURIComponent(link)}` },
-    ];
+    const buttons: PrivateTelegramMenuButton[] = result.enabled
+      ? [
+          {
+            text: '📤 Share my link',
+            url: `https://t.me/share/url?url=${encodeURIComponent(link)}`,
+          },
+        ]
+      : [];
     if (
+      result.enabled &&
       result.pendingMinor === '0' &&
       BigInt(result.availableMinor) >= BigInt(result.minimumPayoutMinor)
     )
@@ -54,6 +64,11 @@ export function presentTelegramReferral(
   }
 
   if (result.outcome === 'referral_payout_preview') {
+    if (result.status === 'paused')
+      return {
+        text: 'Referrals are temporarily off. Your earned balance is safe. Check /invite for status.',
+        buttons: [],
+      };
     if (result.status === 'pending')
       return {
         text: 'Your reward credit request is awaiting Owner review. Check /invite for its status.',
@@ -95,11 +110,13 @@ export function presentTelegramReferral(
     };
   return {
     text:
-      result.status === 'changed'
-        ? 'Your balance or saved Player ID changed. Open /invite and review the amount and Player ID again.'
-        : result.status === 'player_missing'
-          ? 'Save and verify a KemerBet Player ID first. Then open /invite to request credit.'
-          : 'Your available reward balance is below 25.00 ETB. Check /invite for your balance.',
+      result.status === 'paused'
+        ? 'Referrals are temporarily off. Your earned balance is safe. Check /invite for status.'
+        : result.status === 'changed'
+          ? 'Your balance or saved Player ID changed. Open /invite and review the amount and Player ID again.'
+          : result.status === 'player_missing'
+            ? 'Save and verify a KemerBet Player ID first. Then open /invite to request credit.'
+            : 'Your available reward balance is below 25.00 ETB. Check /invite for your balance.',
     buttons: [],
   };
 }

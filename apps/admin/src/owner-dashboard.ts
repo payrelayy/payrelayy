@@ -419,6 +419,10 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
           </div>
           <p class="receipt-label">A reward is earned only after the invited user's first confirmed deposit of at least 25 ETB. Reward credits are manual and separate from customer deposits.</p>
           <dl class="transaction-facts" id="owner-referrals-facts"></dl>
+          <div class="owner-referral-actions">
+            <button id="owner-referrals-toggle" type="button" disabled>Loading referral status…</button>
+          </div>
+          <p class="request-meta" id="owner-referrals-enabled-status" role="status" aria-live="polite">Turning referrals off stops new invites, new rewards, and new credit requests. Earned balances and pending requests remain available for review.</p>
           <form id="owner-referrals-setting-form" class="owner-users-search">
             <label for="owner-referrals-reward">Reward per future qualified invite (ETB)</label>
             <input id="owner-referrals-reward" type="text" inputmode="decimal" autocomplete="off" required />
@@ -1578,8 +1582,11 @@ const ownerReferralsList = document.querySelector('#owner-referrals-list');
 const ownerReferralsSettingForm = document.querySelector('#owner-referrals-setting-form');
 const ownerReferralsReward = document.querySelector('#owner-referrals-reward');
 const ownerReferralsSave = document.querySelector('#owner-referrals-save');
+const ownerReferralsToggle = document.querySelector('#owner-referrals-toggle');
+const ownerReferralsEnabledStatus = document.querySelector('#owner-referrals-enabled-status');
 let ownerReferralsLoadGeneration = 0;
 let ownerReferralsBusy = false;
+let ownerReferralsEnabled = null;
 let latestBusinessMetrics;
 let selectedBusinessPeriod = 'today';
 let businessMetricsLoadGeneration = 0;
@@ -4377,6 +4384,9 @@ function signOut(message = 'Signed out.') {
   ownerReferralsFacts.replaceChildren();
   ownerReferralsList.replaceChildren();
   ownerReferralsReward.value = '';
+  ownerReferralsEnabled = null;
+  ownerReferralsToggle.disabled = true;
+  ownerReferralsToggle.textContent = 'Loading referral status…';
   ownerReferralsStatus.textContent = 'Open Referrals to load requests.';
   systemOverviewLoadGeneration += 1;
   latestSystemOverview = undefined;
@@ -8005,6 +8015,7 @@ async function loadOwnerUsers(reset) {
 
 function validOwnerReferralDashboard(value) {
   return value && typeof value === 'object' &&
+    typeof value.enabled === 'boolean' &&
     validReportMinor(value.rewardMinor) &&
     value.minimumFirstDepositMinor === '2500' &&
     value.minimumPayoutMinor === '2500' &&
@@ -8052,6 +8063,7 @@ async function loadOwnerReferrals() {
   const generation = ownerAuthGeneration;
   const loadGeneration = ++ownerReferralsLoadGeneration;
   ownerReferralsRefresh.disabled = true;
+  ownerReferralsToggle.disabled = true;
   ownerReferralsStatus.textContent = 'Loading referral rewards…';
   try {
     const response = await ownerRequest('/v1/owner/referrals', { method: 'GET', headers: {} });
@@ -8065,6 +8077,13 @@ async function loadOwnerReferrals() {
     transactionFact(ownerReferralsFacts, 'Qualified invites', value.qualifiedCount.toLocaleString('en-US'));
     transactionFact(ownerReferralsFacts, 'Awaiting credit',
       value.pendingCount.toLocaleString('en-US') + ' · ' + reportEtb(value.pendingMinor));
+    ownerReferralsEnabled = value.enabled;
+    ownerReferralsToggle.disabled = false;
+    ownerReferralsToggle.textContent = value.enabled ? 'Turn off referrals' : 'Turn on referrals';
+    ownerReferralsToggle.className = value.enabled ? 'secondary' : '';
+    ownerReferralsEnabledStatus.textContent = value.enabled
+      ? 'Referrals are on. New invites and qualifying first deposits can earn rewards.'
+      : 'Referrals are off. New invites, rewards, and credit requests are paused. Existing balances and pending requests remain.';
     ownerReferralsReward.value = String(BigInt(value.rewardMinor) / 100n) + '.' +
       String(BigInt(value.rewardMinor) % 100n).padStart(2, '0');
     ownerReferralsList.replaceChildren(...value.requests.map(renderOwnerReferralRequest));
@@ -8075,8 +8094,10 @@ async function loadOwnerReferrals() {
     return true;
   } catch (error) {
     if (generation === ownerAuthGeneration && loadGeneration === ownerReferralsLoadGeneration &&
-        !isSignedOutError(error))
+        !isSignedOutError(error)) {
       ownerReferralsStatus.textContent = 'Referral rewards are unavailable. Refresh to try again.';
+      ownerReferralsEnabledStatus.textContent = 'Referral status is unavailable. Refresh before changing it.';
+    }
     return false;
   } finally {
     if (generation === ownerAuthGeneration && loadGeneration === ownerReferralsLoadGeneration)
@@ -8121,6 +8142,30 @@ async function saveOwnerReferralReward() {
   }
 }
 
+async function toggleOwnerReferrals() {
+  if (!accessToken || ownerReferralsBusy || ownerReferralsEnabled === null) return;
+  const enabled = !ownerReferralsEnabled;
+  if (!window.confirm(enabled
+    ? 'Turn on referrals for new invites and qualifying first deposits?'
+    : 'Turn off referrals? New invites, rewards, and credit requests will stop. Earned balances and pending requests remain.')) return;
+  ownerReferralsBusy = true;
+  ownerReferralsToggle.disabled = true;
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/referrals/enabled', {
+      method: 'POST', headers: ownerReferralHeaders(requestId),
+      body: JSON.stringify({ enabled, requestId }),
+    });
+    if (!response.ok) throw new Error('owner_referral_enabled');
+    await loadOwnerReferrals();
+  } catch (error) {
+    if (!isSignedOutError(error))
+      ownerReferralsEnabledStatus.textContent = 'The change could not be confirmed. Refresh to check the current status.';
+  } finally {
+    ownerReferralsBusy = false;
+  }
+}
+
 async function decideOwnerReferral(value, decision) {
   if (!accessToken || ownerReferralsBusy) return;
   const prompt = decision === 'paid'
@@ -8150,6 +8195,7 @@ async function decideOwnerReferral(value, decision) {
 }
 
 ownerReferralsRefresh.addEventListener('click', () => void loadOwnerReferrals());
+ownerReferralsToggle.addEventListener('click', () => void toggleOwnerReferrals());
 ownerReferralsSettingForm.addEventListener('submit', (event) => {
   event.preventDefault();
   void saveOwnerReferralReward();

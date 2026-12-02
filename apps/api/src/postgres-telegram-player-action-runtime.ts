@@ -1881,6 +1881,8 @@ export function createPostgresTelegramPlayerActionRuntime(
             config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled,
           config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled,
           true,
+          // The four referral grants are staged after this runtime replaces the old API.
+          true,
         );
       } catch {
         return false;

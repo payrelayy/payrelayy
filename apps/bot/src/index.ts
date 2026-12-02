@@ -130,6 +130,11 @@ const telegramToken = config.telegram.token;
 const pollingReadiness = createTelegramPollingReadiness();
 bot.api.config.use(pollingReadiness.transformer);
 const playerActions = config.telegramActionChannel;
+// The predecessor API is still serving customers while the four referral RPC
+// grants are handed off. Expose the command after the grant migration lands.
+const referralRolloutReady = false;
+const releasedCommands = <T extends { command: string }>(commands: readonly T[]): T[] =>
+  commands.filter((command) => referralRolloutReady || command.command !== 'invite');
 const apiIngress = config.apiIngress;
 const outcomeActions = renderTelegramOutcomeActions();
 let lastSupportFailureLogAt = 0;
@@ -158,7 +163,9 @@ async function syncPrivateCommands(chatId: number, hasSavedPlayer: boolean): Pro
   try {
     const scope = { type: 'chat' as const, chat_id: chatId };
     if (hasSavedPlayer) {
-      await bot.api.setMyCommands([...TELEGRAM_PRIVATE_SAVED_PLAYER_COMMANDS], { scope });
+      await bot.api.setMyCommands(releasedCommands(TELEGRAM_PRIVATE_SAVED_PLAYER_COMMANDS), {
+        scope,
+      });
     } else {
       await bot.api.deleteMyCommands({ scope });
     }
@@ -504,13 +511,21 @@ bot.on('message', async (context) => {
     }
     const rootAction = reduceTelegramRootMenuAction({ ...metadata, command: text });
     if (rootAction) {
-      await deliverPlayerAction(rootAction, (replyText, keyboard) =>
+      const stagedRootAction =
+        !referralRolloutReady && rootAction.kind === 'root_menu' && rootAction.referralCode
+          ? (reduceTelegramRootMenuAction({ ...metadata, command: '/start' }) ?? rootAction)
+          : rootAction;
+      await deliverPlayerAction(stagedRootAction, (replyText, keyboard) =>
         context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
       );
       return;
     }
     const referralAction = reduceTelegramReferralCommandAction({ ...metadata, command: text });
     if (referralAction) {
+      if (!referralRolloutReady) {
+        await context.reply('Referral rewards are being prepared. Please try again later.');
+        return;
+      }
       await deliverReferralAction(referralAction, context.me.username, (replyText, keyboard) =>
         context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
       );
@@ -897,6 +912,10 @@ if (playerActions.enabled) {
       reduceTelegramPlayerRegistrationCallbackAction(callbackMetadata);
     await context.answerCallbackQuery();
     if (referralAction) {
+      if (!referralRolloutReady) {
+        await context.reply('Referral rewards are being prepared. Please try again later.');
+        return;
+      }
       await deliverReferralAction(referralAction, context.me.username, (replyText, keyboard) =>
         context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
       );
@@ -987,7 +1006,7 @@ await runTelegramPolling(
           outcomeNotifierAbort.signal,
         );
         void bot.api
-          .setMyCommands([...TELEGRAM_PRIVATE_HOME_COMMANDS], {
+          .setMyCommands(releasedCommands(TELEGRAM_PRIVATE_HOME_COMMANDS), {
             scope: { type: 'all_private_chats' },
           })
           .catch(() => console.warn('Telegram private command menu could not be published.'));

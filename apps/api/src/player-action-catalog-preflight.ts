@@ -1,5 +1,11 @@
 const GROUP_ROLE = 'fetanagent_player_actions';
 const RUNTIME_ROLE = 'fetanagent_player_actions_runtime';
+const REFERRAL_FUNCTIONS = [
+  'app.capture_telegram_referral(uuid,text)',
+  'app.get_telegram_referral_snapshot(uuid)',
+  'app.preview_telegram_referral_payout(uuid)',
+  'app.request_telegram_referral_payout(uuid,text)',
+] as const;
 
 const ALLOWED_FUNCTIONS = [
   'app.reserve_telegram_private_action_nonce(text,timestamptz)',
@@ -33,10 +39,7 @@ const ALLOWED_FUNCTIONS = [
   'app.record_telegram_payment_instruction_message(bigint,bigint,bigint)',
   'app.claim_telegram_payment_instruction_expiry()',
   'app.complete_telegram_payment_instruction_expiry(uuid,uuid,text)',
-  'app.capture_telegram_referral(uuid,text)',
-  'app.get_telegram_referral_snapshot(uuid)',
-  'app.preview_telegram_referral_payout(uuid)',
-  'app.request_telegram_referral_payout(uuid,text)',
+  ...REFERRAL_FUNCTIONS,
 ] as const;
 
 const ROUTINE_CANDIDATE_FUNCTION =
@@ -59,6 +62,7 @@ function buildPlayerActionCatalogPreflightSql(
   routineCandidateEnabled: boolean,
   cbeBirrCandidateEnabled = false,
   receiverSmsCandidateEnabled = false,
+  allowInactiveReferralGrant = false,
 ): string {
   const allowedFunctions = [
     ...ALLOWED_FUNCTIONS,
@@ -69,6 +73,12 @@ function buildPlayerActionCatalogPreflightSql(
   const allowedFunctionSql = allowedFunctions
     .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)
     .join(',\n        ');
+  const mandatoryFunctions = allowedFunctions.filter(
+    (signature) => !REFERRAL_FUNCTIONS.some((referral) => referral === signature),
+  );
+  const mandatoryFunctionSql = mandatoryFunctions
+    .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)
+    .join(',\n          ');
 
   /** Catalog-only and row-data-free. Every boolean must be true or readiness fails closed. */
   return `
@@ -133,7 +143,12 @@ function buildPlayerActionCatalogPreflightSql(
       )
     ) as no_app_base_object_access,
     (
-      select count(*) = ${allowedFunctions.length}
+      select ${
+        allowInactiveReferralGrant
+          ? `count(*) in (${mandatoryFunctions.length},${allowedFunctions.length})
+        and count(*) filter (where routine.oid in (${mandatoryFunctionSql})) = ${mandatoryFunctions.length}`
+          : `count(*) = ${allowedFunctions.length}`
+      }
       from pg_catalog.pg_proc as routine
       join pg_catalog.pg_namespace as namespace on namespace.oid = routine.pronamespace
       where namespace.nspname = 'app'
@@ -331,6 +346,8 @@ export const PLAYER_ACTION_ALL_CANDIDATES_CATALOG_PREFLIGHT_SQL =
   buildPlayerActionCatalogPreflightSql(true, true);
 export const PLAYER_ACTION_RECEIVER_SMS_CATALOG_PREFLIGHT_SQL =
   buildPlayerActionCatalogPreflightSql(false, false, true);
+export const PLAYER_ACTION_REFERRAL_HANDOFF_CATALOG_PREFLIGHT_SQL =
+  buildPlayerActionCatalogPreflightSql(false, false, false, true);
 
 export interface PlayerActionCatalogDatabase {
   query(query: string, values: readonly unknown[]): Promise<{ readonly rows: readonly unknown[] }>;
@@ -349,17 +366,33 @@ export async function playerActionCatalogPreflightPassed(
   cbeBirrCandidateEnabled = false,
   receiverSmsCandidateEnabled = false,
   allowInactiveReceiverSmsGrant = false,
+  allowInactiveReferralGrant = false,
 ): Promise<boolean> {
   const variants = [false, true].flatMap((sms) => [
     {
       routine: false,
       cbe: false,
       sms,
-      sql: buildPlayerActionCatalogPreflightSql(false, false, sms),
+      sql: buildPlayerActionCatalogPreflightSql(false, false, sms, allowInactiveReferralGrant),
     },
-    { routine: true, cbe: false, sms, sql: buildPlayerActionCatalogPreflightSql(true, false, sms) },
-    { routine: false, cbe: true, sms, sql: buildPlayerActionCatalogPreflightSql(false, true, sms) },
-    { routine: true, cbe: true, sms, sql: buildPlayerActionCatalogPreflightSql(true, true, sms) },
+    {
+      routine: true,
+      cbe: false,
+      sms,
+      sql: buildPlayerActionCatalogPreflightSql(true, false, sms, allowInactiveReferralGrant),
+    },
+    {
+      routine: false,
+      cbe: true,
+      sms,
+      sql: buildPlayerActionCatalogPreflightSql(false, true, sms, allowInactiveReferralGrant),
+    },
+    {
+      routine: true,
+      cbe: true,
+      sms,
+      sql: buildPlayerActionCatalogPreflightSql(true, true, sms, allowInactiveReferralGrant),
+    },
   ]);
   for (const variant of variants) {
     if (

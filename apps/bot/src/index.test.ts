@@ -313,13 +313,22 @@ describe('Telegram admission, private action, and ingress composition', () => {
         commands: [
           { command: 'start', description: 'Home' },
           { command: 'deposit', description: 'Deposit' },
-          { command: 'invite', description: 'Invite & Earn' },
           { command: 'support', description: 'Support' },
           { command: 'channel', description: 'Telegram Channel' },
         ],
         scope: { type: 'all_private_chats' },
       },
     ]);
+  });
+
+  it('holds referral commands until the customer grant is restored', async () => {
+    await loadComposition(false, true);
+    const invite = messageContext('/invite');
+    await runtime.messageHandler!(invite);
+    expect(invite.replies).toEqual([
+      'Referral rewards are being prepared. Please try again later.',
+    ]);
+    expect(runtime.actionDeliveries).toHaveLength(0);
   });
 
   it('opens the official updates channel without entering a deposit pipeline', async () => {
@@ -1020,7 +1029,6 @@ describe('Telegram admission, private action, and ingress composition', () => {
           { command: 'start', description: 'Home' },
           { command: 'deposit', description: 'Deposit' },
           { command: 'change_player_id', description: 'Change Player ID' },
-          { command: 'invite', description: 'Invite & Earn' },
           { command: 'support', description: 'Support' },
           { command: 'channel', description: 'Telegram Channel' },
         ],

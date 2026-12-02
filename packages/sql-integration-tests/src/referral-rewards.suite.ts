@@ -45,15 +45,34 @@ async function customerForEvent(client: Client, eventId: string): Promise<string
   return result.rows[0]!.customer_id;
 }
 
+async function grantStagedReferralFunctions(client: Client): Promise<void> {
+  // This grant rolls back with each test transaction. The live predecessor keeps
+  // it absent until the replacement API is healthy.
+  await client.query(`grant execute on function app.capture_telegram_referral(uuid,text),
+    app.get_telegram_referral_snapshot(uuid),
+    app.preview_telegram_referral_payout(uuid),
+    app.request_telegram_referral_payout(uuid,text)
+    to fetanagent_player_actions`);
+}
+
 export function registerReferralRewardsSqlTests(
   getClient: () => Client,
   getOwnerAuthUserId: () => string,
 ): void {
   describe('referral rewards', () => {
+    it('keeps the customer grant absent during the predecessor handoff', async () => {
+      const result = await getClient().query<{ granted: boolean }>(
+        `select pg_catalog.has_function_privilege('fetanagent_player_actions',
+          'app.capture_telegram_referral(uuid,text)','EXECUTE') as granted`,
+      );
+      expect(result.rows[0]?.granted).toBe(false);
+    });
+
     it('stops new captures and rewards while off without retroactively earning after reactivation', async () => {
       const client = getClient();
       await client.query('begin');
       try {
+        await grantStagedReferralFunctions(client);
         await createPilotPrerequisites(client);
         const inviterEvent = await inbound(client, telegramNumber(800000000000n));
         const inviterCustomer = await customerForEvent(client, inviterEvent);
@@ -134,6 +153,7 @@ export function registerReferralRewardsSqlTests(
       const client = getClient();
       await client.query('begin');
       try {
+        await grantStagedReferralFunctions(client);
         const fixture = await createPilotPrerequisites(client);
         const privacy = await client.query<{
           player_table_denied: boolean;

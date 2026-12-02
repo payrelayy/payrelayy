@@ -351,7 +351,12 @@ begin
   end if;
   select * into v_balance from app.referral_balance(v_customer_id);
   select * into v_settings from app.referral_settings where key = 'default';
-  if v_balance.pending_minor > 0 then return '{"status":"pending"}'::jsonb; end if;
+  if v_balance.pending_minor > 0 then
+    select * into v_existing from app.referral_payout_requests
+      where inviter_customer_id = v_customer_id and status = 'pending';
+    return pg_catalog.jsonb_build_object('status','pending',
+      'amountMinor',v_existing.amount_minor::text,'playerId',v_existing.player_id_snapshot);
+  end if;
   if v_balance.available_minor < v_settings.minimum_payout_minor then
     return '{"status":"below_minimum"}'::jsonb;
   end if;
@@ -395,19 +400,14 @@ begin
     'pendingCount',(select count(*) from app.referral_payout_requests where status = 'pending'),
     'pendingMinor',(select coalesce(sum(amount_minor),0)::text from app.referral_payout_requests where status = 'pending'),
     'requests',coalesce((select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
-      'id',pending.id,'telegramId',inviter_telegram.telegram_id,
+      'id',pending.id,'telegramId',telegram.telegram_user_id::text,
       'amountMinor',pending.amount_minor::text,'playerId',pending.player_id_snapshot,
       'requestedAt',pending.requested_at) order by pending.requested_at,pending.id)
       from (select * from app.referral_payout_requests where status = 'pending'
         order by requested_at,id limit 50) pending
-      join lateral (
-        select telegram.telegram_user_id::text as telegram_id
-        from app.customer_identities identity
-        join app.telegram_identities telegram on telegram.customer_identity_id = identity.id
-        where identity.customer_id = pending.inviter_customer_id
-          and identity.identity_kind = 'telegram'
-        order by identity.id limit 1
-      ) inviter_telegram on true),'[]'::jsonb)
+      join app.inbound_events request_event on request_event.id = pending.origin_inbound_event_id
+      join app.telegram_identities telegram
+        on telegram.customer_identity_id = request_event.customer_identity_id),'[]'::jsonb)
   ) into v_result from app.referral_settings settings where settings.key = 'default';
   return v_result;
 end;

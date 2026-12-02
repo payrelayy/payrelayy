@@ -162,6 +162,33 @@ export function registerReferralRewardsSqlTests(
           status: 'pending',
           playerId: fixture.playerIds[0],
         });
+        const repeatedEvent = await inbound(client, inviterTelegramId);
+        const repeated = await asPlayer<{
+          result: { status: string; amountMinor: string; playerId: string };
+        }>(client, 'select app.request_telegram_referral_payout($1::uuid,$2::text) as result', [
+          repeatedEvent,
+          preview[0]!.result.confirmationToken,
+        ]);
+        expect(repeated[0]!.result).toMatchObject({
+          status: 'pending',
+          amountMinor: '3400',
+          playerId: fixture.playerIds[0],
+        });
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        try {
+          const ownerQueue = await client.query<{
+            result: { requests: { telegramId: string; playerId: string; amountMinor: string }[] };
+          }>('select app.get_owner_referral_dashboard($1::uuid) as result', [getOwnerAuthUserId()]);
+          expect(ownerQueue.rows[0]!.result.requests).toContainEqual(
+            expect.objectContaining({
+              telegramId: inviterTelegramId,
+              playerId: fixture.playerIds[0],
+              amountMinor: '3400',
+            }),
+          );
+        } finally {
+          await client.query('reset session authorization');
+        }
 
         await client.query(
           `update app.telegram_player_selections set player_account_id = $2::uuid,

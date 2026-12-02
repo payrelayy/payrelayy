@@ -2093,9 +2093,9 @@ describe('Postgres Telegram Player-ID action runtime', () => {
     ).resolves.toBe(false);
     expect(queries).toHaveLength(4);
     expect(queries[0]).toContain('app.capture_telegram_routine_telebirr_untrusted_proof');
-    expect(queries[0]).toContain('select count(*) = 32');
+    expect(queries[0]).toContain('select count(*) = 36');
     expect(queries[1]).toContain('app.capture_telegram_cbe_birr_bound_dry_run_proof');
-    expect(queries[1]).toContain('select count(*) = 34');
+    expect(queries[1]).toContain('select count(*) = 38');
     expect(queries[2]).toContain('app.capture_telegram_receiver_sms_candidate');
     expect(queries[3]).toContain('app.capture_telegram_receiver_sms_candidate');
   });
@@ -2108,7 +2108,7 @@ describe('Postgres Telegram Player-ID action runtime', () => {
         const row = Object.fromEntries(
           Array.from({ length: 12 }, (_, index) => [`catalog_${index}`, true]),
         );
-        if (query.includes('select count(*) = 31')) row.catalog_7 = false;
+        if (query.includes('select count(*) = 35')) row.catalog_7 = false;
         return { rows: [row] };
       },
       async end() {},
@@ -2118,8 +2118,8 @@ describe('Postgres Telegram Player-ID action runtime', () => {
       createPostgresTelegramPlayerActionRuntime(actionConfig, database).ready(),
     ).resolves.toBe(true);
     expect(queries).toHaveLength(2);
-    expect(queries[0]).toContain('select count(*) = 31');
-    expect(queries[1]).toContain('select count(*) = 32');
+    expect(queries[0]).toContain('select count(*) = 35');
+    expect(queries[1]).toContain('select count(*) = 36');
   });
 
   it('does not fall back to shadow intake for a non-synthetic routine candidate', async () => {
@@ -2190,9 +2190,9 @@ describe('Postgres Telegram Player-ID action runtime', () => {
     ).resolves.toBe(false);
     expect(queries).toHaveLength(4);
     expect(queries[0]).toContain('app.capture_telegram_routine_telebirr_untrusted_proof');
-    expect(queries[0]).toContain('select count(*) = 32');
+    expect(queries[0]).toContain('select count(*) = 36');
     expect(queries[1]).toContain('app.capture_telegram_cbe_birr_bound_dry_run_proof');
-    expect(queries[1]).toContain('select count(*) = 34');
+    expect(queries[1]).toContain('select count(*) = 38');
     expect(queries[2]).toContain('app.capture_telegram_receiver_sms_candidate');
     expect(queries[3]).toContain('app.capture_telegram_receiver_sms_candidate');
   });

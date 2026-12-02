@@ -75,6 +75,14 @@ export const OWNER_CONTROL_GROUPS = [
         view: 'users',
         section: 'owner-users-title',
       },
+      {
+        label: 'Referral rewards',
+        description:
+          'Review reward credit requests and change the reward for future qualified invites.',
+        effect: 'Manual reward decisions',
+        view: 'referrals',
+        section: 'owner-referrals-title',
+      },
     ],
   },
   {
@@ -322,6 +330,7 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             <p class="owner-navigation-label">DAILY WORK</p>
             <button id="owner-nav-home" type="button" data-owner-view="home" aria-current="page">Home</button>
             <button id="owner-nav-users" type="button" data-owner-view="users">Users</button>
+            <button id="owner-nav-referrals" type="button" data-owner-view="referrals">Referrals</button>
             <button id="owner-nav-submitted" type="button" data-owner-view="submitted">Submitted payments</button>
             <button id="owner-nav-sms" type="button" data-owner-view="sms">Received SMS</button>
             <button id="owner-nav-players" type="button" data-owner-view="players">Players</button>
@@ -399,6 +408,25 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
           <p class="request-meta" id="owner-users-status" role="status" aria-live="polite">Open Users to load the directory.</p>
           <div id="owner-users-list" class="owner-users-list"></div>
           <button class="secondary" id="owner-users-more" type="button" hidden>Load more</button>
+        </section>
+        <section class="review-section" aria-labelledby="owner-referrals-title">
+          <div class="panel-heading">
+            <div>
+              <p class="status-ok">Invite &amp; Earn</p>
+              <h2 id="owner-referrals-title">Referrals</h2>
+            </div>
+            <button class="secondary" id="owner-referrals-refresh" type="button">Refresh</button>
+          </div>
+          <p class="receipt-label">A reward is earned only after the invited user's first confirmed deposit of at least 25 ETB. Reward credits are manual and separate from customer deposits.</p>
+          <dl class="transaction-facts" id="owner-referrals-facts"></dl>
+          <form id="owner-referrals-setting-form" class="owner-users-search">
+            <label for="owner-referrals-reward">Reward per future qualified invite (ETB)</label>
+            <input id="owner-referrals-reward" type="text" inputmode="decimal" autocomplete="off" required />
+            <button id="owner-referrals-save" type="submit">Save reward</button>
+          </form>
+          <h3>Credit requests</h3>
+          <p class="request-meta" id="owner-referrals-status" role="status" aria-live="polite">Open Referrals to load requests.</p>
+          <div class="request-list" id="owner-referrals-list"></div>
         </section>
         <section class="review-section" aria-labelledby="receiver-sms-old-title">
           <div class="panel-heading">
@@ -1252,6 +1280,8 @@ section[aria-labelledby="kemerbet-readiness-cohort-title"],
 section[aria-labelledby="kemerbet-signin-title"] { order: 4; }
 section[aria-labelledby="deposit-intake-title"] { order: 5; }
 .owner-control-directory { order: 3; }
+.owner-referral-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.owner-referral-actions button { flex: 1 1 170px; }
 .owner-advanced-group { order: 1; border: 1px solid #dbe5e8; border-radius: 16px; background: #f8fbfb; padding: 18px; }
 .owner-advanced-group > summary { cursor: pointer; color: #173039; font-size: 1.06rem; font-weight: 800; }
 .owner-advanced-group > .receipt-label { margin: 12px 0; }
@@ -1391,6 +1421,11 @@ const ownerViews = {
     description: 'Find bot users by Telegram ID and review their saved Player ID and confirmed credits.',
     sections: ['owner-users-title'],
   },
+  referrals: {
+    title: 'Referrals',
+    description: 'Review manual reward credits and set the reward for future invites.',
+    sections: ['owner-referrals-title'],
+  },
   sms: {
     title: 'SMS',
     description: 'Check signed incoming payment SMS and safely record payments resolved outside FetanAgent.',
@@ -1478,6 +1513,7 @@ function showOwnerView(view, focusHeading = false) {
   if (selectedView === 'sms' && accessToken) void loadReceiverSmsInbox(true);
   if (selectedView === 'home' && focusHeading && accessToken) void loadBusinessMetrics();
   if (selectedView === 'users' && accessToken) void loadOwnerUsers(true);
+  if (selectedView === 'referrals' && accessToken) void loadOwnerReferrals();
   if (selectedView === 'system' && accessToken) void loadKemerbetSignin();
 }
 for (const view of Object.keys(ownerViews)) {
@@ -1535,6 +1571,15 @@ const ownerUsersClear = document.querySelector('#owner-users-clear');
 const ownerUsersStatus = document.querySelector('#owner-users-status');
 const ownerUsersList = document.querySelector('#owner-users-list');
 const ownerUsersMore = document.querySelector('#owner-users-more');
+const ownerReferralsRefresh = document.querySelector('#owner-referrals-refresh');
+const ownerReferralsFacts = document.querySelector('#owner-referrals-facts');
+const ownerReferralsStatus = document.querySelector('#owner-referrals-status');
+const ownerReferralsList = document.querySelector('#owner-referrals-list');
+const ownerReferralsSettingForm = document.querySelector('#owner-referrals-setting-form');
+const ownerReferralsReward = document.querySelector('#owner-referrals-reward');
+const ownerReferralsSave = document.querySelector('#owner-referrals-save');
+let ownerReferralsLoadGeneration = 0;
+let ownerReferralsBusy = false;
 let latestBusinessMetrics;
 let selectedBusinessPeriod = 'today';
 let businessMetricsLoadGeneration = 0;
@@ -4328,6 +4373,11 @@ function signOut(message = 'Signed out.') {
   ownerUsersList.replaceChildren();
   ownerUsersMore.hidden = true;
   ownerUsersStatus.textContent = 'Open Users to load the directory.';
+  ownerReferralsLoadGeneration += 1;
+  ownerReferralsFacts.replaceChildren();
+  ownerReferralsList.replaceChildren();
+  ownerReferralsReward.value = '';
+  ownerReferralsStatus.textContent = 'Open Referrals to load requests.';
   systemOverviewLoadGeneration += 1;
   latestSystemOverview = undefined;
   systemOverviewCompanion.textContent = 'Sign in to check.';
@@ -7952,6 +8002,158 @@ async function loadOwnerUsers(reset) {
     }
   }
 }
+
+function validOwnerReferralDashboard(value) {
+  return value && typeof value === 'object' &&
+    validReportMinor(value.rewardMinor) &&
+    value.minimumFirstDepositMinor === '2500' &&
+    value.minimumPayoutMinor === '2500' &&
+    typeof value.version === 'string' && /^[1-9][0-9]*$/u.test(value.version) &&
+    validReportCount(value.invitedCount) && validReportCount(value.qualifiedCount) &&
+    validReportCount(value.pendingCount) && validReportMinor(value.pendingMinor) &&
+    Array.isArray(value.requests) && value.requests.length <= 50 &&
+    value.requests.length <= value.pendingCount &&
+    value.requests.every((row) => row && typeof row === 'object' &&
+      typeof row.id === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(row.id) &&
+      typeof row.telegramId === 'string' && /^[1-9][0-9]{0,19}$/u.test(row.telegramId) &&
+      validReportMinor(row.amountMinor) &&
+      typeof row.playerId === 'string' && /^[^\s\u0000-\u001f\u007f]{1,64}$/u.test(row.playerId) &&
+      typeof row.requestedAt === 'string' && Number.isFinite(Date.parse(row.requestedAt)));
+}
+
+function renderOwnerReferralRequest(value) {
+  const card = document.createElement('article');
+  card.className = 'request-card';
+  const title = document.createElement('h3');
+  title.textContent = reportEtb(value.amountMinor) + ' · Telegram ID ' + value.telegramId;
+  const facts = document.createElement('dl');
+  facts.className = 'transaction-facts';
+  transactionFact(facts, 'Credit to Player ID', value.playerId);
+  transactionFact(facts, 'Requested', transactionDate(value.requestedAt));
+  const actions = document.createElement('div');
+  actions.className = 'owner-referral-actions';
+  const paid = document.createElement('button');
+  paid.type = 'button';
+  paid.textContent = 'Mark credited';
+  paid.addEventListener('click', () => void decideOwnerReferral(value, 'paid'));
+  const reject = document.createElement('button');
+  reject.type = 'button';
+  reject.className = 'secondary';
+  reject.textContent = 'Reject request';
+  reject.addEventListener('click', () => void decideOwnerReferral(value, 'rejected'));
+  actions.append(paid, reject);
+  card.append(title, facts, actions);
+  return card;
+}
+
+async function loadOwnerReferrals() {
+  if (!accessToken) return false;
+  const generation = ownerAuthGeneration;
+  const loadGeneration = ++ownerReferralsLoadGeneration;
+  ownerReferralsRefresh.disabled = true;
+  ownerReferralsStatus.textContent = 'Loading referral rewards…';
+  try {
+    const response = await ownerRequest('/v1/owner/referrals', { method: 'GET', headers: {} });
+    if (!response.ok) throw new Error('owner_referrals');
+    const value = await response.json();
+    if (!validOwnerReferralDashboard(value)) throw new Error('owner_referrals');
+    if (generation !== ownerAuthGeneration || loadGeneration !== ownerReferralsLoadGeneration ||
+        !accessToken) return false;
+    ownerReferralsFacts.replaceChildren();
+    transactionFact(ownerReferralsFacts, 'Invited users', value.invitedCount.toLocaleString('en-US'));
+    transactionFact(ownerReferralsFacts, 'Qualified invites', value.qualifiedCount.toLocaleString('en-US'));
+    transactionFact(ownerReferralsFacts, 'Awaiting credit',
+      value.pendingCount.toLocaleString('en-US') + ' · ' + reportEtb(value.pendingMinor));
+    ownerReferralsReward.value = String(BigInt(value.rewardMinor) / 100n) + '.' +
+      String(BigInt(value.rewardMinor) % 100n).padStart(2, '0');
+    ownerReferralsList.replaceChildren(...value.requests.map(renderOwnerReferralRequest));
+    ownerReferralsStatus.textContent = value.pendingCount === 0
+      ? 'No reward credit requests are waiting.'
+      : 'Showing ' + value.requests.length + ' of ' + value.pendingCount +
+        ' pending requests, oldest first. Refresh after an outside credit.';
+    return true;
+  } catch (error) {
+    if (generation === ownerAuthGeneration && loadGeneration === ownerReferralsLoadGeneration &&
+        !isSignedOutError(error))
+      ownerReferralsStatus.textContent = 'Referral rewards are unavailable. Refresh to try again.';
+    return false;
+  } finally {
+    if (generation === ownerAuthGeneration && loadGeneration === ownerReferralsLoadGeneration)
+      ownerReferralsRefresh.disabled = false;
+  }
+}
+
+function ownerReferralHeaders(requestId) {
+  return {
+    'content-type': 'application/json',
+    'x-fetanagent-owner-csrf': 'owner-referrals-v1',
+    'x-idempotency-key': requestId,
+  };
+}
+
+async function saveOwnerReferralReward() {
+  if (!accessToken || ownerReferralsBusy) return;
+  const rewardMinor = parseEtbMinor(ownerReferralsReward.value.trim());
+  if (rewardMinor === null || BigInt(rewardMinor) < 100n || BigInt(rewardMinor) > 100000n) {
+    ownerReferralsStatus.textContent = 'Enter a reward from 1.00 to 1,000.00 ETB.';
+    return;
+  }
+  if (!window.confirm('Set the reward for future qualified invites to ' +
+      reportEtb(rewardMinor) + '? Existing earned rewards keep their amount.')) return;
+  ownerReferralsBusy = true;
+  ownerReferralsSave.disabled = true;
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/referrals/reward', {
+      method: 'POST', headers: ownerReferralHeaders(requestId),
+      body: JSON.stringify({ rewardMinor, requestId }),
+    });
+    if (!response.ok) throw new Error('owner_referral_setting');
+    if (await loadOwnerReferrals())
+      ownerReferralsStatus.textContent = 'Reward saved for future qualified invites.';
+  } catch (error) {
+    if (!isSignedOutError(error))
+      ownerReferralsStatus.textContent = 'The update could not be confirmed. Refresh to check the current reward.';
+  } finally {
+    ownerReferralsBusy = false;
+    ownerReferralsSave.disabled = false;
+  }
+}
+
+async function decideOwnerReferral(value, decision) {
+  if (!accessToken || ownerReferralsBusy) return;
+  const prompt = decision === 'paid'
+    ? 'Only continue after you have credited ' + reportEtb(value.amountMinor) +
+      ' to KemerBet Player ID ' + value.playerId + ' outside FetanAgent. Mark this request paid?'
+    : 'Reject this request and return ' + reportEtb(value.amountMinor) +
+      ' to the user’s available reward balance?';
+  if (!window.confirm(prompt)) return;
+  ownerReferralsBusy = true;
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/referrals/' +
+      encodeURIComponent(value.id) + '/decision', {
+      method: 'POST', headers: ownerReferralHeaders(requestId),
+      body: JSON.stringify({ decision, decisionConfirmed: true, requestId }),
+    });
+    if (!response.ok) throw new Error('owner_referral_decision');
+    if (await loadOwnerReferrals())
+      ownerReferralsStatus.textContent = decision === 'paid'
+        ? 'Manual reward credit recorded.' : 'Request rejected. The user may request credit again.';
+  } catch (error) {
+    if (!isSignedOutError(error))
+      ownerReferralsStatus.textContent = 'The decision could not be confirmed. Refresh before acting again.';
+  } finally {
+    ownerReferralsBusy = false;
+  }
+}
+
+ownerReferralsRefresh.addEventListener('click', () => void loadOwnerReferrals());
+ownerReferralsSettingForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void saveOwnerReferralReward();
+});
 
 businessMetricsRefresh.addEventListener('click', () => void loadBusinessMetrics());
 businessPeriodButtons.forEach((button, index) => button.addEventListener('click', () => {

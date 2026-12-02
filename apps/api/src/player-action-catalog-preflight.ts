@@ -33,6 +33,10 @@ const ALLOWED_FUNCTIONS = [
   'app.record_telegram_payment_instruction_message(bigint,bigint,bigint)',
   'app.claim_telegram_payment_instruction_expiry()',
   'app.complete_telegram_payment_instruction_expiry(uuid,uuid,text)',
+  'app.capture_telegram_referral(uuid,text)',
+  'app.get_telegram_referral_snapshot(uuid)',
+  'app.preview_telegram_referral_payout(uuid)',
+  'app.request_telegram_referral_payout(uuid,text)',
 ] as const;
 
 const ROUTINE_CANDIDATE_FUNCTION =
@@ -217,6 +221,10 @@ function buildPlayerActionCatalogPreflightSql(
           when routine.oid in (
             ${[
               'app.prepare_telegram_live_cbe_sms_destination(uuid,text)',
+              'app.capture_telegram_referral(uuid,text)',
+              'app.get_telegram_referral_snapshot(uuid)',
+              'app.preview_telegram_referral_payout(uuid)',
+              'app.request_telegram_referral_payout(uuid,text)',
               ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
               ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
             ]

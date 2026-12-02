@@ -91,6 +91,55 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
   if (!isRecord(value) || value.version !== 1 || typeof value.outcome !== 'string')
     return undefined;
   const keys = Object.keys(value);
+  const minor = (input: unknown): input is string =>
+    typeof input === 'string' && /^(0|[1-9][0-9]{0,14})$/u.test(input);
+  if (value.outcome === 'referral_overview') {
+    return keys.length === 13 &&
+      typeof value.code === 'string' &&
+      /^[0-9a-f]{32}$/u.test(value.code) &&
+      minor(value.rewardMinor) &&
+      minor(value.minimumFirstDepositMinor) &&
+      minor(value.minimumPayoutMinor) &&
+      minor(value.earnedMinor) &&
+      minor(value.availableMinor) &&
+      minor(value.pendingMinor) &&
+      typeof value.invitedCount === 'number' &&
+      Number.isSafeInteger(value.invitedCount) &&
+      value.invitedCount >= 0 &&
+      typeof value.qualifiedCount === 'number' &&
+      Number.isSafeInteger(value.qualifiedCount) &&
+      value.qualifiedCount >= 0 &&
+      value.qualifiedCount <= value.invitedCount &&
+      (value.pendingPlayerId === null || validSelectedPlayerId(value.pendingPlayerId)) &&
+      (value.latestPayoutStatus === null ||
+        ['pending', 'paid', 'rejected'].includes(String(value.latestPayoutStatus)))
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'referral_payout_preview') {
+    if (value.status === 'ready')
+      return keys.length === 6 &&
+        minor(value.amountMinor) &&
+        validSelectedPlayerId(value.playerId) &&
+        typeof value.confirmationToken === 'string' &&
+        /^[0-9a-f]{32}$/u.test(value.confirmationToken)
+        ? (value as unknown as TelegramPrivateActionResult)
+        : undefined;
+    return keys.length === 3 &&
+      ['pending', 'below_minimum', 'player_missing'].includes(String(value.status))
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'referral_payout_request') {
+    if (['pending', 'paid', 'rejected'].includes(String(value.status)))
+      return keys.length === 5 && minor(value.amountMinor) && validSelectedPlayerId(value.playerId)
+        ? (value as unknown as TelegramPrivateActionResult)
+        : undefined;
+    return keys.length === 3 &&
+      ['below_minimum', 'player_missing', 'changed'].includes(String(value.status))
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
   if (
     value.outcome === 'receiver_sms_screenshot_reference_probe' &&
     keys.length === 3 &&

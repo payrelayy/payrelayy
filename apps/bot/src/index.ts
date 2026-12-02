@@ -44,6 +44,7 @@ import {
 import { loadTelegramPaymentMethods } from './telegram-payment-methods.js';
 import { loadTelegramWithdrawalContact } from './telegram-withdrawal-contact.js';
 import { loadTelegramKemerbetPlayLink } from './telegram-play-link.js';
+import { presentTelegramReferral } from './telegram-referrals.js';
 import {
   inlineMenu,
   isDepositMenuButton,
@@ -79,6 +80,8 @@ import {
   reduceTelegramStandalonePlayerIdSubmission,
   reduceTelegramPlayerRegistrationCallbackAction,
   reduceTelegramRootMenuAction,
+  reduceTelegramReferralCommandAction,
+  reduceTelegramReferralCallbackAction,
 } from './telegram-private-action.js';
 import {
   TELEGRAM_GUIDED_DEPOSIT_INVALID_TEXT,
@@ -419,6 +422,31 @@ async function deliverPlayerAction(
   }
 }
 
+async function deliverReferralAction(
+  action: TelegramPrivateActionEnvelope,
+  botUsername: string,
+  reply: (text: string, keyboard?: InlineKeyboard) => Promise<unknown>,
+): Promise<void> {
+  try {
+    if (!playerActions.enabled) throw new Error('Telegram player actions are disabled.');
+    const result = await deliverTelegramPrivateActionWithRetry(action, playerActions);
+    if (
+      result.outcome !== 'referral_overview' &&
+      result.outcome !== 'referral_payout_preview' &&
+      result.outcome !== 'referral_payout_request'
+    )
+      throw new Error('Unexpected referral result.');
+    const presentation = presentTelegramReferral(result, botUsername);
+    await reply(
+      presentation.text,
+      presentation.buttons.length ? inlineMenu(presentation.buttons) : undefined,
+    );
+  } catch {
+    console.warn({ actionKind: action.kind }, 'Referral action is unavailable.');
+    await reply('Invite & Earn is unavailable right now. Please try again shortly.');
+  }
+}
+
 bot.on('message', async (context) => {
   const supportOutcome = await handleTelegramSupportMessage(
     {
@@ -477,6 +505,13 @@ bot.on('message', async (context) => {
     const rootAction = reduceTelegramRootMenuAction({ ...metadata, command: text });
     if (rootAction) {
       await deliverPlayerAction(rootAction, (replyText, keyboard) =>
+        context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+      );
+      return;
+    }
+    const referralAction = reduceTelegramReferralCommandAction({ ...metadata, command: text });
+    if (referralAction) {
+      await deliverReferralAction(referralAction, context.me.username, (replyText, keyboard) =>
         context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
       );
       return;
@@ -855,11 +890,18 @@ if (playerActions.enabled) {
       callbackData: context.callbackQuery.data,
     };
     const guidedDepositStart = isTelegramGuidedDepositStartCallback(callbackMetadata);
+    const referralAction = reduceTelegramReferralCallbackAction(callbackMetadata);
     const changePlayer = isTelegramSavedPlayerChangeCallback(callbackMetadata);
     const action =
       reduceTelegramDepositProofStatusCallbackAction(callbackMetadata) ??
       reduceTelegramPlayerRegistrationCallbackAction(callbackMetadata);
     await context.answerCallbackQuery();
+    if (referralAction) {
+      await deliverReferralAction(referralAction, context.me.username, (replyText, keyboard) =>
+        context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+      );
+      return;
+    }
     if (guidedDepositStart) {
       const methods = await loadTelegramPaymentMethods(
         config.supportContactUrl,

@@ -313,6 +313,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
         commands: [
           { command: 'start', description: 'Home' },
           { command: 'deposit', description: 'Deposit' },
+          { command: 'invite', description: 'Invite & Earn' },
           { command: 'support', description: 'Support' },
           { command: 'channel', description: 'Telegram Channel' },
         ],
@@ -1019,6 +1020,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
           { command: 'start', description: 'Home' },
           { command: 'deposit', description: 'Deposit' },
           { command: 'change_player_id', description: 'Change Player ID' },
+          { command: 'invite', description: 'Invite & Earn' },
           { command: 'support', description: 'Support' },
           { command: 'channel', description: 'Telegram Channel' },
         ],

@@ -124,6 +124,11 @@ const SAVE_PLAYER_SELECTION_SQL = `
   select selected_player_id, request_replayed
   from app.save_telegram_player_selection($1::uuid, $2::text)
 `;
+const CAPTURE_REFERRAL_SQL = 'select app.capture_telegram_referral($1::uuid,$2::text) as accepted';
+const REFERRAL_SNAPSHOT_SQL = 'select app.get_telegram_referral_snapshot($1::uuid) as result';
+const REFERRAL_PREVIEW_SQL = 'select app.preview_telegram_referral_payout($1::uuid) as result';
+const REFERRAL_REQUEST_SQL =
+  'select app.request_telegram_referral_payout($1::uuid,$2::text) as result';
 const REQUEST_PLAYER_VALIDATION_SQL = `
   select request_id, request_replayed
   from app.request_telegram_player_validation($1::uuid, $2::text)
@@ -643,7 +648,15 @@ async function handleRootMenu(
   database: TelegramPlayerActionDatabase,
   originInboundEventId: string,
   config: EnabledPlayerActionConfig,
+  referralCode?: string,
 ): Promise<TelegramPrivateActionResult> {
+  if (referralCode) {
+    const captured = oneRow(
+      (await database.query(CAPTURE_REFERRAL_SQL, [originInboundEventId, referralCode])).rows,
+    );
+    if (typeof captured.accepted !== 'boolean')
+      throw new TelegramPlayerActionRuntimeUnavailableError();
+  }
   const presentation = derivePlayerRegistrationCapabilityPresentation({
     originInboundEventId,
     keys: config.telegramActionCapability,
@@ -692,6 +705,120 @@ async function handleRootMenu(
     callbackData: presentation.callbackData,
     selectedPlayerId,
   };
+}
+
+function referralPayload(rows: readonly unknown[]): Record<string, unknown> {
+  const result = oneRow(rows).result;
+  if (!isRecord(result)) throw new TelegramPlayerActionRuntimeUnavailableError();
+  return result;
+}
+
+function referralMinor(value: unknown): value is string {
+  return typeof value === 'string' && /^(0|[1-9][0-9]{0,14})$/u.test(value);
+}
+
+async function handleReferralOverview(
+  database: TelegramPlayerActionDatabase,
+  inboundEventId: string,
+): Promise<TelegramPrivateActionResult> {
+  const value = referralPayload(
+    (await database.query(REFERRAL_SNAPSHOT_SQL, [inboundEventId])).rows,
+  );
+  if (
+    typeof value.code !== 'string' ||
+    !/^[0-9a-f]{32}$/u.test(value.code) ||
+    !referralMinor(value.rewardMinor) ||
+    !referralMinor(value.minimumFirstDepositMinor) ||
+    !referralMinor(value.minimumPayoutMinor) ||
+    !referralMinor(value.earnedMinor) ||
+    !referralMinor(value.availableMinor) ||
+    !referralMinor(value.pendingMinor) ||
+    typeof value.invitedCount !== 'number' ||
+    !Number.isSafeInteger(value.invitedCount) ||
+    typeof value.qualifiedCount !== 'number' ||
+    !Number.isSafeInteger(value.qualifiedCount) ||
+    (value.pendingPlayerId !== null && typeof value.pendingPlayerId !== 'string') ||
+    (value.latestPayoutStatus !== null &&
+      !['pending', 'paid', 'rejected'].includes(String(value.latestPayoutStatus)))
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return {
+    version: 1,
+    outcome: 'referral_overview',
+    code: value.code,
+    rewardMinor: value.rewardMinor,
+    minimumFirstDepositMinor: value.minimumFirstDepositMinor,
+    minimumPayoutMinor: value.minimumPayoutMinor,
+    invitedCount: value.invitedCount,
+    qualifiedCount: value.qualifiedCount,
+    earnedMinor: value.earnedMinor,
+    availableMinor: value.availableMinor,
+    pendingMinor: value.pendingMinor,
+    pendingPlayerId: value.pendingPlayerId as string | null,
+    latestPayoutStatus: value.latestPayoutStatus as 'pending' | 'paid' | 'rejected' | null,
+  };
+}
+
+async function handleReferralPreview(
+  database: TelegramPlayerActionDatabase,
+  inboundEventId: string,
+): Promise<TelegramPrivateActionResult> {
+  const value = referralPayload(
+    (await database.query(REFERRAL_PREVIEW_SQL, [inboundEventId])).rows,
+  );
+  if (
+    value.status === 'ready' &&
+    referralMinor(value.amountMinor) &&
+    typeof value.playerId === 'string' &&
+    /^[^\s\u0000-\u001f\u007f]{1,64}$/u.test(value.playerId) &&
+    typeof value.confirmationToken === 'string' &&
+    /^[0-9a-f]{32}$/u.test(value.confirmationToken)
+  )
+    return {
+      version: 1,
+      outcome: 'referral_payout_preview',
+      status: 'ready',
+      amountMinor: value.amountMinor,
+      playerId: value.playerId,
+      confirmationToken: value.confirmationToken,
+    };
+  if (
+    value.status === 'pending' ||
+    value.status === 'below_minimum' ||
+    value.status === 'player_missing'
+  )
+    return { version: 1, outcome: 'referral_payout_preview', status: value.status };
+  throw new TelegramPlayerActionRuntimeUnavailableError();
+}
+
+async function handleReferralRequest(
+  database: TelegramPlayerActionDatabase,
+  inboundEventId: string,
+  token: string,
+): Promise<TelegramPrivateActionResult> {
+  const value = referralPayload(
+    (await database.query(REFERRAL_REQUEST_SQL, [inboundEventId, token])).rows,
+  );
+  if (
+    (value.status === 'pending' || value.status === 'paid' || value.status === 'rejected') &&
+    referralMinor(value.amountMinor) &&
+    typeof value.playerId === 'string' &&
+    /^[^\s\u0000-\u001f\u007f]{1,64}$/u.test(value.playerId)
+  )
+    return {
+      version: 1,
+      outcome: 'referral_payout_request',
+      status: value.status,
+      amountMinor: value.amountMinor,
+      playerId: value.playerId,
+    };
+  if (
+    value.status === 'below_minimum' ||
+    value.status === 'player_missing' ||
+    value.status === 'changed'
+  )
+    return { version: 1, outcome: 'referral_payout_request', status: value.status };
+  throw new TelegramPlayerActionRuntimeUnavailableError();
 }
 
 async function getSavedPlayerSelection(
@@ -1691,7 +1818,13 @@ export function createPostgresTelegramPlayerActionRuntime(
         );
         switch (action.kind) {
           case 'root_menu':
-            return await handleRootMenu(pool, inboundEventId, config);
+            return await handleRootMenu(pool, inboundEventId, config, action.referralCode);
+          case 'referral_overview_command':
+            return await handleReferralOverview(pool, inboundEventId);
+          case 'referral_payout_preview_command':
+            return await handleReferralPreview(pool, inboundEventId);
+          case 'referral_payout_confirm_command':
+            return await handleReferralRequest(pool, inboundEventId, action.confirmationToken);
           case 'save_player_selection_command':
             return await handleSavePlayerSelection(pool, inboundEventId, action);
           case 'player_validation_request_command':

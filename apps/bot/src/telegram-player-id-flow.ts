@@ -79,6 +79,10 @@ export function presentTelegramPlayerIdFlowResult(
   context: TelegramPlayerIdFlowContext = {},
 ): TelegramPlayerIdFlowPresentation {
   switch (result.outcome) {
+    case 'referral_overview':
+    case 'referral_payout_preview':
+    case 'referral_payout_request':
+      throw new Error('Referral results use the dedicated private referral screen.');
     case 'deposit_outcome_none':
     case 'deposit_outcome_delivery':
     case 'deposit_outcome_completed':

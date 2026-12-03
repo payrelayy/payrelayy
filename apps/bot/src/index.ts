@@ -44,7 +44,7 @@ import {
 import { loadTelegramPaymentMethods } from './telegram-payment-methods.js';
 import { loadTelegramWithdrawalContact } from './telegram-withdrawal-contact.js';
 import { loadTelegramKemerbetPlayLink } from './telegram-play-link.js';
-import { presentTelegramReferral } from './telegram-referrals.js';
+import { presentTelegramReferral, type ReferralMessageEntity } from './telegram-referrals.js';
 import {
   inlineMenu,
   isDepositMenuButton,
@@ -425,7 +425,11 @@ async function deliverPlayerAction(
 async function deliverReferralAction(
   action: TelegramPrivateActionEnvelope,
   botUsername: string,
-  reply: (text: string, keyboard?: InlineKeyboard) => Promise<unknown>,
+  reply: (
+    text: string,
+    keyboard?: InlineKeyboard,
+    entities?: readonly ReferralMessageEntity[],
+  ) => Promise<unknown>,
 ): Promise<void> {
   try {
     if (!playerActions.enabled) throw new Error('Telegram player actions are disabled.');
@@ -440,11 +444,23 @@ async function deliverReferralAction(
     await reply(
       presentation.text,
       presentation.buttons.length ? inlineMenu(presentation.buttons) : undefined,
+      presentation.entities,
     );
   } catch {
     console.warn({ actionKind: action.kind }, 'Referral action is unavailable.');
     await reply('Invite & Earn is unavailable right now. Please try again shortly.');
   }
+}
+
+function referralReplyOptions(
+  keyboard?: InlineKeyboard,
+  entities?: readonly ReferralMessageEntity[],
+) {
+  return {
+    ...(keyboard ? { reply_markup: keyboard } : {}),
+    ...(entities?.length ? { entities: [...entities] } : {}),
+    link_preview_options: { is_disabled: true as const },
+  };
 }
 
 bot.on('message', async (context) => {
@@ -511,8 +527,11 @@ bot.on('message', async (context) => {
     }
     const referralAction = reduceTelegramReferralCommandAction({ ...metadata, command: text });
     if (referralAction) {
-      await deliverReferralAction(referralAction, context.me.username, (replyText, keyboard) =>
-        context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+      await deliverReferralAction(
+        referralAction,
+        context.me.username,
+        (replyText, keyboard, entities) =>
+          context.reply(replyText, referralReplyOptions(keyboard, entities)),
       );
       return;
     }
@@ -897,8 +916,11 @@ if (playerActions.enabled) {
       reduceTelegramPlayerRegistrationCallbackAction(callbackMetadata);
     await context.answerCallbackQuery();
     if (referralAction) {
-      await deliverReferralAction(referralAction, context.me.username, (replyText, keyboard) =>
-        context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+      await deliverReferralAction(
+        referralAction,
+        context.me.username,
+        (replyText, keyboard, entities) =>
+          context.reply(replyText, referralReplyOptions(keyboard, entities)),
       );
       return;
     }

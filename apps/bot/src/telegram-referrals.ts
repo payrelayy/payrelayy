@@ -9,6 +9,12 @@ type ReferralResult = Extract<
   }
 >;
 
+export interface ReferralMessageEntity {
+  readonly type: 'bold' | 'url';
+  readonly offset: number;
+  readonly length: number;
+}
+
 function etb(minor: string): string {
   const amount = BigInt(minor);
   return `${amount / 100n}.${(amount % 100n).toString().padStart(2, '0')}`;
@@ -17,35 +23,38 @@ function etb(minor: string): string {
 export function presentTelegramReferral(
   result: ReferralResult,
   botUsername: string,
-): { readonly text: string; readonly buttons: readonly PrivateTelegramMenuButton[] } {
+): {
+  readonly text: string;
+  readonly buttons: readonly PrivateTelegramMenuButton[];
+  readonly entities?: readonly ReferralMessageEntity[];
+} {
   if (!/^[A-Za-z0-9_]{5,32}$/u.test(botUsername))
     throw new Error('Telegram bot username is unavailable.');
 
   if (result.outcome === 'referral_overview') {
+    const title = '🎁 Invite & Earn';
     const link = `https://t.me/${botUsername}?start=r_${result.code}`;
+    const reward = `${etb(result.rewardMinor)} ETB`;
     const text = [
-      '🎁 Invite & Earn',
+      title,
       result.enabled
-        ? `Share your link. Earn ${etb(result.rewardMinor)} ETB once when a friend's first confirmed deposit is at least ${etb(result.minimumFirstDepositMinor)} ETB.`
-        : 'Referrals are temporarily off. Your earned balance and pending requests are safe.',
-      '',
+        ? `Share your link. Earn ${reward} per eligible users`
+        : 'Referrals are temporarily off.',
       result.enabled ? `Your link: ${link}` : '',
       `Qualified invites: ${result.qualifiedCount}`,
       `Earned: ${etb(result.earnedMinor)} ETB`,
       `Available: ${etb(result.availableMinor)} ETB`,
-      result.pendingMinor !== '0'
-        ? `Awaiting Owner credit: ${etb(result.pendingMinor)} ETB to Player ID ${result.pendingPlayerId}`
-        : result.enabled
-          ? `Request credit from ${etb(result.minimumPayoutMinor)} ETB. Credit goes to your saved, verified Player ID.`
-          : '',
-      result.pendingMinor === '0' && result.latestPayoutStatus === 'paid'
-        ? 'Your last reward credit was marked completed by Owner.'
-        : result.pendingMinor === '0' && result.latestPayoutStatus === 'rejected'
-          ? 'Your last request was rejected. Your balance is available for a new request.'
-          : '',
+      result.enabled ? `Minimum credit: ${etb(result.minimumPayoutMinor)} ETB` : '',
     ]
       .filter(Boolean)
       .join('\n');
+    const entities: ReferralMessageEntity[] = [{ type: 'bold', offset: 0, length: title.length }];
+    if (result.enabled) {
+      entities.push(
+        { type: 'bold', offset: text.indexOf(reward), length: reward.length },
+        { type: 'url', offset: text.indexOf(link), length: link.length },
+      );
+    }
     const buttons: PrivateTelegramMenuButton[] = result.enabled
       ? [
           {
@@ -60,7 +69,7 @@ export function presentTelegramReferral(
       BigInt(result.availableMinor) >= BigInt(result.minimumPayoutMinor)
     )
       buttons.push({ text: '💳 Request credit', callbackData: 'rwp1.preview' });
-    return { text, buttons };
+    return { text, buttons, entities };
   }
 
   if (result.outcome === 'referral_payout_preview') {

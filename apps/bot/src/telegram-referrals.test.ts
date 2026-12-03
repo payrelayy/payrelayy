@@ -3,33 +3,57 @@ import { describe, expect, it } from 'vitest';
 import { presentTelegramReferral } from './telegram-referrals.js';
 
 describe('Telegram referral presentation', () => {
-  it('shows only a bot deep link, balance, and a payout action at the minimum', () => {
+  it('shows the concise adjustable reward message with a clickable link and payout action', () => {
     const code = 'c'.repeat(32);
-    const presentation = presentTelegramReferral(
-      {
-        version: 1,
-        outcome: 'referral_overview',
-        enabled: true,
-        code,
-        rewardMinor: '1000',
-        minimumFirstDepositMinor: '2500',
-        minimumPayoutMinor: '2500',
-        invitedCount: 3,
-        qualifiedCount: 3,
-        earnedMinor: '3000',
-        availableMinor: '3000',
-        pendingMinor: '0',
-        pendingPlayerId: null,
-        latestPayoutStatus: null,
-      },
-      'FetanAgentBot',
+    const overview = {
+      version: 1,
+      outcome: 'referral_overview',
+      enabled: true,
+      code,
+      rewardMinor: '1000',
+      minimumFirstDepositMinor: '2500',
+      minimumPayoutMinor: '2500',
+      invitedCount: 3,
+      qualifiedCount: 3,
+      earnedMinor: '3000',
+      availableMinor: '3000',
+      pendingMinor: '0',
+      pendingPlayerId: null,
+      latestPayoutStatus: null,
+    } as const;
+    const presentation = presentTelegramReferral(overview, 'FetanAgentBot');
+    const link = `https://t.me/FetanAgentBot?start=r_${code}`;
+    expect(presentation.text).toBe(
+      [
+        '🎁 Invite & Earn',
+        'Share your link. Earn 10.00 ETB per eligible users',
+        `Your link: ${link}`,
+        'Qualified invites: 3',
+        'Earned: 30.00 ETB',
+        'Available: 30.00 ETB',
+        'Minimum credit: 25.00 ETB',
+      ].join('\n'),
     );
-    expect(presentation.text).toContain(`https://t.me/FetanAgentBot?start=r_${code}`);
-    expect(presentation.text).toContain('Available: 30.00 ETB');
+    expect(
+      presentation.entities?.map((entity) => ({
+        type: entity.type,
+        text: presentation.text.slice(entity.offset, entity.offset + entity.length),
+      })),
+    ).toEqual([
+      { type: 'bold', text: '🎁 Invite & Earn' },
+      { type: 'bold', text: '10.00 ETB' },
+      { type: 'url', text: link },
+    ]);
     expect(presentation.buttons).toEqual([
       expect.objectContaining({ text: '📤 Share my link' }),
       { text: '💳 Request credit', callbackData: 'rwp1.preview' },
     ]);
+    const pending = presentTelegramReferral(
+      { ...overview, pendingMinor: '3000', pendingPlayerId: 'PLAYER123' },
+      'FetanAgentBot',
+    );
+    expect(pending.text).toBe(presentation.text);
+    expect(pending.buttons).toHaveLength(1);
   });
 
   it('hides the invite link and credit action while referrals are off', () => {
@@ -55,6 +79,7 @@ describe('Telegram referral presentation', () => {
     expect(presentation.text).toContain('temporarily off');
     expect(presentation.text).toContain('Available: 30.00 ETB');
     expect(presentation.text).not.toContain('https://t.me/');
+    expect(presentation.text).not.toContain('Minimum credit:');
     expect(presentation.buttons).toEqual([]);
     expect(
       presentTelegramReferral(

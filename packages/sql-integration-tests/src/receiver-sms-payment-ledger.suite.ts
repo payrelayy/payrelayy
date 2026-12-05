@@ -2381,6 +2381,73 @@ export function registerOwnerDuplicateCreditStatusSqlTests(
           },
         ]);
 
+        // A different Telegram account can submit a later, genuine Owner manual
+        // credit to the same Player. Its first-deposit slot is used without a reward.
+        const secondSubmitter = await fixtureTelegramActor(client, getOwner(), false);
+        const secondInbound = await fixtureInboundEvent(client, secondSubmitter.identityId);
+        const secondCapture = await client.query<{ accepted: boolean }>(
+          'select app.capture_telegram_referral($1::uuid,$2::text) as accepted',
+          [secondInbound, referral.rows[0]!.result.code],
+        );
+        expect(secondCapture.rows).toEqual([{ accepted: true }]);
+        const secondFingerprint = hexDigest();
+        const secondCandidate = await client.query<{ id: string }>(
+          `insert into app.receiver_sms_deposit_candidates (
+            origin_inbound_event_id,origin_identity_id,submitting_customer_id,
+            beneficiary_customer_id,platform_id,player_account_id,
+            player_deposit_eligibility_decision_id,payment_provider_id,provider_code,
+            reference_ciphertext,reference_fingerprint,reference_masked,
+            reference_key_version,reference_profile_version,semantic_input_hmac,submitted_at
+          ) select $2::uuid,$3::uuid,$4::uuid,beneficiary_customer_id,
+              platform_id,player_account_id,player_deposit_eligibility_decision_id,
+              payment_provider_id,provider_code,reference_ciphertext,$5::text,
+              reference_masked,reference_key_version,reference_profile_version,
+              $6::text,clock_timestamp()
+            from app.receiver_sms_deposit_candidates where id = $1::uuid
+            returning id`,
+          [
+            creditedCandidate,
+            secondInbound,
+            secondSubmitter.identityId,
+            secondSubmitter.customerId,
+            secondFingerprint,
+            `hmac-sha256-v1:${hexDigest()}`,
+          ],
+        );
+        const manualCredit = await client.query<{ id: string }>(
+          `insert into app.owner_manual_payment_cases (
+            provider_code,payment_provider_id,reference_fingerprint,reference_masked,
+            candidate_id,status,amount_minor,receiver_account_id,
+            receiver_account_version,decided_by_admin_id,completed_by_admin_id,
+            completed_at,bank_payment_confirmed
+          ) select candidate.provider_code,candidate.payment_provider_id,
+              candidate.reference_fingerprint,candidate.reference_masked,
+              candidate.id,'manually_credited',2500,receiver.id,receiver.version,
+              admin.id,admin.id,clock_timestamp(),true
+            from app.receiver_sms_deposit_candidates candidate
+            join app.receiver_accounts receiver
+              on receiver.provider_id = candidate.payment_provider_id
+             and receiver.status = 'active' and receiver.retired_at is null
+            join app.admin_users admin on admin.auth_user_id = $2::uuid
+            where candidate.id = $1::uuid returning id`,
+          [secondCandidate.rows[0]!.id, getOwner()],
+        );
+        expect(manualCredit.rows).toHaveLength(1);
+        const reusedPlayer = await client.query<{
+          source_id: string;
+          reward_count: string;
+        }>(
+          `select first.source_id,
+              (select count(*)::text from app.referral_rewards reward
+                where reward.invitee_customer_id = first.invitee_customer_id) as reward_count
+            from app.referral_first_deposits first
+            where first.invitee_customer_id = $1::uuid`,
+          [secondSubmitter.customerId],
+        );
+        expect(reusedPlayer.rows).toEqual([
+          { source_id: manualCredit.rows[0]!.id, reward_count: '0' },
+        ]);
+
         const creditedIdentity = await client.query<{ origin_identity_id: string }>(
           `select origin_identity_id from app.receiver_sms_deposit_candidates where id = $1::uuid`,
           [creditedCandidate],

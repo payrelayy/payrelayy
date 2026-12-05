@@ -2236,6 +2236,29 @@ export function registerOwnerDuplicateCreditStatusSqlTests(
           fingerprint,
           new Date().toISOString(),
         );
+        const creditedSubmitter = await client.query<{
+          submitting_customer_id: string;
+          origin_identity_id: string;
+        }>(
+          `select submitting_customer_id,origin_identity_id
+             from app.receiver_sms_deposit_candidates where id = $1::uuid`,
+          [creditedCandidate],
+        );
+        const inviter = await fixtureTelegramActor(client, getOwner(), false);
+        const inviterEvent = await fixtureInboundEvent(client, inviter.identityId);
+        const referral = await client.query<{ result: { code: string } }>(
+          'select app.get_telegram_referral_snapshot($1::uuid) as result',
+          [inviterEvent],
+        );
+        const inviteeEvent = await fixtureInboundEvent(
+          client,
+          creditedSubmitter.rows[0]!.origin_identity_id,
+        );
+        const captured = await client.query<{ accepted: boolean }>(
+          'select app.capture_telegram_referral($1::uuid,$2::text) as accepted',
+          [inviteeEvent, referral.rows[0]!.result.code],
+        );
+        expect(captured.rows).toEqual([{ accepted: true }]);
         await client.query(
           `update app.inbound_events inbound set processed_at = candidate.submitted_at
             from app.receiver_sms_deposit_candidates candidate
@@ -2336,6 +2359,27 @@ export function registerOwnerDuplicateCreditStatusSqlTests(
         );
         expect(confirmed.rows).toEqual([{ deposit_status: 'executed' }]);
         await client.query('reset role');
+        const earnedReferral = await client.query<{
+          source_id: string;
+          first_amount_minor: string;
+          reward_amount_minor: string;
+        }>(
+          `select first.source_id,first.amount_minor::text as first_amount_minor,
+                  reward.amount_minor::text as reward_amount_minor
+             from app.referral_first_deposits first
+             join app.referral_rewards reward
+               on reward.invitee_customer_id = first.invitee_customer_id
+            where first.invitee_customer_id = $1::uuid
+              and reward.inviter_customer_id = $2::uuid`,
+          [creditedSubmitter.rows[0]!.submitting_customer_id, inviter.customerId],
+        );
+        expect(earnedReferral.rows).toEqual([
+          {
+            source_id: settled.rows[0]!.deposit_intent_id,
+            first_amount_minor: '10100',
+            reward_amount_minor: '1000',
+          },
+        ]);
 
         const creditedIdentity = await client.query<{ origin_identity_id: string }>(
           `select origin_identity_id from app.receiver_sms_deposit_candidates where id = $1::uuid`,

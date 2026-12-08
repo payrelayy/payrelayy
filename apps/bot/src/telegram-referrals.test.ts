@@ -89,7 +89,7 @@ describe('Telegram referral presentation', () => {
     ).toContain('temporarily off');
   });
 
-  it('captures the reviewed Player ID in the confirmation button and keeps pending requests separate', () => {
+  it('confirms the destination without showing internal reward handling', () => {
     const token = 'd'.repeat(32);
     const preview = presentTelegramReferral(
       {
@@ -102,19 +102,56 @@ describe('Telegram referral presentation', () => {
       },
       'FetanAgentBot',
     );
-    expect(preview.text).toContain('Player ID: PLAYER123');
+    expect(preview.text).toBe('Confirm reward credit\nAmount: 30.00 ETB\nPlayer ID: PLAYER123');
     expect(preview.buttons).toEqual([
       { text: 'Confirm request', callbackData: `rwp1.confirm.${token}` },
     ]);
+    const pendingPreview = presentTelegramReferral(
+      { version: 1, outcome: 'referral_payout_preview', status: 'pending' },
+      'FetanAgentBot',
+    );
+    expect(pendingPreview.text).toBe('Your credit request is pending. Check /invite for status.');
+    expect(pendingPreview.buttons).toEqual([]);
+
+    const pendingRequest = presentTelegramReferral(
+      {
+        version: 1,
+        outcome: 'referral_payout_request',
+        status: 'pending',
+        amountMinor: '3000',
+        playerId: 'PLAYER123',
+      },
+      'FetanAgentBot',
+    );
+    expect(pendingRequest.text).toBe('✅ Credit request submitted. Check /invite for status.');
+    expect(pendingRequest.text).not.toContain('PLAYER123');
+    expect(pendingRequest.buttons).toEqual([]);
+
     expect(
       presentTelegramReferral(
         {
           version: 1,
-          outcome: 'referral_payout_preview',
-          status: 'pending',
+          outcome: 'referral_payout_request',
+          status: 'paid',
+          amountMinor: '3000',
+          playerId: 'PLAYER123',
         },
         'FetanAgentBot',
-      ).buttons,
-    ).toEqual([]);
+      ).text,
+    ).toBe('✅ Reward credited. Check /invite for your balance.');
+    expect(
+      presentTelegramReferral(
+        {
+          version: 1,
+          outcome: 'referral_payout_request',
+          status: 'rejected',
+          amountMinor: '3000',
+          playerId: 'PLAYER123',
+        },
+        'FetanAgentBot',
+      ).text,
+    ).toBe(
+      'Credit request declined. Your balance is available again. Open /invite to request credit.',
+    );
   });
 });

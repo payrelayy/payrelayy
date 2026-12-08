@@ -49,11 +49,37 @@ describe('Telegram referral presentation', () => {
       { text: '💳 Request credit', callbackData: 'rwp1.preview' },
     ]);
     const pending = presentTelegramReferral(
-      { ...overview, pendingMinor: '3000', pendingPlayerId: 'PLAYER123' },
+      {
+        ...overview,
+        availableMinor: '0',
+        pendingMinor: '3000',
+        pendingPlayerId: 'PLAYER123',
+        latestPayoutStatus: 'pending',
+      },
       'FetanAgentBot',
     );
-    expect(pending.text).toBe(presentation.text);
+    expect(pending.text).toBe(
+      presentation.text.replace(
+        'Available: 30.00 ETB',
+        'Available: 0.00 ETB\nCredit request: Pending (30.00 ETB)',
+      ),
+    );
+    expect(pending.text).not.toContain('PLAYER123');
     expect(pending.buttons).toHaveLength(1);
+
+    const credited = presentTelegramReferral(
+      { ...overview, availableMinor: '0', latestPayoutStatus: 'paid' },
+      'FetanAgentBot',
+    );
+    expect(credited.text).toContain('Credit request: Credited');
+    expect(credited.text).not.toContain('Credit request: Pending');
+
+    const declined = presentTelegramReferral(
+      { ...overview, latestPayoutStatus: 'rejected' },
+      'FetanAgentBot',
+    );
+    expect(declined.text).toContain('Credit request: Declined');
+    expect(declined.buttons).toHaveLength(2);
   });
 
   it('hides the invite link and credit action while referrals are off', () => {

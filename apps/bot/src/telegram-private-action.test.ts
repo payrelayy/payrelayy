@@ -1064,6 +1064,24 @@ describe('private Telegram action reducers', () => {
     });
   });
 
+  it.each([
+    'ID 28418789',
+    'My ID: 28418789',
+    'Player ID 28418789',
+    'My player id: 28418789',
+    'My Player ID: `28418789`',
+    'Hi Kemerbet agent, I want to deposit 200 ETB.\nMy Player ID: `28418789`',
+    'Hi Kemerbet agent, I want to deposit 200 ETB.\r\nPlayer ID: 28418789',
+  ])('extracts one clearly labelled eight-digit Player ID: %s', (text) => {
+    expect(
+      reduceTelegramStandalonePlayerIdSubmission({
+        ...privateMetadata,
+        text,
+        playerValidationEnabled: true,
+      }),
+    ).toMatchObject({ kind: 'player_validation_request_command', playerId: '28418789' });
+  });
+
   it('uses the existing selection action when signed validation is disabled', () => {
     expect(
       reduceTelegramStandalonePlayerIdSubmission({
@@ -1077,10 +1095,16 @@ describe('private Telegram action reducers', () => {
   it.each([
     '1234567',
     '123456789',
-    'ID 12345678',
     '12345678 paid',
     '/12345678',
     '１２３４５６７８',
+    'Transaction ID: 12345678',
+    'My Player ID: `12345678',
+    'My Player ID: 12345678 extra',
+    'My Player ID: 12345678\nMy Player ID: 87654321',
+    'Hi, call me at 0912345678.\nMy Player ID: 12345678',
+    'Transaction ID: TB12345678\nMy Player ID: 12345678',
+    'Receipt: https://example.invalid/123\nMy Player ID: 12345678',
   ])('does not mistake other text for a standalone Player ID: %s', (text) => {
     expect(
       reduceTelegramStandalonePlayerIdSubmission({

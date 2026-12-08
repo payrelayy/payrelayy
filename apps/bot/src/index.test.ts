@@ -1729,6 +1729,24 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(runtime.ingressDeliveries).toHaveLength(0);
   });
 
+  it('checks a labelled Player ID in a deposit question without treating the amount as payment', async () => {
+    await loadComposition(false, true, true, false, true);
+    runtime.actionResult = { version: 1, outcome: 'player_validation_queued' };
+    const context = messageContext(
+      'Hi Kemerbet agent, I want to deposit 200 ETB.\nMy Player ID: `28418789`',
+    );
+    await runtime.messageHandler!(context);
+
+    expect(runtime.actionDeliveries).toEqual([
+      expect.objectContaining({
+        kind: 'player_validation_request_command',
+        playerId: '28418789',
+      }),
+    ]);
+    expect(context.replies).toEqual([expect.stringContaining('Checking your Player ID')]);
+    expect(runtime.ingressDeliveries).toHaveLength(0);
+  });
+
   it('treats eight digits replying to payment instructions as a Player ID, not a payment', async () => {
     await loadComposition(false, true, true, false, true);
     runtime.actionResult = { version: 1, outcome: 'player_validation_queued' };

@@ -35,6 +35,14 @@ export function presentTelegramReferral(
     const title = '🎁 Invite & Earn';
     const link = `https://t.me/${botUsername}?start=r_${result.code}`;
     const reward = `${etb(result.rewardMinor)} ETB`;
+    const creditStatus =
+      result.latestPayoutStatus === 'pending'
+        ? `Credit request: Pending (${etb(result.pendingMinor)} ETB)`
+        : result.latestPayoutStatus === 'paid'
+          ? 'Credit request: Credited'
+          : result.latestPayoutStatus === 'rejected'
+            ? 'Credit request: Declined'
+            : '';
     const text = [
       title,
       result.enabled
@@ -44,6 +52,7 @@ export function presentTelegramReferral(
       `Qualified invites: ${result.qualifiedCount}`,
       `Earned: ${etb(result.earnedMinor)} ETB`,
       `Available: ${etb(result.availableMinor)} ETB`,
+      creditStatus,
       result.enabled ? `Minimum credit: ${etb(result.minimumPayoutMinor)} ETB` : '',
     ]
       .filter(Boolean)

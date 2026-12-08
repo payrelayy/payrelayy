@@ -80,7 +80,7 @@ export function presentTelegramReferral(
       };
     if (result.status === 'pending')
       return {
-        text: 'Your reward credit request is awaiting Owner review. Check /invite for its status.',
+        text: 'Your credit request is pending. Check /invite for status.',
         buttons: [],
       };
     if (result.status === 'below_minimum')
@@ -95,7 +95,7 @@ export function presentTelegramReferral(
       };
     if (result.status !== 'ready') throw new Error('Unexpected referral payout preview.');
     return {
-      text: `Confirm reward credit request\nAmount: ${etb(result.amountMinor)} ETB\nPlayer ID: ${result.playerId}\n\nOwner will credit this Player ID manually after review.`,
+      text: `Confirm reward credit\nAmount: ${etb(result.amountMinor)} ETB\nPlayer ID: ${result.playerId}`,
       buttons: [
         { text: 'Confirm request', callbackData: `rwp1.confirm.${result.confirmationToken}` },
       ],
@@ -104,17 +104,17 @@ export function presentTelegramReferral(
 
   if (result.status === 'pending')
     return {
-      text: `✅ Request sent to Owner\nAmount: ${etb(result.amountMinor)} ETB\nPlayer ID: ${result.playerId}\n\nCheck /invite for status.`,
+      text: '✅ Credit request submitted. Check /invite for status.',
       buttons: [],
     };
   if (result.status === 'paid')
     return {
-      text: 'This reward request was marked credited by Owner. Check /invite for your balance.',
+      text: '✅ Reward credited. Check /invite for your balance.',
       buttons: [],
     };
   if (result.status === 'rejected')
     return {
-      text: 'This reward request was rejected. Your reward balance is available again; open /invite to request credit.',
+      text: 'Credit request declined. Your balance is available again. Open /invite to request credit.',
       buttons: [],
     };
   return {

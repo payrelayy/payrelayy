@@ -5,7 +5,7 @@ export class OwnerReferralsUnavailableError extends Error {}
 interface ReferralDatabase {
   query(
     sql: string,
-    values: readonly (string | boolean)[],
+    values: readonly (string | boolean | null)[],
   ): Promise<{ readonly rows: readonly unknown[] }>;
 }
 
@@ -28,6 +28,21 @@ export interface OwnerReferralDashboard {
   readonly pendingCount: number;
   readonly pendingMinor: string;
   readonly requests: readonly OwnerReferralRequest[];
+}
+
+export interface OwnerReferralHistoryRequest extends OwnerReferralRequest {
+  readonly status: 'pending' | 'paid' | 'rejected';
+  readonly decidedAt: string | null;
+}
+
+export interface OwnerReferralHistory {
+  readonly status: 'pending' | 'paid' | 'rejected';
+  readonly totalCount: number;
+  readonly totalMinor: string;
+  readonly requests: readonly OwnerReferralHistoryRequest[];
+  readonly hasMore: boolean;
+  readonly nextBeforeAt: string | null;
+  readonly nextBeforeId: string | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -78,6 +93,21 @@ function parseRequest(raw: unknown): OwnerReferralRequest {
   };
 }
 
+function parseHistoryRequest(raw: unknown): OwnerReferralHistoryRequest {
+  const row = object(raw);
+  const request = parseRequest(row);
+  if (
+    !['pending', 'paid', 'rejected'].includes(String(row.status)) ||
+    (row.status === 'pending' ? row.decidedAt !== null : row.decidedAt === null)
+  )
+    throw new OwnerReferralsUnavailableError();
+  return {
+    ...request,
+    status: row.status as OwnerReferralHistoryRequest['status'],
+    decidedAt: row.decidedAt === null ? null : timestamp(row.decidedAt),
+  };
+}
+
 function oneValue(result: { readonly rows: readonly unknown[] }, key: string): unknown {
   if (result.rows.length !== 1) throw new OwnerReferralsUnavailableError();
   return object(result.rows[0])[key];
@@ -120,6 +150,63 @@ export class PostgresOwnerReferrals {
       )
         throw new OwnerReferralsUnavailableError();
       return dashboard;
+    } catch (error) {
+      if (error instanceof OwnerReferralsUnavailableError) throw error;
+      throw new OwnerReferralsUnavailableError();
+    }
+  }
+
+  async history(
+    actor: string,
+    status: 'pending' | 'paid' | 'rejected',
+    beforeAt: string | null,
+    beforeId: string | null,
+  ): Promise<OwnerReferralHistory> {
+    if (
+      !UUID.test(actor) ||
+      !['pending', 'paid', 'rejected'].includes(status) ||
+      (beforeAt === null) !== (beforeId === null) ||
+      (beforeAt !== null && (!Number.isFinite(Date.parse(beforeAt)) || !UUID.test(beforeId!)))
+    )
+      throw new OwnerReferralsRejectedError();
+    try {
+      const value = object(
+        oneValue(
+          await this.database.query(
+            'select app.get_owner_referral_history($1::uuid,$2::text,$3::timestamptz,$4::uuid,$5::integer) as result',
+            [actor, status, beforeAt, beforeId, '25'],
+          ),
+          'result',
+        ),
+      );
+      if (
+        value.status !== status ||
+        !Array.isArray(value.requests) ||
+        value.requests.length > 25 ||
+        typeof value.hasMore !== 'boolean' ||
+        (value.hasMore
+          ? typeof value.nextBeforeAt !== 'string' ||
+            typeof value.nextBeforeId !== 'string' ||
+            !UUID.test(value.nextBeforeId)
+          : value.nextBeforeAt !== null || value.nextBeforeId !== null)
+      )
+        throw new OwnerReferralsUnavailableError();
+      const history: OwnerReferralHistory = {
+        status,
+        totalCount: count(value.totalCount),
+        totalMinor: minor(value.totalMinor),
+        requests: value.requests.map(parseHistoryRequest),
+        hasMore: value.hasMore,
+        nextBeforeAt: value.nextBeforeAt === null ? null : timestamp(value.nextBeforeAt),
+        nextBeforeId: value.nextBeforeId as string | null,
+      };
+      if (
+        history.requests.some((row) => row.status !== status) ||
+        history.totalCount < history.requests.length ||
+        (history.hasMore && history.requests.length !== 25)
+      )
+        throw new OwnerReferralsUnavailableError();
+      return history;
     } catch (error) {
       if (error instanceof OwnerReferralsUnavailableError) throw error;
       throw new OwnerReferralsUnavailableError();

@@ -3014,6 +3014,44 @@ export function buildOwnerControlApp(
     }
   });
 
+  app.get<{
+    Querystring: { status?: string; beforeAt?: string; beforeId?: string };
+  }>('/v1/owner/referrals/history', async (request, reply) => {
+    try {
+      const { status, beforeAt, beforeId } = request.query;
+      if (
+        Object.keys(request.query).some(
+          (key) => !['status', 'beforeAt', 'beforeId'].includes(key),
+        ) ||
+        (status !== 'pending' && status !== 'paid' && status !== 'rejected') ||
+        (beforeAt === undefined) !== (beforeId === undefined) ||
+        (beforeAt !== undefined &&
+          (typeof beforeAt !== 'string' ||
+            !Number.isFinite(Date.parse(beforeAt)) ||
+            typeof beforeId !== 'string' ||
+            !UUID_V4_PATTERN.test(beforeId)))
+      )
+        return reply.code(400).send({ error: 'invalid_request' });
+      const actor = await ownerSubject(request.raw.rawHeaders);
+      if (!dependencies.runtime.referrals)
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      const history = await dependencies.runtime.referrals.history(
+        actor,
+        status,
+        beforeAt ?? null,
+        beforeId ?? null,
+      );
+      return reply.header('Cache-Control', 'no-store').code(200).send(history);
+    } catch (error) {
+      if (error instanceof OwnerAuthenticationRejectedError)
+        return reply.code(403).send({ error: 'forbidden' });
+      if (error instanceof OwnerReferralsRejectedError)
+        return reply.code(400).send({ error: 'invalid_request' });
+      request.log.warn('Owner referral history is unavailable.');
+      return reply.code(503).send({ error: 'owner_control_unavailable' });
+    }
+  });
+
   app.post('/v1/owner/referrals/reward', async (request, reply) => {
     try {
       const body = exactObject(request.body, ['rewardMinor', 'requestId']);

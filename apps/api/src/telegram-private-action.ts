@@ -432,12 +432,14 @@ export function parseTelegramPrivateActionEnvelope(
         telegramMessageId: parsed.telegramMessageId as number | null,
       };
     case 'player_validation_outcome_claim':
+    case 'referral_notification_claim':
       return parsed.version === 1 &&
         Object.keys(parsed).length === 2 &&
         hasOnlyKeys(parsed, OUTCOME_CLAIM_KEYS)
-        ? { version: 1, kind: 'player_validation_outcome_claim' }
+        ? { version: 1, kind: parsed.kind }
         : undefined;
     case 'player_validation_outcome_complete':
+    case 'referral_notification_complete':
       if (
         parsed.version !== 1 ||
         Object.keys(parsed).length !== OUTCOME_COMPLETE_KEYS.size ||
@@ -458,7 +460,7 @@ export function parseTelegramPrivateActionEnvelope(
         return undefined;
       return {
         version: 1,
-        kind: 'player_validation_outcome_complete',
+        kind: parsed.kind,
         notificationId: parsed.notificationId,
         leaseToken: parsed.leaseToken,
         deliveryResult: parsed.deliveryResult as 'sent' | 'retry' | 'unavailable',

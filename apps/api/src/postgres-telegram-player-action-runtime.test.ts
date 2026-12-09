@@ -502,6 +502,64 @@ describe('bot-only Telegram Player validation outcome runtime', () => {
   });
 });
 
+describe('bot-only referral notification runtime', () => {
+  it('claims and completes a bounded reward message without customer input', async () => {
+    const calls: { query: string; values: readonly unknown[] }[] = [];
+    const database: TelegramPlayerActionDatabase = {
+      async query(query, values) {
+        calls.push({ query, values });
+        if (query.includes('claim_telegram_referral_notification'))
+          return {
+            rows: [
+              {
+                notification_id: '7e868cac-6ef2-4203-ad6e-449043111937',
+                notification_lease_token: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+                notification_private_chat_id: '123456789',
+                notification_outcome_code: 'earned',
+                notification_amount_minor: '1000',
+                notification_available_minor: '3000',
+                notification_can_request_credit: true,
+              },
+            ],
+          };
+        if (query.includes('complete_telegram_referral_notification'))
+          return { rows: [{ accepted: true }] };
+        throw new Error('Unexpected customer-action statement.');
+      },
+      async end() {},
+    };
+    const runtime = createPostgresTelegramPlayerActionRuntime(actionConfig, database);
+    const claim: TelegramPrivateActionEnvelope = {
+      version: 1,
+      kind: 'referral_notification_claim',
+    };
+    expect(await runtime.handle(claim, Buffer.from(JSON.stringify(claim)))).toMatchObject({
+      outcome: 'referral_notification_delivery',
+      amountMinor: '1000',
+      availableMinor: '3000',
+      canRequestCredit: true,
+    });
+    const complete: TelegramPrivateActionEnvelope = {
+      version: 1,
+      kind: 'referral_notification_complete',
+      notificationId: '7e868cac-6ef2-4203-ad6e-449043111937',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+      deliveryResult: 'sent',
+      telegramMessageId: 42,
+    };
+    expect(await runtime.handle(complete, Buffer.from(JSON.stringify(complete)))).toEqual({
+      version: 1,
+      outcome: 'referral_notification_completed',
+      accepted: true,
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.values).toEqual([complete.notificationId, complete.leaseToken, 'sent', 42]);
+    expect(calls.map((call) => call.query).join('\n')).not.toContain(
+      'record_public_telegram_action_inbound_event',
+    );
+  });
+});
+
 describe('bot-only Telegram temporary deposit message runtime', () => {
   it('records, claims, and completes a deletion without recording a customer inbound event', async () => {
     const calls: { query: string; values: readonly unknown[] }[] = [];

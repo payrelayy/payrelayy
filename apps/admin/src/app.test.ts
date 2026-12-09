@@ -1560,6 +1560,31 @@ describe('Owner-control HTTP boundary', () => {
               ],
             };
           },
+          history: async (actor, status, beforeAt, beforeId) => {
+            calls.push(['history', actor, status, beforeAt, beforeId]);
+            return {
+              status,
+              totalCount: status === 'paid' ? 1 : 0,
+              totalMinor: status === 'paid' ? '3000' : '0',
+              requests:
+                status === 'paid'
+                  ? [
+                      {
+                        id: pilotRevisionId,
+                        telegramId: '123456789',
+                        amountMinor: '3000',
+                        playerId: '32584710',
+                        requestedAt: '2026-12-02T10:00:00.000Z',
+                        decidedAt: '2026-12-03T10:00:00.000Z',
+                        status: 'paid' as const,
+                      },
+                    ]
+                  : [],
+              hasMore: false,
+              nextBeforeAt: null,
+              nextBeforeId: null,
+            };
+          },
           setReward: async (actor, amount) => {
             calls.push(['set', actor, amount]);
             return { rewardMinor: amount, version: '2' };
@@ -1594,6 +1619,25 @@ describe('Owner-control HTTP boundary', () => {
       expect(dashboard.statusCode).toBe(200);
       expect(dashboard.headers['cache-control']).toContain('no-store');
       expect(dashboard.json().requests[0].playerId).toBe('32584710');
+      const historyUrl = '/v1/owner/referrals/history?status=paid';
+      expect((await app.inject({ method: 'GET', url: historyUrl })).statusCode).toBe(403);
+      expect(
+        (
+          await app.inject({
+            method: 'GET',
+            url: '/v1/owner/referrals/history?status=other',
+            headers: { authorization: `Bearer ${bearer}` },
+          })
+        ).statusCode,
+      ).toBe(400);
+      const history = await app.inject({
+        method: 'GET',
+        url: historyUrl,
+        headers: { authorization: `Bearer ${bearer}` },
+      });
+      expect(history.statusCode).toBe(200);
+      expect(history.headers['cache-control']).toContain('no-store');
+      expect(history.json().requests[0]).toMatchObject({ status: 'paid', amountMinor: '3000' });
 
       const rewardUrl = '/v1/owner/referrals/reward';
       const rewardPayload = { rewardMinor: '1200', requestId: pilotRequestId };
@@ -1657,6 +1701,7 @@ describe('Owner-control HTTP boundary', () => {
       expect(decided.json()).toEqual({ id: pilotRevisionId, status: 'rejected' });
       expect(calls).toEqual([
         ['dashboard', authUserId],
+        ['history', authUserId, 'paid', null, null],
         ['set', authUserId, '1200'],
         ['enabled', authUserId, false],
         ['decide', authUserId, pilotRevisionId, 'rejected'],

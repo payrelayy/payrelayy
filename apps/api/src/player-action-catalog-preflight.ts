@@ -77,9 +77,10 @@ function buildPlayerActionCatalogPreflightSql(
   const allowedFunctionSql = allowedFunctions
     .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)
     .join(',\n        ');
+  // COALESCE is SQL syntax, so it cannot be qualified with pg_catalog.
   const optionalReferralGrantCountSql = OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS.map(
     (signature) =>
-      ` + pg_catalog.coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
+      ` + coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
   ).join('');
   const requiredFunctionCount =
     allowedFunctions.length - OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS.length;
@@ -164,9 +165,9 @@ function buildPlayerActionCatalogPreflightSql(
         and routine.oid is distinct from pg_catalog.to_regprocedure(
           '${SCREENSHOT_REFERENCE_PROBE_FUNCTION}'
         )
-    ) and pg_catalog.coalesce(pg_catalog.has_function_privilege(
+    ) and coalesce(pg_catalog.has_function_privilege(
       current_user, pg_catalog.to_regprocedure('app.claim_telegram_referral_notification()')::oid,
-      'EXECUTE'), false) = pg_catalog.coalesce(pg_catalog.has_function_privilege(
+      'EXECUTE'), false) = coalesce(pg_catalog.has_function_privilege(
       current_user, pg_catalog.to_regprocedure(
         'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)')::oid,
       'EXECUTE'), false) as exact_function_surface_allowed,

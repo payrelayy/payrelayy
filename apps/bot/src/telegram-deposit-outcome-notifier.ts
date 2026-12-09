@@ -7,6 +7,7 @@ import type {
 import { TELEGRAM_PAYMENT_ALREADY_USED_TEXT } from './telegram-customer-copy.js';
 import { processOneTelegramPaymentInstructionExpiry } from './telegram-payment-instruction-expiry.js';
 import { processOneTelegramPlayerValidationOutcome } from './telegram-player-validation-notifier.js';
+import { processOneTelegramReferralNotification } from './telegram-referral-notifier.js';
 
 type Delivery = Extract<
   TelegramPrivateActionResult,
@@ -26,6 +27,11 @@ export interface TelegramDepositOutcomeNotifierDependencies {
     showDepositButton: boolean,
   ) => Promise<{ readonly message_id: number }>;
   readonly delete: (privateChatId: number, messageId: number) => Promise<boolean>;
+  readonly sendReferral?: (
+    privateChatId: number,
+    text: string,
+    showCreditRequest: boolean,
+  ) => Promise<{ readonly message_id: number }>;
   readonly sleep?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
 }
 
@@ -243,13 +249,22 @@ export async function runTelegramDepositOutcomeNotifier(
       let pause = 0;
       try {
         const playerValidation = await processOneTelegramPlayerValidationOutcome(dependencies);
+        const referral = dependencies.sendReferral
+          ? await processOneTelegramReferralNotification({
+              request: dependencies.request,
+              send: dependencies.sendReferral,
+            })
+          : 'none';
         const cleanup = await processOneTelegramDepositTemporaryCleanup(dependencies);
         const instruction = await processOneTelegramPaymentInstructionExpiry({
           request: dependencies.request,
           delete: dependencies.delete,
         });
         pause =
-          playerValidation === 'none' && cleanup === 'none' && instruction === 'none'
+          playerValidation === 'none' &&
+          referral === 'none' &&
+          cleanup === 'none' &&
+          instruction === 'none'
             ? IDLE_OUTCOME_POLL_MS
             : 0;
       } catch {

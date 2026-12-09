@@ -1005,6 +1005,18 @@ await runTelegramPolling(
               return sent;
             },
             delete: (chatId, messageId) => bot.api.deleteMessage(chatId, messageId),
+            sendReferral: (chatId, text, showCreditRequest) =>
+              bot.api.sendMessage(
+                chatId,
+                text,
+                showCreditRequest
+                  ? {
+                      reply_markup: inlineMenu([
+                        { text: 'Credit request', callbackData: 'rwp1.preview' },
+                      ]),
+                    }
+                  : undefined,
+              ),
           },
           outcomeNotifierAbort.signal,
         );

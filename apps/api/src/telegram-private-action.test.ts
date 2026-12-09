@@ -119,6 +119,32 @@ describe('bot-only Player validation outcome actions', () => {
     }
   });
 });
+describe('bot-only referral notification actions', () => {
+  it('accepts exact claim and completion envelopes only', () => {
+    const claim = { version: 1, kind: 'referral_notification_claim' };
+    const complete = {
+      version: 1,
+      kind: 'referral_notification_complete',
+      notificationId: '7e868cac-6ef2-4203-ad6e-449043111937',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+      deliveryResult: 'sent',
+      telegramMessageId: 42,
+    };
+    expect(parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(claim)))).toEqual(claim);
+    expect(parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(complete)))).toEqual(
+      complete,
+    );
+    for (const invalid of [
+      { ...claim, telegramUserId: '123' },
+      { ...complete, telegramMessageId: null },
+      { ...complete, deliveryResult: 'retry' },
+      { ...complete, notificationId: 'invalid' },
+    ])
+      expect(
+        parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(invalid))),
+      ).toBeUndefined();
+  });
+});
 describe('bot-only temporary deposit message actions', () => {
   it('accepts only exact, bounded message tracking and deletion leases', () => {
     const record = {

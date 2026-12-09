@@ -90,6 +90,9 @@ export function presentTelegramPlayerIdFlowResult(
     case 'player_validation_outcome_none':
     case 'player_validation_outcome_delivery':
     case 'player_validation_outcome_completed':
+    case 'referral_notification_none':
+    case 'referral_notification_delivery':
+    case 'referral_notification_completed':
     case 'deposit_temporary_recorded':
     case 'deposit_temporary_cancelled':
     case 'deposit_temporary_cleanup_none':

@@ -41,7 +41,7 @@ export interface OwnerControlPostgresRuntime {
   readonly businessAnalytics?: Pick<PostgresOwnerBusinessAnalytics, 'metrics' | 'listUsers'>;
   readonly referrals?: Pick<
     PostgresOwnerReferrals,
-    'dashboard' | 'setReward' | 'setEnabled' | 'decide'
+    'dashboard' | 'history' | 'setReward' | 'setEnabled' | 'decide'
   >;
   readonly assessments: Pick<PostgresOwnerDryRunFixtureAssessments, 'assess' | 'list' | 'review'>;
   readonly companionDevicePairing?: Pick<PostgresOwnerCompanionDevicePairing, 'issue'> | undefined;

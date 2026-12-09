@@ -29,6 +29,13 @@ const runtime = vi.hoisted(() => ({
         showDepositButton: boolean,
       ) => Promise<{ message_id: number }>)
     | undefined,
+  referralSend: undefined as
+    | ((
+        chatId: number,
+        text: string,
+        showCreditRequest: boolean,
+      ) => Promise<{ message_id: number }>)
+    | undefined,
   sentMessages: [] as Array<{
     chatId: number;
     text: string;
@@ -128,8 +135,12 @@ vi.mock('./telegram-polling-readiness.js', () => ({
 }));
 
 vi.mock('./telegram-deposit-outcome-notifier.js', () => ({
-  runTelegramDepositOutcomeNotifier: async (dependencies: { send: typeof runtime.outcomeSend }) => {
+  runTelegramDepositOutcomeNotifier: async (dependencies: {
+    send: typeof runtime.outcomeSend;
+    sendReferral: typeof runtime.referralSend;
+  }) => {
     runtime.outcomeSend = dependencies.send;
+    runtime.referralSend = dependencies.sendReferral;
   },
 }));
 
@@ -288,6 +299,7 @@ beforeEach(() => {
   runtime.mediaResult = { kind: 'text', text: 'Transaction ID: SYNTB00000001' };
   runtime.messageHandler = undefined;
   runtime.outcomeSend = undefined;
+  runtime.referralSend = undefined;
   runtime.sentMessages = [];
   runtime.startOptions = undefined;
 });
@@ -904,6 +916,21 @@ describe('Telegram admission, private action, and ingress composition', () => {
     await runtime.outcomeSend!(123456789, '⏳ Still checking your payment.', false);
     expect(runtime.sentMessages[2]!.buttons).toBeUndefined();
     expect(runtime.sentMessages[2]!.rows).toBeUndefined();
+
+    await runtime.referralSend!(
+      123456789,
+      '🎁 You earned 10.00 ETB from an eligible invite.\n\nYour balance is 30.00 ETB',
+      true,
+    );
+    expect(runtime.sentMessages[3]!.buttons).toEqual([
+      { text: 'Credit request', callbackData: 'rwp1.preview' },
+    ]);
+    await runtime.referralSend!(
+      123456789,
+      '✅ 30.00 ETB reward credited to your Player account.',
+      false,
+    );
+    expect(runtime.sentMessages[4]!.buttons).toBeUndefined();
   });
 
   it('adds Support beside a remaining status action when its Deposit action is unavailable', async () => {

@@ -302,6 +302,47 @@ describe('Telegram private-action bot client', () => {
     }
   });
 
+  it('accepts bounded referral notifications and rejects invented balances or outcomes', async () => {
+    const claim: TelegramPrivateActionEnvelope = {
+      version: 1,
+      kind: 'referral_notification_claim',
+    };
+    const delivery = {
+      version: 1,
+      outcome: 'referral_notification_delivery',
+      notificationId: '7e868cac-6ef2-4203-ad6e-449043111937',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+      privateChatId: '123456789',
+      outcomeCode: 'earned',
+      amountMinor: '1000',
+      availableMinor: '2500',
+      canRequestCredit: true,
+    } as const;
+    for (const value of [
+      { version: 1, outcome: 'referral_notification_none' },
+      delivery,
+      { ...delivery, outcomeCode: 'credited', canRequestCredit: false },
+      { version: 1, outcome: 'referral_notification_completed', accepted: true },
+    ])
+      await expect(
+        deliverTelegramPrivateAction(claim, config, {
+          fetch: async () => ({ status: 200, json: async () => value }),
+        }),
+      ).resolves.toEqual(value);
+    for (const value of [
+      { ...delivery, outcomeCode: 'approved' },
+      { ...delivery, availableMinor: '-1' },
+      { ...delivery, canRequestCredit: 'yes' },
+      { ...delivery, privateChatId: '0' },
+      { ...delivery, invitedUserId: '123' },
+    ])
+      await expect(
+        deliverTelegramPrivateAction(claim, config, {
+          fetch: async () => ({ status: 200, json: async () => value }),
+        }),
+      ).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+  });
+
   it('accepts exact one-hour instruction record and expiry responses', async () => {
     const recordAction: TelegramPrivateActionEnvelope = {
       version: 1,

@@ -127,6 +127,15 @@ export type TelegramPrivateActionEnvelope =
       readonly deliveryResult: 'sent' | 'retry' | 'unavailable';
       readonly telegramMessageId: number | null;
     }
+  | { readonly version: 1; readonly kind: 'referral_notification_claim' }
+  | {
+      readonly version: 1;
+      readonly kind: 'referral_notification_complete';
+      readonly notificationId: string;
+      readonly leaseToken: string;
+      readonly deliveryResult: 'sent' | 'retry' | 'unavailable';
+      readonly telegramMessageId: number | null;
+    }
   | (TelegramPrivateActionIdentity & {
       readonly kind: 'root_menu';
       /** Opaque referral code from a Telegram /start deep link. */
@@ -336,6 +345,23 @@ export type TelegramPrivateActionResult =
   | {
       readonly version: 1;
       readonly outcome: 'player_validation_outcome_completed';
+      readonly accepted: boolean;
+    }
+  | { readonly version: 1; readonly outcome: 'referral_notification_none' }
+  | {
+      readonly version: 1;
+      readonly outcome: 'referral_notification_delivery';
+      readonly notificationId: string;
+      readonly leaseToken: string;
+      readonly privateChatId: string;
+      readonly outcomeCode: 'earned' | 'credited' | 'declined';
+      readonly amountMinor: string;
+      readonly availableMinor: string;
+      readonly canRequestCredit: boolean;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'referral_notification_completed';
       readonly accepted: boolean;
     }
   | {
@@ -663,6 +689,8 @@ export function redactTelegramPrivateActionForLog(action: TelegramPrivateActionE
       action.kind !== 'deposit_outcome_complete' &&
       action.kind !== 'player_validation_outcome_claim' &&
       action.kind !== 'player_validation_outcome_complete' &&
+      action.kind !== 'referral_notification_claim' &&
+      action.kind !== 'referral_notification_complete' &&
       !action.kind.startsWith('deposit_temporary_') &&
       !action.kind.startsWith('payment_instruction_'),
   };

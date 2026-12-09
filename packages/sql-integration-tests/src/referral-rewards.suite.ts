@@ -381,5 +381,229 @@ export function registerReferralRewardsSqlTests(
         await client.query('reset session authorization');
       }
     });
+
+    it('delivers new rewards and final decisions once and keeps private Owner request history', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const fixture = await createPilotPrerequisites(client);
+        await client.query(`update app.telegram_referral_notification_cutover
+          set enabled_at = clock_timestamp() where singleton = true`);
+        const inviterTelegramId = telegramNumber(800000000000n);
+        const inviterEvent = await inbound(client, inviterTelegramId);
+        const code = (
+          await asPlayer<{ result: { code: string } }>(
+            client,
+            'select app.get_telegram_referral_snapshot($1::uuid) as result',
+            [inviterEvent],
+          )
+        )[0]!.result.code;
+        const addReward = async () => {
+          const event = await inbound(client, telegramNumber(900000000000n));
+          expect(
+            (
+              await asPlayer<{ accepted: boolean }>(
+                client,
+                'select app.capture_telegram_referral($1::uuid,$2::text) as accepted',
+                [event, code],
+              )
+            )[0]!.accepted,
+          ).toBe(true);
+          await client.query(
+            `select app.record_referral_first_deposit($1::uuid,'automatic',$2::uuid,2500,clock_timestamp())`,
+            [await customerForEvent(client, event), randomUUID()],
+          );
+        };
+        const claim = () =>
+          asPlayer<{
+            notification_id: string;
+            notification_lease_token: string;
+            notification_private_chat_id: string;
+            notification_outcome_code: string;
+            notification_amount_minor: string;
+            notification_available_minor: string;
+            notification_can_request_credit: boolean;
+          }>(client, 'select * from app.claim_telegram_referral_notification()', []);
+        const complete = async (row: {
+          notification_id: string;
+          notification_lease_token: string;
+        }) => {
+          expect(
+            (
+              await asPlayer<{ accepted: boolean }>(
+                client,
+                `select app.complete_telegram_referral_notification(
+              $1::uuid,$2::uuid,'sent',42) as accepted`,
+                [row.notification_id, row.notification_lease_token],
+              )
+            )[0]!.accepted,
+          ).toBe(true);
+        };
+        const privacy = await client.query<{
+          bot_claim: boolean;
+          anonymous_claim: boolean;
+          owner_history: boolean;
+          anonymous_history: boolean;
+        }>(`select
+          has_function_privilege('fetanagent_player_actions',
+            'app.claim_telegram_referral_notification()','EXECUTE') as bot_claim,
+          has_function_privilege('anon',
+            'app.claim_telegram_referral_notification()','EXECUTE') as anonymous_claim,
+          has_function_privilege('fetanagent_owner_control',
+            'app.get_owner_referral_history(uuid,text,timestamptz,uuid,integer)',
+            'EXECUTE') as owner_history,
+          has_function_privilege('anon',
+            'app.get_owner_referral_history(uuid,text,timestamptz,uuid,integer)',
+            'EXECUTE') as anonymous_history`);
+        expect(privacy.rows[0]).toEqual({
+          bot_claim: true,
+          anonymous_claim: false,
+          owner_history: true,
+          anonymous_history: false,
+        });
+        expect(await claim()).toHaveLength(0);
+        await addReward();
+        const first = (await claim())[0]!;
+        expect(first).toMatchObject({
+          notification_private_chat_id: inviterTelegramId,
+          notification_outcome_code: 'earned',
+          notification_amount_minor: '1000',
+          notification_available_minor: '1000',
+          notification_can_request_credit: false,
+        });
+        await complete(first);
+        // A delivered source stays recorded even when it becomes old; replay would
+        // send the inviter the same earned message again.
+        await client.query(
+          `update app.telegram_referral_notifications
+             set created_at = clock_timestamp() - interval '31 days'
+           where id = $1::uuid`,
+          [first.notification_id],
+        );
+        await addReward();
+        await addReward();
+        for (let i = 0; i < 2; i += 1) {
+          const earned = (await claim())[0]!;
+          expect(earned).toMatchObject({
+            notification_outcome_code: 'earned',
+            notification_available_minor: '3000',
+            notification_can_request_credit: true,
+          });
+          await complete(earned);
+        }
+        expect(await claim()).toHaveLength(0);
+        expect(
+          (
+            await client.query<{ count: string }>(
+              `select count(*)::text as count from app.telegram_referral_notifications
+           where source_kind = 'reward'`,
+            )
+          ).rows[0]!.count,
+        ).toBe('3');
+
+        const identity = await client.query<{ customer_identity_id: string }>(
+          'select customer_identity_id from app.inbound_events where id = $1::uuid',
+          [inviterEvent],
+        );
+        await client.query(
+          `insert into app.telegram_player_selections(
+          telegram_identity_id,player_account_id,origin_inbound_event_id,selected_at)
+          values($1::uuid,$2::uuid,$3::uuid,clock_timestamp())`,
+          [identity.rows[0]!.customer_identity_id, fixture.playerAccountIds[0], inviterEvent],
+        );
+        const requestCredit = async () => {
+          const preview = (
+            await asPlayer<{ result: { confirmationToken: string; amountMinor: string } }>(
+              client,
+              'select app.preview_telegram_referral_payout($1::uuid) as result',
+              [inviterEvent],
+            )
+          )[0]!.result;
+          expect(preview.amountMinor).toBe('3000');
+          const event = await inbound(client, inviterTelegramId);
+          expect(
+            (
+              await asPlayer<{ result: { status: string } }>(
+                client,
+                'select app.request_telegram_referral_payout($1::uuid,$2::text) as result',
+                [event, preview.confirmationToken],
+              )
+            )[0]!.result.status,
+          ).toBe('pending');
+          return (
+            await client.query<{ id: string }>(
+              'select id from app.referral_payout_requests where origin_inbound_event_id = $1::uuid',
+              [event],
+            )
+          ).rows[0]!.id;
+        };
+        const history = async (status: string) => {
+          await client.query('set session authorization fetanagent_owner_control_runtime');
+          try {
+            return (
+              await client.query<{
+                result: {
+                  totalCount: number;
+                  totalMinor: string;
+                  requests: { status: string; telegramId: string; decidedAt: string | null }[];
+                };
+              }>(
+                `select app.get_owner_referral_history(
+                $1::uuid,$2::text,null,null,25) as result`,
+                [getOwnerAuthUserId(), status],
+              )
+            ).rows[0]!.result;
+          } finally {
+            await client.query('reset session authorization');
+          }
+        };
+        const decide = async (id: string, decision: 'paid' | 'rejected') => {
+          await client.query('set session authorization fetanagent_owner_control_runtime');
+          try {
+            await client.query(
+              'select app.decide_owner_referral_payout($1::uuid,$2::uuid,$3::text,true)',
+              [getOwnerAuthUserId(), id, decision],
+            );
+          } finally {
+            await client.query('reset session authorization');
+          }
+        };
+        const paidId = await requestCredit();
+        expect((await history('pending')).requests[0]).toMatchObject({
+          status: 'pending',
+          telegramId: inviterTelegramId,
+          decidedAt: null,
+        });
+        await decide(paidId, 'paid');
+        expect((await history('pending')).totalCount).toBe(0);
+        expect((await history('paid')).requests[0]).toMatchObject({
+          status: 'paid',
+          telegramId: inviterTelegramId,
+        });
+        const paidNotice = (await claim())[0]!;
+        expect(paidNotice).toMatchObject({
+          notification_outcome_code: 'credited',
+          notification_amount_minor: '3000',
+        });
+        await complete(paidNotice);
+        await addReward();
+        await addReward();
+        await addReward();
+        for (let i = 0; i < 3; i += 1) await complete((await claim())[0]!);
+        const rejectedId = await requestCredit();
+        await decide(rejectedId, 'rejected');
+        expect((await history('rejected')).requests[0]).toMatchObject({
+          status: 'rejected',
+          telegramId: inviterTelegramId,
+        });
+        const declinedNotice = (await claim())[0]!;
+        expect(declinedNotice.notification_outcome_code).toBe('declined');
+        await complete(declinedNotice);
+        expect(await claim()).toHaveLength(0);
+      } finally {
+        await client.query('rollback');
+        await client.query('reset session authorization');
+      }
+    });
   });
 }

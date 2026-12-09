@@ -157,6 +157,17 @@ const COMPLETE_PLAYER_VALIDATION_OUTCOME_SQL = `
     $1::uuid, $2::uuid, $3::text, $4::bigint
   ) as accepted
 `;
+const CLAIM_REFERRAL_NOTIFICATION_SQL = `
+  select notification_id, notification_lease_token, notification_private_chat_id,
+         notification_outcome_code, notification_amount_minor,
+         notification_available_minor, notification_can_request_credit
+  from app.claim_telegram_referral_notification()
+`;
+const COMPLETE_REFERRAL_NOTIFICATION_SQL = `
+  select app.complete_telegram_referral_notification(
+    $1::uuid, $2::uuid, $3::text, $4::bigint
+  ) as accepted
+`;
 const RECORD_TELEGRAM_DEPOSIT_TEMPORARY_SQL = `
   select app.record_telegram_deposit_temporary_message(
     $1::bigint, $2::bigint, $3::bigint
@@ -435,6 +446,64 @@ async function handlePlayerValidationOutcomeComplete(
   return { version: 1, outcome: 'player_validation_outcome_completed', accepted: row.accepted };
 }
 
+async function handleReferralNotificationClaim(
+  database: TelegramPlayerActionDatabase,
+): Promise<TelegramPrivateActionResult> {
+  const rows = (await database.query(CLAIM_REFERRAL_NOTIFICATION_SQL, [])).rows;
+  if (rows.length === 0) return { version: 1, outcome: 'referral_notification_none' };
+  const row = oneRow(rows);
+  if (
+    Object.keys(row).length !== 7 ||
+    typeof row.notification_id !== 'string' ||
+    !UUID_PATTERN.test(row.notification_id) ||
+    typeof row.notification_lease_token !== 'string' ||
+    !UUID_PATTERN.test(row.notification_lease_token) ||
+    typeof row.notification_private_chat_id !== 'string' ||
+    !/^[1-9][0-9]{0,15}$/u.test(row.notification_private_chat_id) ||
+    BigInt(row.notification_private_chat_id) > 9007199254740991n ||
+    !['earned', 'credited', 'declined'].includes(String(row.notification_outcome_code)) ||
+    typeof row.notification_amount_minor !== 'string' ||
+    !/^[1-9][0-9]{0,14}$/u.test(row.notification_amount_minor) ||
+    typeof row.notification_available_minor !== 'string' ||
+    !/^(0|[1-9][0-9]{0,14})$/u.test(row.notification_available_minor) ||
+    typeof row.notification_can_request_credit !== 'boolean'
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return {
+    version: 1,
+    outcome: 'referral_notification_delivery',
+    notificationId: row.notification_id,
+    leaseToken: row.notification_lease_token,
+    privateChatId: row.notification_private_chat_id,
+    outcomeCode: row.notification_outcome_code as 'earned' | 'credited' | 'declined',
+    amountMinor: row.notification_amount_minor,
+    availableMinor: row.notification_available_minor,
+    canRequestCredit: row.notification_can_request_credit,
+  };
+}
+
+async function handleReferralNotificationComplete(
+  database: TelegramPlayerActionDatabase,
+  action: Extract<
+    TelegramPrivateActionEnvelope,
+    { readonly kind: 'referral_notification_complete' }
+  >,
+): Promise<TelegramPrivateActionResult> {
+  const row = oneRow(
+    (
+      await database.query(COMPLETE_REFERRAL_NOTIFICATION_SQL, [
+        action.notificationId,
+        action.leaseToken,
+        action.deliveryResult,
+        action.telegramMessageId,
+      ])
+    ).rows,
+  );
+  if (Object.keys(row).length !== 1 || typeof row.accepted !== 'boolean')
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return { version: 1, outcome: 'referral_notification_completed', accepted: row.accepted };
+}
+
 async function handleDepositTemporaryRecord(
   database: TelegramPlayerActionDatabase,
   action: Extract<
@@ -604,6 +673,8 @@ async function recordInbound(
         | 'deposit_outcome_complete'
         | 'player_validation_outcome_claim'
         | 'player_validation_outcome_complete'
+        | 'referral_notification_claim'
+        | 'referral_notification_complete'
         | 'deposit_temporary_record'
         | 'deposit_temporary_cancel'
         | 'deposit_temporary_cleanup_claim'
@@ -1778,6 +1849,9 @@ export function createPostgresTelegramPlayerActionRuntime(
         if (action.kind === 'player_validation_outcome_claim') {
           return await handlePlayerValidationOutcomeClaim(pool);
         }
+        if (action.kind === 'referral_notification_claim') {
+          return await handleReferralNotificationClaim(pool);
+        }
         if (action.kind === 'payment_instruction_record') {
           return await handlePaymentInstructionRecord(pool, action);
         }
@@ -1792,6 +1866,9 @@ export function createPostgresTelegramPlayerActionRuntime(
         }
         if (action.kind === 'player_validation_outcome_complete') {
           return await handlePlayerValidationOutcomeComplete(pool, action);
+        }
+        if (action.kind === 'referral_notification_complete') {
+          return await handleReferralNotificationComplete(pool, action);
         }
         if (
           action.kind === 'deposit_temporary_record' ||

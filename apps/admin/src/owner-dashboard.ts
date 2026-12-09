@@ -429,8 +429,15 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             <button id="owner-referrals-save" type="submit">Save reward</button>
           </form>
           <h3>Credit requests</h3>
+          <label for="owner-referrals-filter">Show requests</label>
+          <select id="owner-referrals-filter">
+            <option value="pending">Pending</option>
+            <option value="paid">Credited</option>
+            <option value="rejected">Declined</option>
+          </select>
           <p class="request-meta" id="owner-referrals-status" role="status" aria-live="polite">Open Referrals to load requests.</p>
           <div class="request-list" id="owner-referrals-list"></div>
+          <button class="secondary transactions-more" id="owner-referrals-more" type="button" hidden>Show older requests</button>
         </section>
         <section class="review-section" aria-labelledby="receiver-sms-old-title">
           <div class="panel-heading">
@@ -1579,12 +1586,16 @@ const ownerReferralsRefresh = document.querySelector('#owner-referrals-refresh')
 const ownerReferralsFacts = document.querySelector('#owner-referrals-facts');
 const ownerReferralsStatus = document.querySelector('#owner-referrals-status');
 const ownerReferralsList = document.querySelector('#owner-referrals-list');
+const ownerReferralsFilter = document.querySelector('#owner-referrals-filter');
+const ownerReferralsMore = document.querySelector('#owner-referrals-more');
 const ownerReferralsSettingForm = document.querySelector('#owner-referrals-setting-form');
 const ownerReferralsReward = document.querySelector('#owner-referrals-reward');
 const ownerReferralsSave = document.querySelector('#owner-referrals-save');
 const ownerReferralsToggle = document.querySelector('#owner-referrals-toggle');
 const ownerReferralsEnabledStatus = document.querySelector('#owner-referrals-enabled-status');
 let ownerReferralsLoadGeneration = 0;
+let ownerReferralHistoryLoadGeneration = 0;
+let ownerReferralHistoryCursor = null;
 let ownerReferralsBusy = false;
 let ownerReferralsEnabled = null;
 let latestBusinessMetrics;
@@ -4381,6 +4392,10 @@ function signOut(message = 'Signed out.') {
   ownerUsersMore.hidden = true;
   ownerUsersStatus.textContent = 'Open Users to load the directory.';
   ownerReferralsLoadGeneration += 1;
+  ownerReferralHistoryLoadGeneration += 1;
+  ownerReferralHistoryCursor = null;
+  ownerReferralsFilter.value = 'pending';
+  ownerReferralsMore.hidden = true;
   ownerReferralsFacts.replaceChildren();
   ownerReferralsList.replaceChildren();
   ownerReferralsReward.value = '';
@@ -8042,6 +8057,11 @@ function renderOwnerReferralRequest(value) {
   facts.className = 'transaction-facts';
   transactionFact(facts, 'Credit to Player ID', value.playerId);
   transactionFact(facts, 'Requested', transactionDate(value.requestedAt));
+  transactionFact(facts, 'Status', value.status === 'pending' ? 'Pending' :
+    value.status === 'paid' ? 'Credited' : 'Declined');
+  if (value.decidedAt) transactionFact(facts, 'Decided', transactionDate(value.decidedAt));
+  card.append(title, facts);
+  if (value.status !== 'pending') return card;
   const actions = document.createElement('div');
   actions.className = 'owner-referral-actions';
   const paid = document.createElement('button');
@@ -8054,8 +8074,80 @@ function renderOwnerReferralRequest(value) {
   reject.textContent = 'Reject request';
   reject.addEventListener('click', () => void decideOwnerReferral(value, 'rejected'));
   actions.append(paid, reject);
-  card.append(title, facts, actions);
+  card.append(actions);
   return card;
+}
+
+function validOwnerReferralHistory(value, status) {
+  if (!value || typeof value !== 'object' || value.status !== status ||
+      !validReportCount(value.totalCount) || !validReportMinor(value.totalMinor) ||
+      typeof value.hasMore !== 'boolean' || !Array.isArray(value.requests) ||
+      value.requests.length > 25 || value.requests.length > value.totalCount ||
+      (value.hasMore ?
+        value.requests.length !== 25 || typeof value.nextBeforeAt !== 'string' ||
+        !Number.isFinite(Date.parse(value.nextBeforeAt)) ||
+        typeof value.nextBeforeId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value.nextBeforeId) :
+        value.nextBeforeAt !== null || value.nextBeforeId !== null)) return false;
+  return value.requests.every((row) => row && typeof row === 'object' &&
+    row.status === status &&
+    typeof row.id === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(row.id) &&
+    typeof row.telegramId === 'string' && /^[1-9][0-9]{0,19}$/u.test(row.telegramId) &&
+    validReportMinor(row.amountMinor) &&
+    typeof row.playerId === 'string' && /^[^\s\u0000-\u001f\u007f]{1,64}$/u.test(row.playerId) &&
+    typeof row.requestedAt === 'string' && Number.isFinite(Date.parse(row.requestedAt)) &&
+    (status === 'pending' ? row.decidedAt === null :
+      typeof row.decidedAt === 'string' && Number.isFinite(Date.parse(row.decidedAt))));
+}
+
+async function loadOwnerReferralHistory(reset) {
+  if (!accessToken) return false;
+  if (reset) {
+    ownerReferralHistoryCursor = null;
+    ownerReferralsList.replaceChildren();
+    ownerReferralsMore.hidden = true;
+  } else if (!ownerReferralHistoryCursor) return false;
+  const generation = ownerAuthGeneration;
+  const loadGeneration = ++ownerReferralHistoryLoadGeneration;
+  const status = ownerReferralsFilter.value;
+  const cursor = ownerReferralHistoryCursor;
+  ownerReferralsMore.disabled = true;
+  ownerReferralsStatus.textContent = 'Loading credit requests…';
+  try {
+    const params = new URLSearchParams({ status });
+    if (cursor) {
+      params.set('beforeAt', cursor.beforeAt);
+      params.set('beforeId', cursor.beforeId);
+    }
+    const response = await ownerRequest('/v1/owner/referrals/history?' + params.toString(),
+      { method: 'GET', headers: {} });
+    if (!response.ok) throw new Error('owner_referral_history');
+    const value = await response.json();
+    if (!validOwnerReferralHistory(value, status)) throw new Error('owner_referral_history');
+    if (generation !== ownerAuthGeneration ||
+        loadGeneration !== ownerReferralHistoryLoadGeneration || !accessToken) return false;
+    if (reset) ownerReferralsList.replaceChildren(...value.requests.map(renderOwnerReferralRequest));
+    else ownerReferralsList.append(...value.requests.map(renderOwnerReferralRequest));
+    ownerReferralHistoryCursor = value.hasMore
+      ? { beforeAt: value.nextBeforeAt, beforeId: value.nextBeforeId } : null;
+    ownerReferralsMore.hidden = !value.hasMore;
+    const label = status === 'pending' ? 'pending' :
+      status === 'paid' ? 'credited' : 'declined';
+    ownerReferralsStatus.textContent = value.totalCount === 0
+      ? 'No ' + label + ' credit requests.'
+      : 'Showing ' + ownerReferralsList.children.length + ' of ' +
+        value.totalCount + ' ' + label + ' requests · ' + reportEtb(value.totalMinor);
+    return true;
+  } catch (error) {
+    if (generation === ownerAuthGeneration &&
+        loadGeneration === ownerReferralHistoryLoadGeneration && !isSignedOutError(error))
+      ownerReferralsStatus.textContent = 'Credit request history is unavailable. Refresh to try again.';
+    return false;
+  } finally {
+    if (generation === ownerAuthGeneration && loadGeneration === ownerReferralHistoryLoadGeneration)
+      ownerReferralsMore.disabled = false;
+  }
 }
 
 async function loadOwnerReferrals() {
@@ -8086,12 +8178,7 @@ async function loadOwnerReferrals() {
       : 'Referrals are off. New invites, rewards, and credit requests are paused. Existing balances and pending requests remain.';
     ownerReferralsReward.value = String(BigInt(value.rewardMinor) / 100n) + '.' +
       String(BigInt(value.rewardMinor) % 100n).padStart(2, '0');
-    ownerReferralsList.replaceChildren(...value.requests.map(renderOwnerReferralRequest));
-    ownerReferralsStatus.textContent = value.pendingCount === 0
-      ? 'No reward credit requests are waiting.'
-      : 'Showing ' + value.requests.length + ' of ' + value.pendingCount +
-        ' pending requests, oldest first. Refresh after an outside credit.';
-    return true;
+    return await loadOwnerReferralHistory(true);
   } catch (error) {
     if (generation === ownerAuthGeneration && loadGeneration === ownerReferralsLoadGeneration &&
         !isSignedOutError(error)) {
@@ -8195,6 +8282,8 @@ async function decideOwnerReferral(value, decision) {
 }
 
 ownerReferralsRefresh.addEventListener('click', () => void loadOwnerReferrals());
+ownerReferralsFilter.addEventListener('change', () => void loadOwnerReferralHistory(true));
+ownerReferralsMore.addEventListener('click', () => void loadOwnerReferralHistory(false));
 ownerReferralsToggle.addEventListener('click', () => void toggleOwnerReferrals());
 ownerReferralsSettingForm.addEventListener('submit', (event) => {
   event.preventDefault();

@@ -94,6 +94,16 @@ describe('Owner-control bounded PostgreSQL pool', () => {
     expect(OWNER_CONTROL_PREFLIGHT_SQL).toContain('as telegram_users_read_allowed');
   });
 
+  it('keeps referral history within the exact Owner read grant boundary', () => {
+    const signature = 'app.get_owner_referral_history(uuid,text,timestamptz,uuid,integer)';
+    expect(OWNER_CONTROL_PREFLIGHT_SQL).toContain(
+      `+ (to_regprocedure('${signature}') is not null)::integer`,
+    );
+    expect(OWNER_CONTROL_PREFLIGHT_SQL).toContain(
+      `coalesce(to_regprocedure('${signature}')::oid, 0::oid)`,
+    );
+  });
+
   it('allows only three optional policy procedures, never routine admission or execution', () => {
     for (const signature of [
       'app.get_owner_routine_telebirr_processing(uuid)',

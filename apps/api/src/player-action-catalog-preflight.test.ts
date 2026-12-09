@@ -174,6 +174,20 @@ describe('Player-ID action catalog preflight', () => {
     expect(PLAYER_ACTION_CATALOG_PREFLIGHT_SQL).toContain(
       'app.complete_telegram_player_validation_notification(uuid,uuid,text,bigint)',
     );
+    expect(PLAYER_ACTION_CATALOG_PREFLIGHT_SQL).toContain(
+      'app.claim_telegram_referral_notification()',
+    );
+    expect(PLAYER_ACTION_CATALOG_PREFLIGHT_SQL).toContain(
+      'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
+    );
+    for (const signature of [
+      'app.claim_telegram_referral_notification()',
+      'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
+    ]) {
+      expect(PLAYER_ACTION_CATALOG_PREFLIGHT_SQL).toContain(
+        `coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
+      );
+    }
     for (const signature of [
       'app.record_telegram_deposit_temporary_message(bigint,bigint,bigint)',
       'app.cancel_telegram_deposit_temporary_message(bigint,bigint,bigint)',

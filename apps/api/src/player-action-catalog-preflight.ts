@@ -39,6 +39,13 @@ const ALLOWED_FUNCTIONS = [
   'app.request_telegram_referral_payout(uuid,text)',
 ] as const;
 
+// Accept the new private notification procedures before and after their atomic
+// database grant. This lets the running API stay ready while SQL is applied.
+const OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS = [
+  'app.claim_telegram_referral_notification()',
+  'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
+] as const;
+
 const ROUTINE_CANDIDATE_FUNCTION =
   'app.capture_telegram_routine_telebirr_untrusted_proof(uuid,text,text,text,text,text,smallint,smallint,text)';
 const RECEIVER_SMS_CANDIDATE_FUNCTION =
@@ -62,6 +69,7 @@ function buildPlayerActionCatalogPreflightSql(
 ): string {
   const allowedFunctions = [
     ...ALLOWED_FUNCTIONS,
+    ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
     ...(routineCandidateEnabled ? [ROUTINE_CANDIDATE_FUNCTION] : []),
     ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
     ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
@@ -69,6 +77,12 @@ function buildPlayerActionCatalogPreflightSql(
   const allowedFunctionSql = allowedFunctions
     .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)
     .join(',\n        ');
+  const optionalReferralGrantCountSql = OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS.map(
+    (signature) =>
+      ` + pg_catalog.coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
+  ).join('');
+  const requiredFunctionCount =
+    allowedFunctions.length - OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS.length;
 
   /** Catalog-only and row-data-free. Every boolean must be true or readiness fails closed. */
   return `
@@ -133,7 +147,7 @@ function buildPlayerActionCatalogPreflightSql(
       )
     ) as no_app_base_object_access,
     (
-      select count(*) = ${allowedFunctions.length}
+      select count(*) = ${requiredFunctionCount}${optionalReferralGrantCountSql}
       from pg_catalog.pg_proc as routine
       join pg_catalog.pg_namespace as namespace on namespace.oid = routine.pronamespace
       where namespace.nspname = 'app'
@@ -150,9 +164,14 @@ function buildPlayerActionCatalogPreflightSql(
         and routine.oid is distinct from pg_catalog.to_regprocedure(
           '${SCREENSHOT_REFERENCE_PROBE_FUNCTION}'
         )
-    ) as exact_function_surface_allowed,
+    ) and pg_catalog.coalesce(pg_catalog.has_function_privilege(
+      current_user, pg_catalog.to_regprocedure('app.claim_telegram_referral_notification()')::oid,
+      'EXECUTE'), false) = pg_catalog.coalesce(pg_catalog.has_function_privilege(
+      current_user, pg_catalog.to_regprocedure(
+        'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)')::oid,
+      'EXECUTE'), false) as exact_function_surface_allowed,
     (
-      select count(*) = ${allowedFunctions.length} and pg_catalog.bool_and(
+      select count(*) = ${requiredFunctionCount}${optionalReferralGrantCountSql} and pg_catalog.bool_and(
         routine.prosecdef and routine.prokind = 'f'
         and routine.proconfig = case
           when routine.oid in (
@@ -225,6 +244,8 @@ function buildPlayerActionCatalogPreflightSql(
               'app.get_telegram_referral_snapshot(uuid)',
               'app.preview_telegram_referral_payout(uuid)',
               'app.request_telegram_referral_payout(uuid,text)',
+              'app.claim_telegram_referral_notification()',
+              'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
               ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
               ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
             ]

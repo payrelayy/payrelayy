@@ -355,6 +355,7 @@ services:
       TELEGRAM_BOT_TOKEN_FILE: /run/secrets/telegram_bot_token
       BOT_TO_API_ACTION_HMAC_SECRET_FILE: /run/secrets/bot_player_action_transport_hmac
       BOT_SCREENSHOT_REFERENCE_READER_ENABLED: 'true'
+      BOT_SCREENSHOT_REFERENCE_BACKUP_MODEL_ENABLED: 'true'
       BOT_SCREENSHOT_REFERENCE_MODEL_ACCESS_KEY_FILE: /run/secrets/bot_screenshot_reference_model_access_key
       INTERNAL_TELEGRAM_BETA_ADMISSION_PREFLIGHT_ENABLED: 'false'
       INTERNAL_POSTGRES_RUNTIME_ENABLED: 'false'

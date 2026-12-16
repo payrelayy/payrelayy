@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL,
   DIGITALOCEAN_SCREENSHOT_MODEL,
   readDigitalOceanScreenshotReference,
 } from './digitalocean-screenshot-reference.js';
@@ -75,5 +76,20 @@ describe('DigitalOcean screenshot reference candidate reader', () => {
     });
     expect(result).toEqual({ kind: 'unavailable' });
     expect(JSON.stringify(result)).not.toContain('private upstream response');
+  });
+
+  it('can use the explicitly allowed backup image model with the same bounded request', async () => {
+    const fetch = vi.fn(
+      async (_url: Parameters<typeof globalThis.fetch>[0], _options?: RequestInit) =>
+        completion('DL0S5A1234'),
+    );
+    const result = await readDigitalOceanScreenshotReference(image, 'image/png', {
+      ...dependencies,
+      model: DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL,
+      fetch,
+    });
+    expect(result.kind).toBe('candidate');
+    const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+    expect(body.model).toBe(DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL);
   });
 });

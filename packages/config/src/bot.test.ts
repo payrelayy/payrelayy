@@ -60,6 +60,7 @@ describe('Screenshot reference reader configuration', () => {
     expect(loadBotConfig(enabledBot).screenshotReferenceReader).toEqual({
       enabled: false,
       modelAccessKey: undefined,
+      backupModelEnabled: false,
     });
     const config = loadBotConfig({
       ...enabledBot,
@@ -69,12 +70,28 @@ describe('Screenshot reference reader configuration', () => {
     expect(config.screenshotReferenceReader).toEqual({
       enabled: true,
       modelAccessKey: 'synthetic-model-key',
+      backupModelEnabled: false,
     });
     expect(redactedBotConfigForLog(config).screenshotReferenceReader).toEqual({
       enabled: true,
       keyConfigured: true,
+      backupModelEnabled: false,
     });
     expect(JSON.stringify(redactedBotConfigForLog(config))).not.toContain('synthetic-model-key');
+  });
+
+  it('enables the scoped backup model only with the image reader', () => {
+    expect(() =>
+      loadBotConfig({ ...enabledBot, BOT_SCREENSHOT_REFERENCE_BACKUP_MODEL_ENABLED: 'true' }),
+    ).toThrow('The screenshot backup model requires the screenshot reference reader.');
+    const config = loadBotConfig({
+      ...enabledBot,
+      BOT_SCREENSHOT_REFERENCE_READER_ENABLED: 'true',
+      BOT_SCREENSHOT_REFERENCE_MODEL_ACCESS_KEY: 'synthetic-model-key',
+      BOT_SCREENSHOT_REFERENCE_BACKUP_MODEL_ENABLED: 'true',
+    });
+    expect(config.screenshotReferenceReader.backupModelEnabled).toBe(true);
+    expect(redactedBotConfigForLog(config).screenshotReferenceReader.backupModelEnabled).toBe(true);
   });
 
   it('requires a key and the signed receiver SMS candidate route', () => {

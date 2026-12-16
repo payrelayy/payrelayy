@@ -10,6 +10,10 @@ interface Dependencies {
     bytes: Buffer,
     mimeType: 'image/jpeg' | 'image/png',
   ) => Promise<ScreenshotReferenceResult>;
+  readonly backupVision?: (
+    bytes: Buffer,
+    mimeType: 'image/jpeg' | 'image/png',
+  ) => Promise<ScreenshotReferenceResult>;
 }
 
 /** Read images with DigitalOcean first; keep local OCR for service outages and PDFs. */
@@ -29,6 +33,11 @@ export async function recognizeScreenshotReferenceWithFallback(
     const result = await dependencies.vision(prepared.image, prepared.mimeType);
     if (result.kind === 'candidate') return result.reference;
     if (result.kind === 'unreadable') return '';
+    if (dependencies.backupVision) {
+      const backup = await dependencies.backupVision(prepared.image, prepared.mimeType);
+      if (backup.kind === 'candidate') return backup.reference;
+      if (backup.kind === 'unreadable') return '';
+    }
   } catch {
     // A network or provider failure may still leave local OCR usable.
   }

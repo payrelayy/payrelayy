@@ -12,10 +12,12 @@ import {
   selectTelegramProofMedia,
 } from './telegram-deposit-media.js';
 import {
+  DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL,
   DIGITALOCEAN_SCREENSHOT_MODEL,
   readDigitalOceanScreenshotReference,
 } from './digitalocean-screenshot-reference.js';
 import { recognizeScreenshotReferenceWithFallback } from './telegram-screenshot-reference.js';
+import { createScreenshotVisionCircuit } from './screenshot-vision-circuit.js';
 import { correctScreenshotReferenceFromSms } from './telegram-screenshot-sms-correction.js';
 import { reduceTelegramAutoReceiverSmsProofInput } from './telegram-deposit-proof-input.js';
 import { runTelegramDepositOutcomeNotifier } from './telegram-deposit-outcome-notifier.js';
@@ -228,27 +230,42 @@ function hasSavedPlayerForResult(
 const screenshotModelAccessKey = config.screenshotReferenceReader.enabled
   ? config.screenshotReferenceReader.modelAccessKey
   : undefined;
-const screenshotRecognition = screenshotModelAccessKey
+function screenshotModelReader(
+  model: typeof DIGITALOCEAN_SCREENSHOT_MODEL | typeof DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL,
+  modelAccessKey: string,
+) {
+  return createScreenshotVisionCircuit(async (image, mimeType) => {
+    const startedAt = Date.now();
+    const result = await readDigitalOceanScreenshotReference(image, mimeType, {
+      model,
+      modelAccessKey,
+    });
+    console.info(
+      {
+        model,
+        outcome: result.kind,
+        inputTokens: result.kind === 'unavailable' ? null : result.inputTokens,
+        outputTokens: result.kind === 'unavailable' ? null : result.outputTokens,
+        durationMs: Date.now() - startedAt,
+      },
+      'Screenshot reference reader completed.',
+    );
+    return result;
+  });
+}
+const primaryScreenshotVision = screenshotModelAccessKey
+  ? screenshotModelReader(DIGITALOCEAN_SCREENSHOT_MODEL, screenshotModelAccessKey)
+  : undefined;
+const backupScreenshotVision =
+  screenshotModelAccessKey && config.screenshotReferenceReader.backupModelEnabled
+    ? screenshotModelReader(DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL, screenshotModelAccessKey)
+    : undefined;
+const screenshotRecognition = primaryScreenshotVision
   ? (bytes: Buffer, kind: 'photo' | 'image' | 'pdf') =>
       recognizeScreenshotReferenceWithFallback(bytes, kind, {
         local: recognizeTelegramProofMedia,
-        vision: async (image, mimeType) => {
-          const startedAt = Date.now();
-          const result = await readDigitalOceanScreenshotReference(image, mimeType, {
-            modelAccessKey: screenshotModelAccessKey,
-          });
-          console.info(
-            {
-              model: DIGITALOCEAN_SCREENSHOT_MODEL,
-              outcome: result.kind,
-              inputTokens: result.kind === 'unavailable' ? null : result.inputTokens,
-              outputTokens: result.kind === 'unavailable' ? null : result.outputTokens,
-              durationMs: Date.now() - startedAt,
-            },
-            'Screenshot reference reader completed.',
-          );
-          return result;
-        },
+        vision: primaryScreenshotVision,
+        ...(backupScreenshotVision ? { backupVision: backupScreenshotVision } : {}),
       })
   : undefined;
 const unreadableReferenceText =

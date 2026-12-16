@@ -59,8 +59,16 @@ export type BotTelegramActionChannelConfig =
     };
 
 export type BotScreenshotReferenceReaderConfig =
-  | { readonly enabled: false; readonly modelAccessKey: undefined }
-  | { readonly enabled: true; readonly modelAccessKey: string };
+  | {
+      readonly enabled: false;
+      readonly modelAccessKey: undefined;
+      readonly backupModelEnabled: false;
+    }
+  | {
+      readonly enabled: true;
+      readonly modelAccessKey: string;
+      readonly backupModelEnabled: boolean;
+    };
 
 export interface BotConfig extends RuntimeConfig {
   readonly telegram: TelegramConfig;
@@ -371,6 +379,14 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
     false,
     'BOT_SCREENSHOT_REFERENCE_READER_ENABLED',
   );
+  const screenshotReferenceBackupModelEnabled = booleanFromEnv(
+    environment.BOT_SCREENSHOT_REFERENCE_BACKUP_MODEL_ENABLED,
+    false,
+    'BOT_SCREENSHOT_REFERENCE_BACKUP_MODEL_ENABLED',
+  );
+  if (screenshotReferenceBackupModelEnabled && !screenshotReferenceReaderEnabled) {
+    throw new Error('The screenshot backup model requires the screenshot reference reader.');
+  }
   const screenshotReferenceSmsCorrectionEnabled = booleanFromEnv(
     environment.BOT_SCREENSHOT_REFERENCE_SMS_CORRECTION_ENABLED,
     false,
@@ -389,6 +405,7 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
     screenshotReferenceReaderEnabled
       ? {
           enabled: true,
+          backupModelEnabled: screenshotReferenceBackupModelEnabled,
           modelAccessKey:
             secretFromEnvironmentOrFile(
               environment.BOT_SCREENSHOT_REFERENCE_MODEL_ACCESS_KEY,
@@ -399,7 +416,7 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
               '/run/secrets/bot_screenshot_reference_model_access_key',
             ) ?? '',
         }
-      : { enabled: false, modelAccessKey: undefined };
+      : { enabled: false, modelAccessKey: undefined, backupModelEnabled: false };
   if (screenshotReferenceReader.enabled && !screenshotReferenceReader.modelAccessKey) {
     throw new Error('Screenshot reference reader requires its model access key.');
   }
@@ -506,6 +523,7 @@ export function redactedBotConfigForLog(config: BotConfig): Omit<
   readonly screenshotReferenceReader: {
     readonly enabled: boolean;
     readonly keyConfigured: boolean;
+    readonly backupModelEnabled: boolean;
   };
 } {
   return {
@@ -534,6 +552,7 @@ export function redactedBotConfigForLog(config: BotConfig): Omit<
     screenshotReferenceReader: {
       enabled: config.screenshotReferenceReader.enabled,
       keyConfigured: config.screenshotReferenceReader.enabled,
+      backupModelEnabled: config.screenshotReferenceReader.backupModelEnabled,
     },
   };
 }

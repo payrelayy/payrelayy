@@ -478,7 +478,11 @@ describe('runtime configuration isolation', () => {
       telegramActionChannel: { enabled: false, secretsConfigured: false },
       playerValidationIntakeEnabled: false,
       receiverSmsCandidateEnabled: false,
-      screenshotReferenceReader: { enabled: false, keyConfigured: false },
+      screenshotReferenceReader: {
+        enabled: false,
+        keyConfigured: false,
+        backupModelEnabled: false,
+      },
       screenshotReferenceSmsCorrectionEnabled: false,
     });
     expect(JSON.stringify(redactedBotConfigForLog(config))).not.toContain(token);

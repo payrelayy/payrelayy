@@ -1257,6 +1257,7 @@ const transferredNames = (block) =>
 const baseTransferNames = transferredNames(transferBlock);
 assert.ok(baseTransferNames.includes('bot-screenshot-reference-model-access-key'));
 assert.match(compose, /BOT_SCREENSHOT_REFERENCE_READER_ENABLED: 'true'/u);
+assert.match(compose, /BOT_SCREENSHOT_REFERENCE_BACKUP_MODEL_ENABLED: 'true'/u);
 assert.match(
   compose,
   /BOT_SCREENSHOT_REFERENCE_MODEL_ACCESS_KEY_FILE: \/run\/secrets\/bot_screenshot_reference_model_access_key/u,

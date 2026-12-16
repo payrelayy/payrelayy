@@ -233,7 +233,11 @@ function botConfig(
     supportContactUrl: undefined as string | undefined,
     playerValidationIntakeEnabled,
     receiverSmsCandidateEnabled,
-    screenshotReferenceReader: { enabled: false, modelAccessKey: undefined },
+    screenshotReferenceReader: {
+      enabled: false,
+      modelAccessKey: undefined,
+      backupModelEnabled: false,
+    },
     apiIngress: legacyIngressEnabled
       ? {
           enabled: true,

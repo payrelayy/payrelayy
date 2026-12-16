@@ -1,5 +1,6 @@
 /** Extracts a candidate reference only. The signed receiver SMS remains payment authority. */
 export const DIGITALOCEAN_SCREENSHOT_MODEL = 'nemotron-3.5-super-vl';
+export const DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL = 'glm-5.3-flash';
 const DIGITALOCEAN_INFERENCE_URL = 'https://inference.do-ai.run/v1/chat/completions';
 const MAX_RESPONSE_BYTES = 16 * 1024;
 const REFERENCE = /^(?=[A-Za-z0-9]{10,11}$)(?=.*[0-9])[A-Za-z0-9]+$/u;
@@ -20,6 +21,8 @@ export type ScreenshotReferenceResult =
 
 interface Dependencies {
   readonly modelAccessKey: string;
+  readonly model?:
+    typeof DIGITALOCEAN_SCREENSHOT_MODEL | typeof DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL;
   readonly fetch?: typeof fetch;
 }
 
@@ -64,7 +67,7 @@ export async function readDigitalOceanScreenshotReference(
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        model: DIGITALOCEAN_SCREENSHOT_MODEL,
+        model: dependencies.model ?? DIGITALOCEAN_SCREENSHOT_MODEL,
         messages: [
           {
             role: 'user',

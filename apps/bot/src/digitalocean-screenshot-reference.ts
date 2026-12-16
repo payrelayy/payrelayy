@@ -1,6 +1,6 @@
 /** Extracts a candidate reference only. The signed receiver SMS remains payment authority. */
-export const DIGITALOCEAN_SCREENSHOT_MODEL = 'nemotron-3.5-super-vl';
-export const DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL = 'glm-5.3-flash';
+export const DIGITALOCEAN_SCREENSHOT_MODEL = 'glm-5.3-flash';
+export const DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL = 'nemotron-3.5-super-vl';
 const DIGITALOCEAN_INFERENCE_URL = 'https://inference.do-ai.run/v1/chat/completions';
 const MAX_RESPONSE_BYTES = 16 * 1024;
 const REFERENCE = /^(?=[A-Za-z0-9]{10,11}$)(?=.*[0-9])[A-Za-z0-9]+$/u;
@@ -83,7 +83,7 @@ export async function readDigitalOceanScreenshotReference(
             ],
           },
         ],
-        // Nemotron may spend several hundred tokens in reasoning_content before content appears.
+        // Both models may spend reasoning tokens before final content appears.
         max_tokens: 1024,
         temperature: 0,
       }),

@@ -202,7 +202,7 @@ export async function retrieveCbeBirrSettlementCandidateWithLookup(
 }
 
 /**
- * Fetches one receipt from the compiled CBE host with the protected receiver child key, then
+ * Fetches one receipt from the compiled CBE Birr host with the protected receiver child key, then
  * emits only redacted claim-preflight facts. It never writes a result or authorizes a payment.
  */
 export function retrieveCbeBirrSettlementCandidate(

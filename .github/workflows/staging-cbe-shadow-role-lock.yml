@@ -1,4 +1,4 @@
-name: Staging CBE shadow verifier role lock
+name: Staging CBE Birr shadow verifier role lock
 
 on:
   workflow_dispatch:

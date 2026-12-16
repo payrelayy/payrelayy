@@ -32,7 +32,7 @@ no Telegram or other external alert.
 
 The Home page also reads signed Companion KemerBet session reports and signed
 receiver SMS phone reports every 30 seconds. Reports older than 90 seconds are
-shown as **Unknown**. The phone runs one SMS verifier for both TeleBirr and CBE
+shown as **Unknown**. The phone runs one SMS verifier for both TeleBirr and CBE Birr
 Birr, so both status lines reflect the same paired device. A running phone can
 still need attention if its SMS cycle fails. These reports contain no SMS text,
 payment reference, or KemerBet credential.

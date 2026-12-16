@@ -27,7 +27,7 @@ import {
  * This package deliberately exposes no URL, transport, callback, persistence, claim, settlement,
  * enqueue, execution, or financial capability. An older attested layout exposes only a display
  * name; a newer layout exposes an exact Credit Account identifier. Both remain advisory-only:
- * matching a locally supplied identifier does not attest that the PDF was fetched from CBE.
+ * matching a locally supplied identifier does not attest that the PDF was fetched from CBE Birr.
  *
  * Runtime composition remains deliberately unresolved: the transport's public safe result omits
  * raw PDF bytes. A package-internal, unwired one-fetch composition passes the same response bytes

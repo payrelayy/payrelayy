@@ -57,7 +57,7 @@ function extractCbeBirrReferenceCandidates(
   const candidates = new Set<string>();
   let malformed = false;
   for (const match of text.matchAll(CBE_BIRR_REFERENCE_LABEL_PATTERN)) {
-    // The official CBE receipt uses this as a table heading, not a transaction reference.
+    // The official CBE Birr receipt uses this as a table heading, not a transaction reference.
     if (
       /^Receipt\s+Number\s+Transaction$/iu.test(match[0] ?? '') &&
       /^\s+Date\s+Amount\b/iu.test(text.slice((match.index ?? 0) + match[0].length))
@@ -80,7 +80,7 @@ function extractCbeBirrReferenceCandidates(
         url.hostname === 'cbepay1.cbe.com.et' ||
         url.pathname.toLowerCase().includes('aureceipt') ||
         [...url.searchParams.keys()].some((key) => key.toUpperCase() === 'TID');
-      // CBE SMS can also contain a feedback link. It nominates no reference and is not opened.
+      // CBE Birr SMS can also contain a feedback link. It nominates no reference and is not opened.
       if (!isReceiptClaim) continue;
       const references = url.searchParams.getAll('TID');
       if (
@@ -175,7 +175,7 @@ export function reduceTelegramAutoReceiverSmsProofInput(
       kind: telebirr.outcome === 'selection_required' ? 'selection_required' : 'invalid_input',
     };
   }
-  // Malformed CBE labels and receipt claims cannot be hidden by a TeleBirr-looking reference.
+  // Malformed CBE Birr labels and receipt claims cannot be hidden by a TeleBirr-looking reference.
   if (cbe.kind === 'selection_required' || cbe.kind === 'invalid_input') return cbe;
 
   const candidates = new Set<string>();

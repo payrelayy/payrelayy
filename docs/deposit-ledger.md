@@ -1,4 +1,4 @@
-# Deposit ledger design
+﻿# Deposit ledger design
 
 This is the longer-term design boundary for FetanAgent's automated-deposit workflow. It does not
 expand the current launch-preparation scope: the only implemented provider-verification code is the
@@ -7,7 +7,7 @@ ledgers, a consume-only executor role boundary with six callable transition comm
 guarded database/runtime, concrete Playwright, account-bound session, HMAC, polling/health, and
 explicit-profile container composition. It still has no provisioned selector/binding/key/session,
 runtime LOGIN, live database switches, deployed service, or authoritative provider-verification
-caller. TeleBirr and CBE bank remain deferred. All platform and provider identifiers stay
+caller. TeleBirr and CBE Bank remain deferred. All platform and provider identifiers stay
 database-backed so later approved integrations do not require a financial-core rewrite.
 
 ## Scope and safety boundary

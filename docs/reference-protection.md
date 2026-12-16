@@ -48,7 +48,7 @@ The legacy amount-first CBE Birr boundary applies this stored ciphertext contrac
 
 Encryption and blind indexing use two distinct dedicated 32-byte roots. Both are independently
 domain-separated and must be identical across the API, customer-web BFF, and future authoritative
-CBE verification worker. They never enter Git, PostgreSQL, the bot, the browser, the dashboard,
+CBE Birr verification worker. They never enter Git, PostgreSQL, the bot, the browser, the dashboard,
 migrations, audit metadata, conversation state, or logs. Each process loads the same immutable
 version-1 nonsecret profile containing the approved SHA-256 identity of both keys and compares the
 actual key bytes with timing-safe equality before readiness. A different key under version 1 is a
@@ -144,10 +144,10 @@ runtime or schema wiring, financial claim, or KemerBet operation; every capabili
 
 Two protection lifecycles remain unresolved. First, legacy receiver revisions still lack protection
 metadata and key provenance and must never be inferred or backfilled; only a fresh Owner-created
-revision has the new explicit receiver protection provenance. The new envelope has no granted CBE
+revision has the new explicit receiver protection provenance. The new envelope has no granted CBE Birr
 worker decrypt/lookup lifecycle yet. Second, submitted-reference encryption and fingerprint keys
-have distinct roots and one machine-checked cross-process profile, but no authoritative CBE worker
-credential or live CBE transport has been provisioned yet.
+have distinct roots and one machine-checked cross-process profile, but no authoritative CBE Birr worker
+credential or live CBE Birr transport has been provisioned yet.
 
 Normalization is also unresolved across three separate profiles: lookup-reference,
 receiver-lookup, and canonical-reference normalization. The current capture normalization is not

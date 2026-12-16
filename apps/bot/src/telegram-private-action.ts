@@ -427,7 +427,7 @@ export function reduceTelegramGuidedDepositDestinationSubmission(
   };
 }
 
-/** Classify CBE material before the legacy TeleBirr reducer can interpret its reference. */
+/** Classify CBE Birr material before the legacy TeleBirr reducer can interpret its reference. */
 export function isCbeBirrReceiptText(text: unknown): boolean {
   return (
     typeof text === 'string' &&
@@ -435,7 +435,7 @@ export function isCbeBirrReceiptText(text: unknown): boolean {
   );
 }
 
-/** CBE proof identifies only a reference; the receiving phone SMS supplies amount and time. */
+/** CBE Birr proof identifies only a reference; the receiving phone SMS supplies amount and time. */
 export function reduceTelegramSavedCbeSmsProofSubmission(
   metadata: TelegramDepositCommandMetadata,
   autoDetectProvider = false,

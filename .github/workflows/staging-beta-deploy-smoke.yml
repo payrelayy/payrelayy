@@ -2609,7 +2609,7 @@ jobs:
           const keyFingerprint = /^sha256:[0-9a-f]{64}$/u;
           const profile = JSON.parse(encoded);
           if (typeof profile !== 'object' || profile === null || Array.isArray(profile)) {
-            throw new Error('the protected CBE deposit-reference key profile is invalid');
+            throw new Error('the protected CBE Birr deposit-reference key profile is invalid');
           }
           if (
             Object.keys(profile).sort().join(',') !==
@@ -2621,7 +2621,7 @@ jobs:
             !keyFingerprint.test(profile.fingerprintKeyFingerprint) ||
             profile.encryptionKeyFingerprint === profile.fingerprintKeyFingerprint
           ) {
-            throw new Error('the protected CBE deposit-reference key profile is invalid');
+            throw new Error('the protected CBE Birr deposit-reference key profile is invalid');
           }
           NODE
           printf '%s\n' "$CBE_DEPOSIT_REFERENCE_KEY_PROFILE_V1_JSON" > "$secret_dir/cbe-deposit-reference-key-profile.v1.json"

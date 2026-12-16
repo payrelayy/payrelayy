@@ -10,3 +10,4 @@ Grow deposit support through small, compatible changes. Read [the modular deposi
 - Keep secrets in their appropriate protected runtime: the phone signing key on the phone, Companion credentials on its host, and server secrets on the server. Redact identifiers in logs; show full values only through authorized Owner workflows that need them.
 - Treat multiple active receiver accounts as a separate design change. Establish how an incoming event is bound to the exact receiver before enabling another account; current SMS does not carry that number.
 - Describe which layer a financial PR changes and how one-use claims, uncertainty, and rollback were checked.
+- Call the current wallet payment method **CBE Birr** in customer, Owner, and operator-facing copy. Reserve **CBE Bank** for a separate future payment method. Keep existing `cbe_birr` provider codes and legacy deployment profile/confirmation identifiers compatible.

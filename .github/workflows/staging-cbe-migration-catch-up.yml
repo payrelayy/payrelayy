@@ -1,4 +1,4 @@
-name: Staging CBE migration catch-up
+name: Staging CBE Birr migration catch-up
 
 on:
   workflow_dispatch:

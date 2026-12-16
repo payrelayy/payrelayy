@@ -53,7 +53,7 @@ export function loadAndVerifyCbeDepositReferenceKeyProfile(
     secrets.encryptionSecret === secrets.fingerprintSecret
   ) {
     throw new Error(
-      'CBE deposit-reference encryption and fingerprint keys must be valid and distinct.',
+      'CBE Birr deposit-reference encryption and fingerprint keys must be valid and distinct.',
     );
   }
 
@@ -70,7 +70,7 @@ export function loadAndVerifyCbeDepositReferenceKeyProfile(
     }
   }
   if (inlineProfile !== undefined && profileFile !== undefined) {
-    throw new Error('CBE deposit-reference key profile settings are mutually exclusive.');
+    throw new Error('CBE Birr deposit-reference key profile settings are mutually exclusive.');
   }
 
   let encoded = inlineProfile;
@@ -94,14 +94,14 @@ export function loadAndVerifyCbeDepositReferenceKeyProfile(
   try {
     value = JSON.parse(encoded);
   } catch {
-    throw new Error('CBE deposit-reference key profile must be valid JSON.');
+    throw new Error('CBE Birr deposit-reference key profile must be valid JSON.');
   }
   if (
     !exactObject(value) ||
     Object.keys(value).sort().join(',') !==
       'encryptionKeyFingerprint,fingerprintKeyFingerprint,version'
   ) {
-    throw new Error('CBE deposit-reference key profile has an invalid shape.');
+    throw new Error('CBE Birr deposit-reference key profile has an invalid shape.');
   }
   const version = value.version;
   const encryptionKeyFingerprint = value.encryptionKeyFingerprint;
@@ -114,7 +114,7 @@ export function loadAndVerifyCbeDepositReferenceKeyProfile(
     !KEY_FINGERPRINT.test(fingerprintKeyFingerprint) ||
     encryptionKeyFingerprint === fingerprintKeyFingerprint
   ) {
-    throw new Error('CBE deposit-reference key profile is invalid.');
+    throw new Error('CBE Birr deposit-reference key profile is invalid.');
   }
 
   const actualEncryption = keyFingerprint(secrets.encryptionSecret);
@@ -126,7 +126,9 @@ export function loadAndVerifyCbeDepositReferenceKeyProfile(
       !timingSafeEqual(actualEncryption, expectedEncryption) ||
       !timingSafeEqual(actualFingerprint, expectedFingerprint)
     ) {
-      throw new Error('CBE deposit-reference keys do not match the approved version 1 profile.');
+      throw new Error(
+        'CBE Birr deposit-reference keys do not match the approved version 1 profile.',
+      );
     }
   } finally {
     actualEncryption.fill(0);

@@ -816,7 +816,7 @@ assert.match(
   workflow,
   /steps\.protected\.outputs\.sms_mode == 'true' && inputs\.confirm_financial_switch_profile == 'disabled'/u,
 );
-assert.match(workflow, /The guarded CBE release requires existing SMS grants and logins/u);
+assert.match(workflow, /The guarded CBE Birr release requires existing SMS grants and logins/u);
 assert.doesNotMatch(workflow, /app\.decide_owner_receiver_sms_old_payment/u);
 assert.match(workflow, /false,false,false,false\) echo 'state=disabled'/u);
 assert.match(workflow, /true,true,true,true\) echo 'state=enabled'/u);
@@ -834,8 +834,8 @@ for (const sql of [cbeLivePreflightSql, cbeStoppedPreflightSql]) {
 for (const sql of [receiverSmsActivateSql, receiverSmsDisableSql, receiverSmsStopSql]) {
   assert.doesNotMatch(sql, /app\.decide_owner_receiver_sms_old_payment/u);
 }
-assert.match(workflow, /The guarded CBE release requires the reviewed running predecessor/u);
-assert.match(workflow, /Recheck guarded CBE payment state before activation/u);
+assert.match(workflow, /The guarded CBE Birr release requires the reviewed running predecessor/u);
+assert.match(workflow, /Recheck guarded CBE Birr payment state before activation/u);
 assert.match(
   workflow,
   /inputs\.confirm_financial_switch_profile == 'cbe-live-v1' \|\| inputs\.confirm_financial_switch_profile == 'cbe-stopped-v1'/u,
@@ -874,7 +874,7 @@ assert.ok(
     workflow.indexOf('Transfer and install the sealed release'),
 );
 assert.ok(
-  workflow.indexOf('Recheck CBE-live payment state before activation') <
+  workflow.indexOf('Recheck guarded CBE Birr payment state before activation') <
     workflow.indexOf('Atomically activate production and switch the public edge'),
 );
 assert.ok(

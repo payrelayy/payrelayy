@@ -1,9 +1,9 @@
-# CBE Birr Owner lookup key delivery
+﻿# CBE Birr Owner lookup key delivery
 
 This release carries two independent Owner lookup masters and their version 2,
 purpose-bound profile from the GitHub `production` environment to the Owner
-container. The container validates the profile at startup. The CBE v2 receiver
-rotation route remains disabled. No CBE verification, deposit execution, or
+container. The container validates the profile at startup. The CBE Birr v2 receiver
+rotation route remains disabled. No CBE Birr verification, deposit execution, or
 Player credit is enabled by this change.
 
 The environment inputs are `OWNER_CBE_BIRR_LOOKUP_ENCRYPTION_MASTER_SECRET`,
@@ -30,10 +30,10 @@ alone receives the two secret mounts and the profile config mount.
    cutover.
 4. Only with separate approvals, pause live TeleBirr, run the guarded
    `deploy-inert` workflow, inspect its release and negative route checks,
-   and then restore live TeleBirr. The CBE route and CBE financial switches
+   and then restore live TeleBirr. The CBE Birr route and CBE Birr financial switches
    remain disabled throughout.
 
 The version 2 helper accepts the prior release for rollback. It requires the
-three new files only when a release declares Owner CBE lookup key loading.
+three new files only when a release declares Owner CBE Birr lookup key loading.
 The predecessor helper remains available for existing production operations.
-Do not use either helper to rotate the receiver or activate CBE payment.
+Do not use either helper to rotate the receiver or activate CBE Birr payment.

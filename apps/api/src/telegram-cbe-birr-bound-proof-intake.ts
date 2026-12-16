@@ -13,7 +13,7 @@ import {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
-/** Bound no-money route; PostgreSQL independently requires CBE verification disabled. */
+/** Bound no-money route; PostgreSQL independently requires CBE Birr verification disabled. */
 export const CAPTURE_TELEGRAM_CBE_BIRR_BOUND_PROOF_SQL = `
   select deposit_proof_request_id, provider_code, proof_status,
          submitted_at, request_replayed

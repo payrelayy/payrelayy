@@ -4,7 +4,7 @@ This package verifies a proposed CBE Birr proof-opening child key against the ap
 producer master pair and the proposed nonsecret worker profile. It independently hashes both
 producer roots, derives only the CBE Birr encryption child with the exact v2 domain, and compares
 the child bytes and key ID before returning a frozen nonsecret witness. A TeleBirr child or an
-internally consistent but unrelated CBE key fails.
+internally consistent but unrelated CBE Birr key fails.
 
 Run this check only in a trusted offline provisioning process. The process must obtain the producer
 profile from an independently approved source and keep the producer masters out of the worker.
@@ -34,7 +34,7 @@ The offline delivery-bundle step accepts only a candidate created in the same pr
 independently approved exact pin set. It rechecks the active Owner revision, verifies the proposed
 profile digests and child-key ID, and shapes the three files expected by the guarded worker loader.
 The key bytes are nonenumerable and must be erased after use. This step does not write or mount a
-file, approve pins, read a live key, start a worker, contact CBE, or change a financial switch. A
+file, approve pins, read a live key, start a worker, contact CBE Birr, or change a financial switch. A
 future installer must recheck the revision at delivery, and a future worker must recheck it at use.
 
 The private staging step is an unwired, one-use Linux installer for that bundle. It requires an
@@ -50,6 +50,6 @@ must be short-lived and must never log or serialize them.
 Staged files are **not** mounted into a worker. No app or workflow calls this installer, no real
 Owner keys or release pins are supplied, and no existing files are replaced. A later deployment
 must separately approve the worker UID and host mount, verify the mounted files with the guarded
-loader, recheck the active revision at use, and define rotation and recovery before CBE can run.
+loader, recheck the active revision at use, and define rotation and recovery before CBE Birr can run.
 The disposable Linux bind-mount check and its remaining operational limits are recorded in
 [`docs/cbe-birr-receiver-custody-mount-rehearsal.md`](../../docs/cbe-birr-receiver-custody-mount-rehearsal.md).

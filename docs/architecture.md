@@ -1,4 +1,4 @@
-# FetanAgent architecture
+﻿# FetanAgent architecture
 
 ## Scope
 
@@ -23,7 +23,7 @@ scope change does not stop or deploy a runtime. The web design and implementatio
 preserved for the later app/web phase.
 
 The current implementation is narrower and must not be confused with that product target. It has an
-invite-only Telegram staging slice, a private internal operations page, CBE Birr-only redacted
+invite-only Telegram staging slice, a private internal operations page, CBE Birr only redacted
 fixture assessment, offline authoritative-shadow normalization fixtures, fail-closed attempt and
 settlement planning, and a disabled/unrouted customer-only SSR/PWA Auth and non-financial Player-ID
 foundation. The customer web server can ensure one customer account for a server-verified Auth UUID
@@ -45,10 +45,10 @@ bindings, keys, profiles, runtime LOGIN, live database switches, deployed servic
 authoritative-verifier caller, so the executor remains operationally disabled. The separate pure
 deterministic contract continues to model stop, uncertainty, reconciliation, review, and lane
 serialization without I/O or retry. The Stage 1E official-source policy defines only an
-`offline_profile_defined / live_transport_absent` CBE profile; no provider has an enabled live
+`offline_profile_defined / live_transport_absent` CBE Birr profile; no provider has an enabled live
 adapter, credential, or runtime integration. The pure
 Stage 1F authoritative-lookup prerequisite inventory also remains blocked with every capability
-false. TeleBirr and CBE bank are deferred.
+false. TeleBirr and CBE Bank are deferred.
 
 ## Component boundary
 
@@ -150,7 +150,7 @@ immutable customer mapping, record a bounded non-claiming request, and return on
 web-origin requests. They cannot prove ownership, create a validated player association, promote a
 Player ID to deposit eligibility or execute any financial action. Three additional default-off
 functions may open an already-eligible customer's deposit intake, capture a protected reference,
-and list customer-safe status only while the independent payment, execution, and authoritative CBE
+and list customer-safe status only while the independent payment, execution, and authoritative CBE Birr
 switches are locked live. They cannot create ownership, eligibility, provider evidence, a payment
 claim, or KemerBet execution.
 The customer projection uses exactly `Checking`, `Ready`, and `Could not confirm`; `Ready` is

@@ -1,4 +1,4 @@
--- Read-only schema comparison for the staging CBE migration rehearsal.
+-- Read-only schema comparison for the staging CBE Birr migration rehearsal.
 -- Returns no customer rows, function bodies, role credentials, or receiver values.
 -- Run once on staging and once after the 87-file disposable baseline.
 with objects as (

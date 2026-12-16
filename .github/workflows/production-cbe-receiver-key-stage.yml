@@ -1,4 +1,4 @@
-name: Stage production CBE receiver key without worker
+name: Stage production CBE Birr receiver key without worker
 
 on:
   workflow_dispatch:
@@ -16,11 +16,11 @@ on:
         required: true
         type: string
       confirm_receiver_revision_id:
-        description: Independently reviewed active CBE receiver revision UUID
+        description: Independently reviewed active CBE Birr receiver revision UUID
         required: true
         type: string
       confirm_receiver_version:
-        description: Independently reviewed active CBE receiver version
+        description: Independently reviewed active CBE Birr receiver version
         required: true
         type: string
       confirm_pin_plan_digest:
@@ -28,7 +28,7 @@ on:
         required: true
         type: string
       confirm_operation:
-        description: Type STAGE CBE RECEIVER KEY - NO WORKER
+        description: Type STAGE CBE RECEIVER KEY - NO WORKER (legacy phrase for CBE Birr)
         required: true
         type: string
 

@@ -1,6 +1,6 @@
 \set ON_ERROR_STOP on
 
--- Runs after the exact inert or CBE-stopped runtime preflight, using the exact
+-- Runs after the exact inert or CBE Birr stopped runtime preflight, using the exact
 -- production postgres session. These credentials authorize four no-money
 -- lookup/review functions only; they do not activate any financial switch.
 -- expected_cbe_mode must be supplied explicitly by the reviewed workflow.

@@ -1,4 +1,4 @@
-# CBE Birr authoritative-lookup prerequisite
+﻿# CBE Birr authoritative-lookup prerequisite
 
 `@fetanagent/cbe-birr-authoritative-lookup-prerequisite` is a pure, fail-closed inventory of the
 remaining work before authoritative CBE Birr lookup can begin. It imports the Stage 1E source
@@ -49,8 +49,8 @@ an admitted inbound event, an eligible Player, and a current v2 receiver revisio
 event-to-instruction retry lineage and an exact one-hour window, but returns no payable receiver
 details. The capture candidate can then atomically record a dry-run proof and bind it to
 that instruction. It refuses another customer or Player, rejects a late or retired receiver, and
-cannot attach an older unbound proof on replay. The CBE-only instruction and bound capture now
-require the CBE verification switch disabled while TeleBirr may stay live. The generic unbound
+cannot attach an older unbound proof on replay. The CBE Birr only instruction and bound capture now
+require the CBE Birr verification switch disabled while TeleBirr may stay live. The generic unbound
 dry-run capture keeps its all-switches-off gate. Their API adapters bind the event and instruction
 to separate semantic HMAC consumers.
 The private Telegram route now accepts explicit `/cbe_test PLAYER` and
@@ -60,16 +60,16 @@ and `FINANCIAL_ACTIONS_MODE=dry_run`. A separate production no-money flag,
 `TELEGRAM_CBE_BIRR_BOUND_NO_MONEY_PRODUCTION_ENABLED`, is default-off in the production API
 Compose file and requires the production Player-action target and live API mode. Even when
 explicitly enabled, these commands accept only `SYNTHCBE` references; no payable receiver
-is shown. For this CBE path, the Player-action role has only two narrow RPC grants, not direct table access.
-PostgreSQL independently requires CBE verification disabled. The route performs no receipt
+is shown. For this CBE Birr path, the Player-action role has only two narrow RPC grants, not direct table access.
+PostgreSQL independently requires CBE Birr verification disabled. The route performs no receipt
 lookup, verifier job, claim, or Player credit. Deploying or enabling the production flag needs
-a separate review; real CBE intake and financial activation remain separate work.
+a separate review; real CBE Birr intake and financial activation remain separate work.
 
 The routine candidate ledger is a separate inert pointer to one immutable, instruction-bound v2
 proof. Its ungranted enrollment function requires the exact blocked metadata preflight and disabled
-CBE verification switch, then returns only an opaque candidate ID and replay flag. It stores no
+CBE Birr verification switch, then returns only an opaque candidate ID and replay flag. It stores no
 reference, receiver value, amount, or receipt. Enrollment itself does not require TeleBirr's shared
-deposit switches to be disabled. The instruction-bound CBE proof capture now requires only CBE
+deposit switches to be disabled. The instruction-bound CBE Birr proof capture now requires only CBE Birr
 verification disabled. No runtime
 role can call enrollment or read the ledger; there is no verifier lease, result writer, source
 request, claim, or credit. This does not clear the prelease or protected-material blockers.
@@ -122,7 +122,7 @@ The contract returns these 11 blockers in this fixed order:
 The local `lookup_reference_normalization_unreviewed` blocker is closed for the narrow path from
 provider-aware v2 CBE Birr proof capture to the unwired receipt transport's `TID` input. An offline
 cross-package test verifies 8–32 ASCII alphanumeric acceptance, uppercase canonicalization inside
-v2 protection, opening the v2 envelope with an internal CBE-only candidate, exact `TID`
+v2 protection, opening the v2 envelope with an internal CBE Birr only candidate, exact `TID`
 preservation, and rejection of lowercase direct lookup input, legacy punctuation, Unicode,
 whitespace, and wrong-provider input. This is a local code-shape review only: the candidate has no
 worker key lifecycle, lease, runtime import, or provider acceptance, and every lookup and financial
@@ -154,7 +154,7 @@ The test captures mixed-case input, opens its authenticated v2 envelope, and com
 uppercase reference with the PDF `Order ID`. A different `Order ID` would reject; lowercase or
 conflicting PDF values stay in review without facts. This replaces the broad local normalization
 uncertainty with `canonical_reference_authoritative_owner_unassigned`. The test does not attest that
-CBE issued the receipt or defines `Order ID` as an authoritative transaction ID. A joint owner and
+CBE Birr issued the receipt or defines `Order ID` as an authoritative transaction ID. A joint owner and
 source review is still required before runtime use. Every lookup and financial capability is false.
 
 The obsolete broad `source_permission_unproven` blocker has been replaced, not merely removed. The
@@ -207,7 +207,7 @@ The remaining blockers preserve the existing safety design:
    retrieves the active revision, provisions a real key, or connects a verifier; the blocker
    remains open.
    An Owner-only metadata function can identify the active v2 revision UUID/version and
-   protection versions while CBE verification is disabled. It returns no phone or key material.
+   protection versions while CBE Birr verification is disabled. It returns no phone or key material.
    Its narrow grant follows the deployed startup catalog allowlist. An internal Owner adapter now
    requires an independently supplied revision UUID/version, checks it against the current SQL
    snapshot, and returns only those five fields. A guarded Owner-only read route accepts an exact
@@ -236,7 +236,7 @@ records these facts without promoting either protection key version to a normali
 
 | Boundary                              | Current status                                                                                                                                                                                                                                                       |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `legacy_submitted_reference_capture`  | Legacy CBE-only v1 accepts 5–128 ASCII alphanumeric, dot, underscore, or hyphen characters and uppercases inside protection. It is not the current provider-aware proof envelope.                                                                                    |
+| `legacy_submitted_reference_capture`  | Legacy CBE Birr only v1 accepts 5–128 ASCII alphanumeric, dot, underscore, or hyphen characters and uppercases inside protection. It is not the current provider-aware proof envelope.                                                                               |
 | `provider_aware_proof_capture`        | Current dry-run v2 proof capture accepts 8–32 ASCII alphanumeric characters, uppercases inside protection, and binds the provider to its ciphertext and fingerprint. It has no reviewed worker decrypt lifecycle or live CBE Birr authority.                         |
 | `owner_receiver_reference_protection` | Owner receiver v1 preserves exactly 9–24 decimal digits inside provider-bound protection. It does not infer a country prefix or prove that its digits are a full 12-digit configured receiver phone from which the official nine-digit `PH` selector can be derived. |
 | `offline_synthetic_fixture_reduction` | Fixture-only safe-fact reduction; not a live provider normalizer.                                                                                                                                                                                                    |

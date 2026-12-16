@@ -284,17 +284,17 @@ jobs:
       - name: Build and test
         run: pnpm test
 
-      - name: Check production CBE receiver key planning boundary
+      - name: Check production CBE Birr receiver key planning boundary
         run: node --test infra/operations/plan-production-cbe-receiver-key.test.mjs
 
-      - name: Check guarded production CBE receiver key delivery
+      - name: Check guarded production CBE Birr receiver key delivery
         run: node --test infra/operations/stage-production-cbe-receiver-key.test.mjs
 
-      - name: Rehearse synthetic CBE receiver file mounts
+      - name: Rehearse synthetic CBE Birr receiver file mounts
         shell: bash
         run: bash infra/operations/test-cbe-birr-mounted-custody.sh
 
-      - name: Check production CBE receiver host installer with synthetic keys
+      - name: Check production CBE Birr receiver host installer with synthetic keys
         shell: bash
         run: |
           set -euo pipefail
@@ -305,10 +305,10 @@ jobs:
           sudo visudo -cf infra/operations/fetanagent-cbe-receiver-key-installer.sudoers
           bash infra/operations/test-production-cbe-receiver-key-installer.sh
 
-      - name: Check production CBE reference child derivation and delivery
+      - name: Check production CBE Birr reference child derivation and delivery
         run: node --test infra/operations/cbe-reference-worker-delivery.test.mjs infra/operations/stage-production-cbe-reference-key.test.mjs
 
-      - name: Check production CBE reference host installer with synthetic keys
+      - name: Check production CBE Birr reference host installer with synthetic keys
         shell: bash
         run: |
           set -euo pipefail

@@ -1,4 +1,4 @@
-name: Staging CBE encrypted database backup
+name: Staging CBE Birr encrypted database backup
 
 on:
   workflow_dispatch:

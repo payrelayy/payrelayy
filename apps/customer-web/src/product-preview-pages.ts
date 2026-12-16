@@ -124,7 +124,7 @@ function progressPanel(): string {
     </div>
     <div class="progress-grid">
       <article class="progress-item progress-now"><span>Working now</span><strong>Unified customer product</strong><p>Web workspace, Telegram deposit flow, Player IDs, activity, account, and shared customer statuses.</p></article>
-      <article class="progress-item progress-building"><span>In progress</span><strong>Production activation</strong><p>Authoritative CBE verification, deployment secrets, live switches, and a supervised first deposit.</p></article>
+      <article class="progress-item progress-building"><span>In progress</span><strong>Production activation</strong><p>Authoritative CBE Birr verification, deployment secrets, live switches, and a supervised first deposit.</p></article>
       <article class="progress-item progress-later"><span>Preview boundary</span><strong>No live money movement</strong><p>This local preview uses simulated state. Provider connections and financial switches stay off.</p></article>
     </div>
   </section>`;

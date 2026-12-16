@@ -14,10 +14,10 @@ type Delivery = Extract<
   { readonly outcome: 'deposit_outcome_delivery' }
 >;
 
-// The durable notification claims are cheap when empty. A shorter idle wait makes
-// completed Player checks and credits visible promptly without changing delivery
-// leases, Telegram retry semantics, or any financial authorization.
-const IDLE_OUTCOME_POLL_MS = 2_000;
+// Check completed deposits promptly while keeping unrelated housekeeping at its
+// existing rate. Neither interval changes delivery leases or financial authority.
+const IDLE_DEPOSIT_OUTCOME_POLL_MS = 1_000;
+const IDLE_HOUSEKEEPING_POLL_MS = 2_000;
 
 export interface TelegramDepositOutcomeNotifierDependencies {
   readonly request: (action: TelegramPrivateActionEnvelope) => Promise<TelegramPrivateActionResult>;
@@ -235,7 +235,7 @@ export async function runTelegramDepositOutcomeNotifier(
       try {
         pause =
           (await processOneTelegramDepositOutcome(dependencies)) === 'none'
-            ? IDLE_OUTCOME_POLL_MS
+            ? IDLE_DEPOSIT_OUTCOME_POLL_MS
             : 0;
       } catch {
         console.warn('Telegram deposit outcome delivery is temporarily unavailable.');
@@ -265,7 +265,7 @@ export async function runTelegramDepositOutcomeNotifier(
           referral === 'none' &&
           cleanup === 'none' &&
           instruction === 'none'
-            ? IDLE_OUTCOME_POLL_MS
+            ? IDLE_HOUSEKEEPING_POLL_MS
             : 0;
       } catch {
         console.warn('Telegram notification housekeeping is temporarily unavailable.');

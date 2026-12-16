@@ -70,13 +70,16 @@ describe('Telegram deposit outcome notifier', () => {
         sleep: async (milliseconds, signal) => {
           expect(signal.aborted).toBe(false);
           waits.push(milliseconds);
-          controller.abort();
+          if (waits.length === 2) controller.abort();
+          else
+            await new Promise<void>((resolve) =>
+              signal.addEventListener('abort', () => resolve(), { once: true }),
+            );
         },
       },
       controller.signal,
     );
-    expect(waits.length).toBeGreaterThan(0);
-    expect(waits.every((milliseconds) => milliseconds === 2_000)).toBe(true);
+    expect(waits.sort()).toEqual([1_000, 2_000]);
   });
 
   it('delivers a confirmed credit while notification housekeeping is waiting', async () => {

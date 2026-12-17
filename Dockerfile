@@ -321,12 +321,12 @@ RUN test -n "${FETANAGENT_CHROMIUM_PACKAGE_VERSION}" \
   && expr "${FETANAGENT_DEBIAN_SECURITY_SNAPSHOT}" : '[0-9]\{8\}T[0-9]\{6\}Z$' >/dev/null \
   && apt-get update \
   && apt-get install --yes --no-install-recommends ca-certificates curl \
-  && curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
+  && curl --fail --location --silent --show-error --connect-timeout 20 --max-time 300 --retry 2 --retry-all-errors \
     --output /tmp/fetanagent-chromium.deb \
-    "https://miroir.blueline.mg/debian-security/pool/updates/main/c/chromium/chromium_${FETANAGENT_CHROMIUM_PACKAGE_VERSION}_amd64.deb" \
-  && curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
+    "https://snapshot.debian.org/archive/debian-security/${FETANAGENT_DEBIAN_SECURITY_SNAPSHOT}/pool/updates/main/c/chromium/chromium_${FETANAGENT_CHROMIUM_PACKAGE_VERSION}_amd64.deb" \
+  && curl --fail --location --silent --show-error --connect-timeout 20 --max-time 300 --retry 2 --retry-all-errors \
     --output /tmp/fetanagent-chromium-common.deb \
-    "https://miroir.blueline.mg/debian-security/pool/updates/main/c/chromium/chromium-common_${FETANAGENT_CHROMIUM_PACKAGE_VERSION}_amd64.deb" \
+    "https://snapshot.debian.org/archive/debian-security/${FETANAGENT_DEBIAN_SECURITY_SNAPSHOT}/pool/updates/main/c/chromium/chromium-common_${FETANAGENT_CHROMIUM_PACKAGE_VERSION}_amd64.deb" \
   && printf '%s  %s\n' \
     '3c8f1f513675d8785925e67a6858407fd5461e4b1903463d127ea6e651a649de' /tmp/fetanagent-chromium.deb \
     '560f6d013d1c733d4a84e27209d80235968f3672745c27f6ecd2947ac6c12bd8' /tmp/fetanagent-chromium-common.deb \

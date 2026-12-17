@@ -588,7 +588,11 @@ assert.match(dockerfile, /test -n "\$\{FETANAGENT_CHROMIUM_PACKAGE_VERSION\}"/);
 assert.match(dockerfile, /test -n "\$\{FETANAGENT_DEBIAN_SECURITY_SNAPSHOT\}"/);
 assert.match(
   dockerfile,
-  /https:\/\/miroir\.blueline\.mg\/debian-security\/pool\/updates\/main\/c\/chromium\/chromium_\$\{FETANAGENT_CHROMIUM_PACKAGE_VERSION\}_amd64\.deb/,
+  /https:\/\/snapshot\.debian\.org\/archive\/debian-security\/\$\{FETANAGENT_DEBIAN_SECURITY_SNAPSHOT\}\/pool\/updates\/main\/c\/chromium\/chromium_\$\{FETANAGENT_CHROMIUM_PACKAGE_VERSION\}_amd64\.deb/,
+);
+assert.match(
+  dockerfile,
+  /https:\/\/snapshot\.debian\.org\/archive\/debian-security\/\$\{FETANAGENT_DEBIAN_SECURITY_SNAPSHOT\}\/pool\/updates\/main\/c\/chromium\/chromium-common_\$\{FETANAGENT_CHROMIUM_PACKAGE_VERSION\}_amd64\.deb/,
 );
 assert.match(dockerfile, /apt-get install --yes --no-install-recommends ca-certificates curl/);
 assert.match(dockerfile, /sha256sum --check --strict -/);

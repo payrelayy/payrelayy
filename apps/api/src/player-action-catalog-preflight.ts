@@ -45,8 +45,8 @@ const OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS = [
   'app.claim_telegram_referral_notification()',
   'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
 ] as const;
-// The API is deployed before the database migration. The bot enables queued intake only
-// after all three functions are atomically granted to the runtime role.
+// The API accepts absent functions and staged ungranted functions. The bot enables
+// queued intake only after all three are granted to the runtime role.
 const OPTIONAL_MEDIA_QUEUE_FUNCTIONS = [
   'app.enqueue_telegram_deposit_media(bigint,bigint,text,text,integer,text,text)',
   'app.claim_telegram_deposit_media()',
@@ -95,6 +95,19 @@ function buildPlayerActionCatalogPreflightSql(
         ` + coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
     )
     .join('');
+  // A staged function may exist before its runtime grant. Hardening must
+  // inspect every function that exists, while the exact surface counts grants.
+  const optionalPresentCountSql = [
+    ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
+    ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
+  ]
+    .map((signature) => ` + (pg_catalog.to_regprocedure('${signature}') is not null)::integer`)
+    .join('');
+  const mediaGrantCountSql = OPTIONAL_MEDIA_QUEUE_FUNCTIONS.map(
+    (signature) =>
+      `coalesce(pg_catalog.has_function_privilege(current_user,
+        pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
+  ).join(' + ');
   const requiredFunctionCount =
     allowedFunctions.length -
     OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS.length -
@@ -180,18 +193,15 @@ function buildPlayerActionCatalogPreflightSql(
         and routine.oid is distinct from pg_catalog.to_regprocedure(
           '${SCREENSHOT_REFERENCE_PROBE_FUNCTION}'
         )
-    ) and (${OPTIONAL_MEDIA_QUEUE_FUNCTIONS.map(
-      (signature) =>
-        `coalesce(pg_catalog.has_function_privilege(current_user,
-        pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)`,
-    ).join(' = ')}) and coalesce(pg_catalog.has_function_privilege(
+    ) and (${mediaGrantCountSql}) in (0, ${OPTIONAL_MEDIA_QUEUE_FUNCTIONS.length})
+      and coalesce(pg_catalog.has_function_privilege(
       current_user, pg_catalog.to_regprocedure('app.claim_telegram_referral_notification()')::oid,
       'EXECUTE'), false) = coalesce(pg_catalog.has_function_privilege(
       current_user, pg_catalog.to_regprocedure(
         'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)')::oid,
       'EXECUTE'), false) as exact_function_surface_allowed,
     (
-      select count(*) = ${requiredFunctionCount}${optionalGrantCountSql} and pg_catalog.bool_and(
+      select count(*) = ${requiredFunctionCount}${optionalPresentCountSql} and pg_catalog.bool_and(
         routine.prosecdef and routine.prokind = 'f'
         and routine.proconfig = case
           when routine.oid in (

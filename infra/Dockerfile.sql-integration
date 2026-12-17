@@ -106,6 +106,7 @@ COPY --from=test-dependency-build /workspace/packages/agent-platform-companion-a
   ./packages/agent-platform-companion-activation-issuer/dist
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/api/src/telegram-action-capability.ts ./apps/api/src/telegram-action-capability.ts
+COPY apps/api/src/player-action-catalog-preflight.ts ./apps/api/src/player-action-catalog-preflight.ts
 COPY apps/api/src/telegram-routine-telebirr-candidate-intake.ts \
   ./apps/api/src/telegram-routine-telebirr-candidate-intake.ts
 COPY apps/bot/src/telegram-player-validation-notifier.ts \

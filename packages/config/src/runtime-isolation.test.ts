@@ -478,6 +478,8 @@ describe('runtime configuration isolation', () => {
       telegramActionChannel: { enabled: false, secretsConfigured: false },
       playerValidationIntakeEnabled: false,
       receiverSmsCandidateEnabled: false,
+      depositMediaQueueEnabled: false,
+      depositMediaWorkerEnabled: false,
       screenshotReferenceReader: {
         enabled: false,
         keyConfigured: false,
@@ -487,6 +489,40 @@ describe('runtime configuration isolation', () => {
     });
     expect(JSON.stringify(redactedBotConfigForLog(config))).not.toContain(token);
     expect(JSON.stringify(redactedBotConfigForLog(config))).not.toContain(transportHmacSecret);
+  });
+
+  it('enables durable media intake only with its worker and the live candidate route', () => {
+    const environment = {
+      NODE_ENV: 'test',
+      TELEGRAM_BOT_ENABLED: 'true',
+      TELEGRAM_BOT_TOKEN: '123456:test-token',
+      BOT_TO_API_INGRESS_BASE_URL: 'http://api:3000',
+      BOT_TO_API_INGRESS_HMAC_SECRET: 'a'.repeat(64),
+      INTERNAL_TELEGRAM_ACTION_CHANNEL_ENABLED: 'true',
+      BOT_TO_API_ACTION_BASE_URL: 'http://api:3000',
+      BOT_TO_API_ACTION_HMAC_SECRET: 'b'.repeat(64),
+      BOT_RECEIVER_SMS_CANDIDATE_ENABLED: 'true',
+    };
+    const active = loadBotConfig({ ...environment, BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: 'true' });
+    expect(active.depositMediaQueueEnabled).toBe(true);
+    expect(active.depositMediaWorkerEnabled).toBe(true);
+    const draining = loadBotConfig({ ...environment, BOT_DEPOSIT_MEDIA_WORKER_ENABLED: 'true' });
+    expect(draining.depositMediaQueueEnabled).toBe(false);
+    expect(draining.depositMediaWorkerEnabled).toBe(true);
+    expect(() =>
+      loadBotConfig({
+        ...environment,
+        BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: 'true',
+        BOT_DEPOSIT_MEDIA_WORKER_ENABLED: 'false',
+      }),
+    ).toThrow('requires its worker');
+    expect(() =>
+      loadBotConfig({
+        ...environment,
+        BOT_RECEIVER_SMS_CANDIDATE_ENABLED: 'false',
+        BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: 'true',
+      }),
+    ).toThrow('requires the live receiver SMS route');
   });
 
   it('does not read the API-only payload HMAC when the bot is enabled', () => {

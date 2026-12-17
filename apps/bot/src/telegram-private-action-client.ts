@@ -93,6 +93,45 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
   const keys = Object.keys(value);
   const minor = (input: unknown): input is string =>
     typeof input === 'string' && /^(0|[1-9][0-9]{0,14})$/u.test(input);
+  if (value.outcome === 'deposit_media_enqueued')
+    return keys.length === 4 &&
+      typeof value.accepted === 'boolean' &&
+      typeof value.newlyEnqueued === 'boolean'
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  if (value.outcome === 'deposit_media_none' && keys.length === 2)
+    return { version: 1, outcome: 'deposit_media_none' };
+  if (value.outcome === 'deposit_media_delivery') {
+    const validId = (id: unknown, zero: boolean): id is string =>
+      typeof id === 'string' &&
+      /^(?:0|[1-9][0-9]{0,15})$/u.test(id) &&
+      BigInt(id) <= 9007199254740991n &&
+      (zero || id !== '0');
+    return keys.length === 10 &&
+      validId(value.updateId, true) &&
+      validId(value.privateChatId, false) &&
+      typeof value.leaseToken === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+        value.leaseToken,
+      ) &&
+      typeof value.fileId === 'string' &&
+      /^[^\s\u0000-\u001F\u007F]{1,256}$/u.test(value.fileId) &&
+      ['photo', 'image', 'pdf'].includes(String(value.fileKind)) &&
+      (value.fileSize === null ||
+        (typeof value.fileSize === 'number' &&
+          Number.isSafeInteger(value.fileSize) &&
+          value.fileSize >= 0 &&
+          value.fileSize <= 5 * 1024 * 1024)) &&
+      (value.caption === null ||
+        (typeof value.caption === 'string' && Array.from(value.caption).length <= 1024)) &&
+      (value.selectedPlayerId === null || validSelectedPlayerId(value.selectedPlayerId))
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'deposit_media_completed')
+    return keys.length === 3 && typeof value.accepted === 'boolean'
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
   if (value.outcome === 'referral_overview') {
     return keys.length === 14 &&
       typeof value.enabled === 'boolean' &&

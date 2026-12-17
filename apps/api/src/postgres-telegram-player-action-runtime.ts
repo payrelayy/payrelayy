@@ -188,6 +188,19 @@ const COMPLETE_TELEGRAM_DEPOSIT_TEMPORARY_CLEANUP_SQL = `
     $1::bigint, $2::uuid, $3::text
   ) as accepted
 `;
+const ENQUEUE_TELEGRAM_MEDIA_SQL = `
+  select accepted, newly_enqueued from app.enqueue_telegram_deposit_media(
+    $1::bigint, $2::bigint, $3::text, $4::text, $5::integer, $6::text, $7::text
+  )
+`;
+const CLAIM_TELEGRAM_MEDIA_SQL = `
+  select media_update_id, media_lease_token, media_private_chat_id, media_file_id,
+         media_file_kind, media_file_size, media_caption, media_selected_player_id
+  from app.claim_telegram_deposit_media()
+`;
+const COMPLETE_TELEGRAM_MEDIA_SQL = `
+  select app.complete_telegram_deposit_media($1::bigint, $2::uuid, $3::text) as accepted
+`;
 const RECORD_PAYMENT_INSTRUCTION_SQL = `
   select app.record_telegram_payment_instruction_message(
     $1::bigint, $2::bigint, $3::bigint
@@ -534,6 +547,111 @@ async function handleDepositTemporaryRecord(
   };
 }
 
+async function handleDepositMediaEnqueue(
+  database: TelegramPlayerActionDatabase,
+  action: Extract<TelegramPrivateActionEnvelope, { readonly kind: 'deposit_media_enqueue' }>,
+  config: EnabledPlayerActionConfig,
+): Promise<TelegramPrivateActionResult> {
+  if (!config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled)
+    return { version: 1, outcome: 'deposit_media_enqueued', accepted: false, newlyEnqueued: false };
+  const row = oneRow(
+    (
+      await database.query(ENQUEUE_TELEGRAM_MEDIA_SQL, [
+        action.updateId,
+        action.privateChatId,
+        action.fileId,
+        action.fileKind,
+        action.fileSize,
+        action.caption,
+        action.promptPlayerId,
+      ])
+    ).rows,
+  );
+  if (
+    Object.keys(row).length !== 2 ||
+    typeof row.accepted !== 'boolean' ||
+    typeof row.newly_enqueued !== 'boolean'
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return {
+    version: 1,
+    outcome: 'deposit_media_enqueued',
+    accepted: row.accepted,
+    newlyEnqueued: row.newly_enqueued,
+  };
+}
+
+async function handleDepositMediaClaim(
+  database: TelegramPlayerActionDatabase,
+): Promise<TelegramPrivateActionResult> {
+  const rows = (await database.query(CLAIM_TELEGRAM_MEDIA_SQL, [])).rows;
+  if (rows.length === 0) return { version: 1, outcome: 'deposit_media_none' };
+  const row = oneRow(rows);
+  if (
+    Object.keys(row).length !== 8 ||
+    typeof row.media_update_id !== 'string' ||
+    !/^(?:0|[1-9][0-9]{0,15})$/u.test(row.media_update_id) ||
+    BigInt(row.media_update_id) > 9007199254740991n ||
+    typeof row.media_lease_token !== 'string' ||
+    !UUID_PATTERN.test(row.media_lease_token) ||
+    typeof row.media_private_chat_id !== 'string' ||
+    !/^[1-9][0-9]{0,15}$/u.test(row.media_private_chat_id) ||
+    BigInt(row.media_private_chat_id) > 9007199254740991n ||
+    typeof row.media_file_id !== 'string' ||
+    !/^[^\s\u0000-\u001F\u007F]{1,256}$/u.test(row.media_file_id) ||
+    !['photo', 'image', 'pdf'].includes(String(row.media_file_kind)) ||
+    !(
+      row.media_file_size === null ||
+      (typeof row.media_file_size === 'number' &&
+        Number.isSafeInteger(row.media_file_size) &&
+        row.media_file_size >= 0 &&
+        row.media_file_size <= 5 * 1024 * 1024)
+    ) ||
+    !(
+      row.media_caption === null ||
+      (typeof row.media_caption === 'string' && Array.from(row.media_caption).length <= 1024)
+    ) ||
+    !(
+      row.media_selected_player_id === null ||
+      (typeof row.media_selected_player_id === 'string' &&
+        row.media_selected_player_id.length > 0 &&
+        Array.from(row.media_selected_player_id).length <= 64 &&
+        !/\s/u.test(row.media_selected_player_id))
+    )
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return {
+    version: 1,
+    outcome: 'deposit_media_delivery',
+    updateId: row.media_update_id,
+    leaseToken: row.media_lease_token,
+    privateChatId: row.media_private_chat_id,
+    fileId: row.media_file_id,
+    fileKind: row.media_file_kind as 'photo' | 'image' | 'pdf',
+    fileSize: row.media_file_size as number | null,
+    caption: row.media_caption as string | null,
+    selectedPlayerId: row.media_selected_player_id as string | null,
+  };
+}
+
+async function handleDepositMediaComplete(
+  database: TelegramPlayerActionDatabase,
+  action: Extract<TelegramPrivateActionEnvelope, { readonly kind: 'deposit_media_complete' }>,
+): Promise<TelegramPrivateActionResult> {
+  const row = oneRow(
+    (
+      await database.query(COMPLETE_TELEGRAM_MEDIA_SQL, [
+        action.updateId,
+        action.leaseToken,
+        action.processingResult,
+      ])
+    ).rows,
+  );
+  if (Object.keys(row).length !== 1 || typeof row.accepted !== 'boolean')
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return { version: 1, outcome: 'deposit_media_completed', accepted: row.accepted };
+}
+
 async function handleDepositTemporaryCleanupClaim(
   database: TelegramPlayerActionDatabase,
 ): Promise<TelegramPrivateActionResult> {
@@ -679,6 +797,9 @@ async function recordInbound(
         | 'deposit_temporary_cancel'
         | 'deposit_temporary_cleanup_claim'
         | 'deposit_temporary_cleanup_complete'
+        | 'deposit_media_enqueue'
+        | 'deposit_media_claim'
+        | 'deposit_media_complete'
         | 'payment_instruction_record'
         | 'payment_instruction_expiry_claim'
         | 'payment_instruction_expiry_complete';
@@ -1840,6 +1961,15 @@ export function createPostgresTelegramPlayerActionRuntime(
     nonceStore,
     async handle(action, rawBody) {
       try {
+        if (action.kind === 'deposit_media_enqueue') {
+          return await handleDepositMediaEnqueue(pool, action, config);
+        }
+        if (action.kind === 'deposit_media_claim') {
+          return await handleDepositMediaClaim(pool);
+        }
+        if (action.kind === 'deposit_media_complete') {
+          return await handleDepositMediaComplete(pool, action);
+        }
         if (action.kind === 'receiver_sms_screenshot_reference_probe') {
           return await probeReceiverSmsScreenshotReference(pool, action, config);
         }

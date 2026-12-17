@@ -27,6 +27,33 @@ const config = {
 };
 
 describe('Telegram private-action bot client', () => {
+  it('accepts only bounded durable media deliveries', async () => {
+    const claim: TelegramPrivateActionEnvelope = { version: 1, kind: 'deposit_media_claim' };
+    const delivery = {
+      version: 1,
+      outcome: 'deposit_media_delivery',
+      updateId: '123',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+      privateChatId: '456',
+      fileId: 'AgAC_safe=',
+      fileKind: 'pdf',
+      fileSize: 1024,
+      caption: null,
+      selectedPlayerId: 'PLAYER-1',
+    };
+    const deliver = (result: unknown) =>
+      deliverTelegramPrivateAction(claim, config, {
+        fetch: async () => ({ status: 200, json: async () => result }),
+      });
+    await expect(deliver(delivery)).resolves.toEqual(delivery);
+    for (const invalid of [
+      { ...delivery, fileId: 'invalid\nfile-id' },
+      { ...delivery, fileSize: 5 * 1024 * 1024 + 1 },
+      { ...delivery, selectedPlayerId: 'two players' },
+      { ...delivery, bytes: 'untrusted attachment' },
+    ])
+      await expect(deliver(invalid)).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+  });
   it('requires referral availability in the overview and accepts a paused payout', async () => {
     const overview = {
       version: 1,

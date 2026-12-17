@@ -113,6 +113,9 @@ importers:
       '@fetanagent/telebirr-verification-foundation':
         specifier: workspace:*
         version: link:../../packages/telebirr-verification-foundation
+      '@grammyjs/runner':
+        specifier: 2.0.3
+        version: 2.0.3(grammy@1.45.1)
       grammy:
         specifier: ^1.35.0
         version: 1.45.1
@@ -794,6 +797,15 @@ packages:
       {
         integrity: sha512-INS+6gh91cLUjB+PVHfu1UqcB76Sqtpyp7bnL+FYojhjygvOPA9ctiD/JDKsyD9Xgu4hUhCSJBPig/w7duNajw==,
       }
+
+  '@grammyjs/runner@2.0.3':
+    resolution:
+      {
+        integrity: sha512-nckmTs1dPWfVQteK9cxqxzE+0m1VRvluLWB8UgFzsjg62w3qthPJt0TYtJBEdG7OedvfQq4vnFAyE6iaMkR42A==,
+      }
+    engines: { node: '>=12.20.0 || >=14.13.1' }
+    peerDependencies:
+      grammy: ^1.13.1
 
   '@grammyjs/types@4.0.0':
     resolution:
@@ -2439,6 +2451,11 @@ snapshots:
     dependencies:
       '@fastify/forwarded': 3.0.2
       ipaddr.js: 2.5.0
+
+  '@grammyjs/runner@2.0.3(grammy@1.45.1)':
+    dependencies:
+      abort-controller: 3.0.0
+      grammy: 1.45.1
 
   '@grammyjs/types@4.0.0': {}
 

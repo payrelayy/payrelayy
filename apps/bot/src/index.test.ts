@@ -9,6 +9,7 @@ import {
 const runtime = vi.hoisted(() => ({
   actionDeliveries: [] as unknown[],
   actionResult: { version: 1, outcome: 'player_id_pending' } as unknown,
+  actionResultsByKind: {} as Record<string, unknown>,
   actionError: false,
   admissionCalls: [] as unknown[],
   admissionOutcome: 'ignored' as 'ignored' | 'admitted' | 'unavailable',
@@ -21,6 +22,7 @@ const runtime = vi.hoisted(() => ({
   instructionRecords: [] as unknown[],
   mediaReads: [] as unknown[],
   mediaResult: { kind: 'text', text: 'Transaction ID: SYNTB00000001' } as unknown,
+  mediaWorkerProcess: undefined as ((delivery: unknown) => Promise<void>) | undefined,
   messageHandler: undefined as ((context: unknown) => Promise<void>) | undefined,
   outcomeSend: undefined as
     | ((
@@ -89,6 +91,7 @@ vi.mock('grammy', () => ({
       },
     };
     public async init(): Promise<void> {}
+    public use(_middleware: unknown): void {}
 
     public on(event: string, handler: (context: unknown) => Promise<void>): void {
       if (event === 'message') runtime.messageHandler = handler;
@@ -134,6 +137,12 @@ vi.mock('./telegram-polling-readiness.js', () => ({
   createTelegramPollingReadiness: () => ({ transformer: vi.fn(), stop: vi.fn() }),
 }));
 
+vi.mock('./telegram-polling-lifecycle.js', () => ({
+  runTelegramPolling: async (_bot: unknown, options: typeof runtime.startOptions) => {
+    runtime.startOptions = options;
+  },
+}));
+
 vi.mock('./telegram-deposit-outcome-notifier.js', () => ({
   runTelegramDepositOutcomeNotifier: async (dependencies: {
     send: typeof runtime.outcomeSend;
@@ -141,6 +150,14 @@ vi.mock('./telegram-deposit-outcome-notifier.js', () => ({
   }) => {
     runtime.outcomeSend = dependencies.send;
     runtime.referralSend = dependencies.sendReferral;
+  },
+}));
+
+vi.mock('./telegram-deposit-media-worker.js', () => ({
+  runTelegramDepositMediaWorker: async (dependencies: {
+    process: (delivery: unknown) => Promise<void>;
+  }) => {
+    runtime.mediaWorkerProcess = dependencies.process;
   },
 }));
 
@@ -152,10 +169,10 @@ vi.mock('./telegram-beta-invite-admission.js', () => ({
 }));
 
 vi.mock('./telegram-private-action-client.js', () => ({
-  deliverTelegramPrivateActionWithRetry: async (action: unknown) => {
+  deliverTelegramPrivateActionWithRetry: async (action: { kind: string }) => {
     runtime.actionDeliveries.push(action);
     if (runtime.actionError) throw new Error('Simulated transport failure.');
-    return runtime.actionResult;
+    return runtime.actionResultsByKind[action.kind] ?? runtime.actionResult;
   },
 }));
 
@@ -225,6 +242,7 @@ function botConfig(
   playerValidationIntakeEnabled = false,
   legacyIngressEnabled = !betaAdmissionEnabled,
   receiverSmsCandidateEnabled = false,
+  depositMediaQueueEnabled = false,
 ) {
   return {
     nodeEnv: 'test',
@@ -233,6 +251,8 @@ function botConfig(
     supportContactUrl: undefined as string | undefined,
     playerValidationIntakeEnabled,
     receiverSmsCandidateEnabled,
+    depositMediaQueueEnabled,
+    depositMediaWorkerEnabled: depositMediaQueueEnabled,
     screenshotReferenceReader: {
       enabled: false,
       modelAccessKey: undefined,
@@ -268,6 +288,7 @@ async function loadComposition(
   playerValidationIntakeEnabled = false,
   legacyIngressEnabled = !betaAdmissionEnabled,
   receiverSmsCandidateEnabled = false,
+  depositMediaQueueEnabled = false,
 ) {
   runtime.config = botConfig(
     betaAdmissionEnabled,
@@ -275,6 +296,7 @@ async function loadComposition(
     playerValidationIntakeEnabled,
     legacyIngressEnabled,
     receiverSmsCandidateEnabled,
+    depositMediaQueueEnabled,
   );
   await import('./index.js');
   expect(runtime.messageHandler).toBeTypeOf('function');
@@ -289,6 +311,7 @@ beforeEach(() => {
   vi.resetModules();
   runtime.actionDeliveries = [];
   runtime.actionResult = { version: 1, outcome: 'player_id_pending' };
+  runtime.actionResultsByKind = {};
   runtime.actionError = false;
   runtime.admissionCalls = [];
   runtime.admissionOutcome = 'ignored';
@@ -301,6 +324,7 @@ beforeEach(() => {
   runtime.instructionRecords = [];
   runtime.mediaReads = [];
   runtime.mediaResult = { kind: 'text', text: 'Transaction ID: SYNTB00000001' };
+  runtime.mediaWorkerProcess = undefined;
   runtime.messageHandler = undefined;
   runtime.outcomeSend = undefined;
   runtime.referralSend = undefined;
@@ -381,6 +405,82 @@ describe('Telegram admission, private action, and ingress composition', () => {
     });
     expect(context.replies).toEqual(['⏳ Payment details received. We’ll update you here.']);
     expect(runtime.actionDeliveries).toHaveLength(1);
+  });
+
+  it('queues a receipt with the existing reading message and submits the same proof action later', async () => {
+    await loadComposition(false, true, false, false, true, true);
+    runtime.mediaResult = { kind: 'text', text: 'Transaction ID: TB12345678' };
+    runtime.captureSentMessages = true;
+    runtime.actionResultsByKind = {
+      deposit_media_enqueue: {
+        version: 1,
+        outcome: 'deposit_media_enqueued',
+        accepted: true,
+        newlyEnqueued: true,
+      },
+      deposit_temporary_record: {
+        version: 1,
+        outcome: 'deposit_temporary_recorded',
+        accepted: true,
+      },
+      deposit_proof_command: {
+        version: 1,
+        outcome: 'receiver_sms_candidate_received',
+        providerCode: 'telebirr',
+        providerName: 'TeleBirr',
+        matchStatus: 'pending_sms',
+      },
+    };
+    const context = messageContext('');
+    await runtime.messageHandler!({
+      ...context,
+      message: { photo: [{ file_id: 'photo-id', file_size: 100 }] },
+    });
+    expect(runtime.mediaReads).toHaveLength(0);
+    expect(context.replies).toEqual([]);
+    expect(runtime.sentMessages.map((sent) => sent.text)).toEqual(['⏳ Reading your receipt.']);
+    expect(runtime.actionDeliveries[0]).toMatchObject({
+      kind: 'deposit_media_enqueue',
+      updateId: '123456',
+      fileId: 'photo-id',
+      fileKind: 'photo',
+    });
+    await runtime.startOptions!.onStart({ username: 'FetanAgentBot' });
+    const delivery = {
+      version: 1,
+      outcome: 'deposit_media_delivery',
+      updateId: '123456',
+      leaseToken: 'e1287f1c-6b9d-41a6-9c21-d05486131def',
+      privateChatId: '123456789',
+      fileId: 'photo-id',
+      fileKind: 'photo',
+      fileSize: 100,
+      caption: null,
+      selectedPlayerId: 'PLAYER-DEMO-42',
+    };
+    await runtime.mediaWorkerProcess!(delivery);
+    expect(runtime.mediaReads).toHaveLength(1);
+    expect(runtime.actionDeliveries).toContainEqual(
+      expect.objectContaining({
+        kind: 'deposit_proof_command',
+        updateId: '123456',
+        playerId: 'PLAYER-DEMO-42',
+        providerCode: 'telebirr',
+        transactionReference: 'TB12345678',
+      }),
+    );
+    expect(runtime.sentMessages.map((sent) => sent.text)).toEqual([
+      '⏳ Reading your receipt.',
+      '⏳ Payment details received. We’ll update you here.',
+    ]);
+    runtime.actionError = true;
+    await expect(runtime.mediaWorkerProcess!(delivery)).rejects.toThrow(
+      'Queued Telegram Player-ID action delivery is unavailable.',
+    );
+    expect(runtime.sentMessages.map((sent) => sent.text)).toEqual([
+      '⏳ Reading your receipt.',
+      '⏳ Payment details received. We’ll update you here.',
+    ]);
   });
 
   it.each(['photo', 'document'] as const)(

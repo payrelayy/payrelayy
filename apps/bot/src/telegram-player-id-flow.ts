@@ -98,6 +98,10 @@ export function presentTelegramPlayerIdFlowResult(
     case 'deposit_temporary_cleanup_none':
     case 'deposit_temporary_cleanup_delivery':
     case 'deposit_temporary_cleanup_completed':
+    case 'deposit_media_enqueued':
+    case 'deposit_media_none':
+    case 'deposit_media_delivery':
+    case 'deposit_media_completed':
     case 'payment_instruction_recorded':
     case 'payment_instruction_expiry_none':
     case 'payment_instruction_expiry_delivery':

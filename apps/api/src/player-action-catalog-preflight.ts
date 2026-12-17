@@ -45,6 +45,13 @@ const OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS = [
   'app.claim_telegram_referral_notification()',
   'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
 ] as const;
+// The API is deployed before the database migration. The bot enables queued intake only
+// after all three functions are atomically granted to the runtime role.
+const OPTIONAL_MEDIA_QUEUE_FUNCTIONS = [
+  'app.enqueue_telegram_deposit_media(bigint,bigint,text,text,integer,text,text)',
+  'app.claim_telegram_deposit_media()',
+  'app.complete_telegram_deposit_media(bigint,uuid,text)',
+] as const;
 
 const ROUTINE_CANDIDATE_FUNCTION =
   'app.capture_telegram_routine_telebirr_untrusted_proof(uuid,text,text,text,text,text,smallint,smallint,text)';
@@ -70,6 +77,7 @@ function buildPlayerActionCatalogPreflightSql(
   const allowedFunctions = [
     ...ALLOWED_FUNCTIONS,
     ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
+    ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
     ...(routineCandidateEnabled ? [ROUTINE_CANDIDATE_FUNCTION] : []),
     ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
     ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
@@ -78,12 +86,19 @@ function buildPlayerActionCatalogPreflightSql(
     .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)
     .join(',\n        ');
   // COALESCE is SQL syntax, so it cannot be qualified with pg_catalog.
-  const optionalReferralGrantCountSql = OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS.map(
-    (signature) =>
-      ` + coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
-  ).join('');
+  const optionalGrantCountSql = [
+    ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
+    ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
+  ]
+    .map(
+      (signature) =>
+        ` + coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
+    )
+    .join('');
   const requiredFunctionCount =
-    allowedFunctions.length - OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS.length;
+    allowedFunctions.length -
+    OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS.length -
+    OPTIONAL_MEDIA_QUEUE_FUNCTIONS.length;
 
   /** Catalog-only and row-data-free. Every boolean must be true or readiness fails closed. */
   return `
@@ -148,7 +163,7 @@ function buildPlayerActionCatalogPreflightSql(
       )
     ) as no_app_base_object_access,
     (
-      select count(*) = ${requiredFunctionCount}${optionalReferralGrantCountSql}
+      select count(*) = ${requiredFunctionCount}${optionalGrantCountSql}
       from pg_catalog.pg_proc as routine
       join pg_catalog.pg_namespace as namespace on namespace.oid = routine.pronamespace
       where namespace.nspname = 'app'
@@ -165,14 +180,18 @@ function buildPlayerActionCatalogPreflightSql(
         and routine.oid is distinct from pg_catalog.to_regprocedure(
           '${SCREENSHOT_REFERENCE_PROBE_FUNCTION}'
         )
-    ) and coalesce(pg_catalog.has_function_privilege(
+    ) and (${OPTIONAL_MEDIA_QUEUE_FUNCTIONS.map(
+      (signature) =>
+        `coalesce(pg_catalog.has_function_privilege(current_user,
+        pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)`,
+    ).join(' = ')}) and coalesce(pg_catalog.has_function_privilege(
       current_user, pg_catalog.to_regprocedure('app.claim_telegram_referral_notification()')::oid,
       'EXECUTE'), false) = coalesce(pg_catalog.has_function_privilege(
       current_user, pg_catalog.to_regprocedure(
         'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)')::oid,
       'EXECUTE'), false) as exact_function_surface_allowed,
     (
-      select count(*) = ${requiredFunctionCount}${optionalReferralGrantCountSql} and pg_catalog.bool_and(
+      select count(*) = ${requiredFunctionCount}${optionalGrantCountSql} and pg_catalog.bool_and(
         routine.prosecdef and routine.prokind = 'f'
         and routine.proconfig = case
           when routine.oid in (
@@ -229,7 +248,10 @@ function buildPlayerActionCatalogPreflightSql(
             ),
             pg_catalog.to_regprocedure(
               'app.complete_telegram_payment_instruction_expiry(uuid,uuid,text)'
-            )${
+            ),
+            ${OPTIONAL_MEDIA_QUEUE_FUNCTIONS.map(
+              (signature) => `pg_catalog.to_regprocedure('${signature}')`,
+            ).join(',\n            ')}${
               routineCandidateEnabled
                 ? `,
             pg_catalog.to_regprocedure(

@@ -287,6 +287,7 @@ const referralReceiverSmsSubmitterMigrationName =
   '20261205174500_referral_receiver_sms_submitter.sql';
 const referralNotificationsHistoryMigrationName =
   '20261209135206_referral_notifications_history.sql';
+const telegramMediaJobsMigrationName = '20261217201500_telegram_media_jobs.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -760,6 +761,7 @@ describe('disposable SQL migration baseline', () => {
     ).filter(
       (name) =>
         name !== depositRangeMigrationName &&
+        name !== telegramMediaJobsMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -10813,6 +10815,7 @@ describe('production deposit policy cutovers', () => {
       referralRuntimeHandoffGrantMigrationName,
       referralReceiverSmsSubmitterMigrationName,
       referralNotificationsHistoryMigrationName,
+      telegramMediaJobsMigrationName,
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),
@@ -11259,6 +11262,152 @@ describe('production deposit policy cutovers', () => {
         )
       ).rows,
     ).toEqual(switchesBefore);
+  });
+
+  it('leases queued Telegram media durably and rejects a conflicting update replay', async () => {
+    const updateId = '899000000000001';
+    const chatId = '899000000000002';
+    await postCutoverClient.query('begin');
+    try {
+      const args = [updateId, chatId, 'AgAC_queue_test=', 'pdf', 1024, null, null];
+      const enqueueSql = `select * from app.enqueue_telegram_deposit_media(
+        $1::bigint,$2::bigint,$3::text,$4::text,$5::integer,$6::text,$7::text)`;
+      expect((await postCutoverClient.query(enqueueSql, args)).rows).toEqual([
+        { accepted: true, newly_enqueued: true },
+      ]);
+      expect((await postCutoverClient.query(enqueueSql, args)).rows).toEqual([
+        { accepted: true, newly_enqueued: false },
+      ]);
+      expect(
+        (
+          await postCutoverClient.query(enqueueSql, [
+            updateId,
+            chatId,
+            'AgAC_different',
+            'pdf',
+            1024,
+            null,
+            null,
+          ])
+        ).rows,
+      ).toEqual([{ accepted: false, newly_enqueued: false }]);
+      const nextUpdateId = '899000000000003';
+      expect(
+        (
+          await postCutoverClient.query(enqueueSql, [
+            nextUpdateId,
+            chatId,
+            'AgAC_queue_next',
+            'photo',
+            512,
+            null,
+            null,
+          ])
+        ).rows,
+      ).toEqual([{ accepted: true, newly_enqueued: true }]);
+      await postCutoverClient.query(
+        `insert into app.telegram_deposit_temporary_messages (
+        telegram_update_id, private_chat_id, telegram_message_id, created_at, next_attempt_at
+      ) values ($1::bigint, $2::bigint, 42,
+        pg_catalog.clock_timestamp() - interval '6 minutes',
+        pg_catalog.clock_timestamp() - interval '1 second')`,
+        [updateId, chatId],
+      );
+      await postCutoverClient.query(
+        'select * from app.claim_telegram_deposit_temporary_deletion()',
+      );
+      expect(
+        (
+          await postCutoverClient.query(
+            'select status from app.telegram_deposit_temporary_messages where telegram_update_id = $1',
+            [updateId],
+          )
+        ).rows,
+      ).toEqual([{ status: 'active' }]);
+      await postCutoverClient.query(
+        `update app.telegram_deposit_media_jobs
+        set next_attempt_at = pg_catalog.clock_timestamp() - interval '1 second'
+        where telegram_update_id in ($1,$2)`,
+        [updateId, nextUpdateId],
+      );
+      const claimed = await postCutoverClient.query(
+        'select * from app.claim_telegram_deposit_media()',
+      );
+      expect(claimed.rows).toMatchObject([
+        {
+          media_update_id: updateId,
+          media_private_chat_id: chatId,
+          media_file_id: 'AgAC_queue_test=',
+          media_file_kind: 'pdf',
+          media_selected_player_id: null,
+        },
+      ]);
+      const token = claimed.rows[0]?.media_lease_token;
+      expect(typeof token).toBe('string');
+      expect(
+        (await postCutoverClient.query('select * from app.claim_telegram_deposit_media()')).rows,
+      ).toEqual([]);
+      expect(
+        (
+          await postCutoverClient.query(
+            'select app.complete_telegram_deposit_media($1::bigint,$2::uuid,$3::text) as accepted',
+            [updateId, token, 'complete'],
+          )
+        ).rows,
+      ).toEqual([{ accepted: true }]);
+      expect(
+        (
+          await postCutoverClient.query(
+            'select status from app.telegram_deposit_media_jobs where telegram_update_id = $1',
+            [updateId],
+          )
+        ).rows,
+      ).toEqual([{ status: 'completed' }]);
+      expect(
+        (
+          await postCutoverClient.query(
+            'select status from app.telegram_deposit_temporary_messages where telegram_update_id = $1',
+            [updateId],
+          )
+        ).rows,
+      ).toEqual([{ status: 'cancelled' }]);
+      const nextClaim = await postCutoverClient.query(
+        'select * from app.claim_telegram_deposit_media()',
+      );
+      expect(nextClaim.rows).toMatchObject([{ media_update_id: nextUpdateId }]);
+      expect(
+        (
+          await postCutoverClient.query(
+            'select app.complete_telegram_deposit_media($1::bigint,$2::uuid,$3::text) as accepted',
+            [nextUpdateId, nextClaim.rows[0]?.media_lease_token, 'complete'],
+          )
+        ).rows,
+      ).toEqual([{ accepted: true }]);
+      expect(
+        (
+          await postCutoverClient.query(
+            'select app.record_telegram_deposit_temporary_message($1::bigint,$2::bigint,43) as accepted',
+            [nextUpdateId, chatId],
+          )
+        ).rows,
+      ).toEqual([{ accepted: true }]);
+      expect(
+        (
+          await postCutoverClient.query(
+            'select status from app.telegram_deposit_temporary_messages where telegram_update_id = $1',
+            [nextUpdateId],
+          )
+        ).rows,
+      ).toEqual([{ status: 'cancelled' }]);
+      expect(
+        (
+          await postCutoverClient.query(`select has_table_privilege(
+        'fetanagent_player_actions_runtime', 'app.telegram_deposit_media_jobs', 'SELECT') as allowed`)
+        ).rows,
+      ).toEqual([{ allowed: false }]);
+    } finally {
+      await postCutoverClient.query('rollback');
+    }
   });
 
   it('records the new active Owner policy while preserving the complete migration order', async () => {

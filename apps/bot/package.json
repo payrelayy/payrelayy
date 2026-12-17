@@ -8,6 +8,7 @@
     "@fetanagent/contracts": "workspace:*",
     "@fetanagent/i18n": "workspace:*",
     "@fetanagent/telebirr-verification-foundation": "workspace:*",
+    "@grammyjs/runner": "2.0.3",
     "grammy": "^1.35.0",
     "sharp": "0.35.5"
   },

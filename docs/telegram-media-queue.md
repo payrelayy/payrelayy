@@ -23,8 +23,16 @@ execution, and uncertainty switches are unchanged. Roll out in this order:
    deposits. The API catalog preflight accepts the queue functions both absent and granted.
 2. Apply `20261217201500_telegram_media_jobs.sql`. Confirm API readiness. The migration atomically
    creates and grants only the three bot queue functions and protects the private table with RLS.
-3. Enable `BOT_DEPOSIT_MEDIA_QUEUE_ENABLED` on the bot only. Confirm a test media submission keeps
+3. Start the media worker with `BOT_DEPOSIT_MEDIA_WORKER_ENABLED=true` while queued intake remains
+   off. Confirm API and bot readiness and that the queue is empty. The guarded CBE Birr release
+   checks all three private queue grants before starting this worker.
+4. Enable `BOT_DEPOSIT_MEDIA_QUEUE_ENABLED` on the bot only. Confirm a test media submission keeps
    the same reading notice and later result, then inspect pending job age and retries.
+
+The 2026-12-17 production migration was recorded before the compatible API deployed. Its three
+runtime grants were temporarily revoked so the previous API could remain healthy. After the
+compatible API is healthy, restore all three grants together, confirm readiness, and continue
+with the worker-only release. Do not grant them to the previous API release.
 
 Rollback: turn the queue flag off and keep the worker flag on, which restores inline media reading
 for new updates while already accepted jobs finish. Do not remove the migration or revoke

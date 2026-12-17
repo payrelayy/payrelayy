@@ -527,6 +527,17 @@ jobs:
           [[ "$(grep -Fc 'OWNER_COMPANION_SERVER_SIGNER_KEY_ID:' "$RUNNER_TEMP/release/compose.production.yaml")" -eq 1 ]]
           grep -Fxq "      OWNER_COMPANION_SERVER_SIGNER_KEY_ID: $COMPANION_SERVER_SIGNER_KEY_ID" \
             "$RUNNER_TEMP/release/compose.production.yaml"
+          # Start the durable media worker before accepting queued media. The
+          # live CBE Birr release alone gets this prepared Compose override.
+          if [[ "$REQUESTED_MODE" == 'deploy-inert' &&
+                "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ]]; then
+            compose="$RUNNER_TEMP/release/compose.production.yaml"
+            worker_off='      BOT_DEPOSIT_MEDIA_WORKER_ENABLED: ${BOT_DEPOSIT_MEDIA_WORKER_ENABLED:-}'
+            [[ "$(grep -Fxc "$worker_off" "$compose")" -eq 1 ]]
+            sed -i 's/BOT_DEPOSIT_MEDIA_WORKER_ENABLED: ${BOT_DEPOSIT_MEDIA_WORKER_ENABLED:-}/BOT_DEPOSIT_MEDIA_WORKER_ENABLED: "true"/' "$compose"
+            grep -Fxq '      BOT_DEPOSIT_MEDIA_WORKER_ENABLED: "true"' "$compose"
+            grep -Fxq '      BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: ${BOT_DEPOSIT_MEDIA_QUEUE_ENABLED:-false}' "$compose"
+          fi
           secret_dir="$RUNNER_TEMP/production-protected"
           install -d -m 0700 "$secret_dir"
           umask 077
@@ -930,6 +941,15 @@ jobs:
             *) exit 1 ;;
           esac
           psql -X --file="$preflight" >/dev/null
+          if [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ]]; then
+            media_queue_ready="$(psql -X --quiet --tuples-only --no-align \
+              --set=ON_ERROR_STOP=1 \
+              --file=infra/sql/production-telegram-media-queue-preflight.sql)"
+            [[ "$media_queue_ready" == 't' ]] || {
+              echo '::error::The private Telegram media queue is not ready for this release.'
+              exit 1
+            }
+          fi
           fingerprint="$(psql -X -q -A -t -v ON_ERROR_STOP=1 \
             --file=infra/sql/production-financial-switch-fingerprint.sql)"
           [[ "$fingerprint" =~ ^[0-9a-f]{32}$ ]]
@@ -1501,6 +1521,10 @@ jobs:
             *) exit 1 ;;
           esac
           psql -X --file="$preflight" >/dev/null
+          if [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ]]; then
+            [[ "$(psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+              --file=infra/sql/production-telegram-media-queue-preflight.sql)" == 't' ]]
+          fi
           fingerprint="$(psql -X -q -A -t -v ON_ERROR_STOP=1 \
             --file=infra/sql/production-financial-switch-fingerprint.sql)"
           [[ "$fingerprint" == '${{ steps.payment_profile.outputs.fingerprint }}' ]]

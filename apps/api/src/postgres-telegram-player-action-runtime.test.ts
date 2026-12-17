@@ -627,6 +627,88 @@ describe('bot-only Telegram temporary deposit message runtime', () => {
   });
 });
 
+describe('bot-only durable Telegram media queue runtime', () => {
+  it('enqueues, claims, and completes without consuming the original Telegram update', async () => {
+    const calls: { query: string; values: readonly unknown[] }[] = [];
+    const database: TelegramPlayerActionDatabase = {
+      async query(query, values) {
+        calls.push({ query, values });
+        if (query.includes('enqueue_telegram_deposit_media'))
+          return { rows: [{ accepted: true, newly_enqueued: true }] };
+        if (query.includes('claim_telegram_deposit_media'))
+          return {
+            rows: [
+              {
+                media_update_id: '123',
+                media_lease_token: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+                media_private_chat_id: '456',
+                media_file_id: 'AgAC_safe',
+                media_file_kind: 'pdf',
+                media_file_size: 1024,
+                media_caption: null,
+                media_selected_player_id: 'PLAYER-1',
+              },
+            ],
+          };
+        return { rows: [{ accepted: true }] };
+      },
+      async end() {},
+    };
+    const config = {
+      ...actionConfig,
+      telegramPlayerActionRuntime: {
+        ...enabledActionRuntime,
+        receiverSmsCandidateProductionEnabled: true,
+      },
+    };
+    const runtime = createPostgresTelegramPlayerActionRuntime(config, database);
+    const enqueue: TelegramPrivateActionEnvelope = {
+      version: 1,
+      kind: 'deposit_media_enqueue',
+      updateId: '123',
+      privateChatId: '456',
+      fileId: 'AgAC_safe',
+      fileKind: 'pdf',
+      fileSize: 1024,
+      caption: null,
+      promptPlayerId: null,
+    };
+    expect(await runtime.handle(enqueue, Buffer.from(JSON.stringify(enqueue)))).toEqual({
+      version: 1,
+      outcome: 'deposit_media_enqueued',
+      accepted: true,
+      newlyEnqueued: true,
+    });
+    expect(
+      await runtime.handle({ version: 1, kind: 'deposit_media_claim' }, Buffer.alloc(0)),
+    ).toMatchObject({
+      outcome: 'deposit_media_delivery',
+      updateId: '123',
+      selectedPlayerId: 'PLAYER-1',
+    });
+    expect(
+      await runtime.handle(
+        {
+          version: 1,
+          kind: 'deposit_media_complete',
+          updateId: '123',
+          leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+          processingResult: 'complete',
+        },
+        Buffer.alloc(0),
+      ),
+    ).toEqual({
+      version: 1,
+      outcome: 'deposit_media_completed',
+      accepted: true,
+    });
+    expect(calls).toHaveLength(3);
+    expect(calls.map((call) => call.query).join('\n')).not.toContain(
+      'record_public_telegram_action_inbound_event',
+    );
+  });
+});
+
 describe('bot-only one-hour instruction expiry runtime', () => {
   it('projects whether a final result has already shown the main menu', async () => {
     const database: TelegramPlayerActionDatabase = {

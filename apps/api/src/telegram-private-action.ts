@@ -117,6 +117,24 @@ const SCREENSHOT_REFERENCE_PROBE_KEYS = new Set([
   'providerCode',
   'transactionReference',
 ]);
+const MEDIA_ENQUEUE_KEYS = new Set([
+  'version',
+  'kind',
+  'updateId',
+  'privateChatId',
+  'fileId',
+  'fileKind',
+  'fileSize',
+  'caption',
+  'promptPlayerId',
+]);
+const MEDIA_COMPLETE_KEYS = new Set([
+  'version',
+  'kind',
+  'updateId',
+  'leaseToken',
+  'processingResult',
+]);
 const CALLBACK_KEYS = new Set([...ROOT_MENU_KEYS, 'callbackData']);
 const PLAYER_ID_TEXT_KEYS = new Set([...ROOT_MENU_KEYS, 'playerId']);
 const TELEBIRR_DESTINATION_KEYS = new Set([...ROOT_MENU_KEYS, 'playerId']);
@@ -299,6 +317,71 @@ export function parseTelegramPrivateActionEnvelope(
   if (!isRecord(parsed) || typeof parsed.kind !== 'string') return undefined;
 
   switch (parsed.kind) {
+    case 'deposit_media_enqueue': {
+      const updateId = canonicalTelegramIdentifier(parsed.updateId, true);
+      const privateChatId = canonicalTelegramIdentifier(parsed.privateChatId, false);
+      if (
+        parsed.version !== 1 ||
+        Object.keys(parsed).length !== MEDIA_ENQUEUE_KEYS.size ||
+        !hasOnlyKeys(parsed, MEDIA_ENQUEUE_KEYS) ||
+        updateId === undefined ||
+        privateChatId === undefined ||
+        typeof parsed.fileId !== 'string' ||
+        !/^[^\s\u0000-\u001F\u007F]{1,256}$/u.test(parsed.fileId) ||
+        !['photo', 'image', 'pdf'].includes(parsed.fileKind as string) ||
+        !(
+          parsed.fileSize === null ||
+          (typeof parsed.fileSize === 'number' &&
+            Number.isSafeInteger(parsed.fileSize) &&
+            parsed.fileSize >= 0 &&
+            parsed.fileSize <= 5 * 1024 * 1024)
+        ) ||
+        !(
+          parsed.caption === null ||
+          (typeof parsed.caption === 'string' &&
+            Array.from(parsed.caption).length <= 1024 &&
+            !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(parsed.caption))
+        ) ||
+        !(parsed.promptPlayerId === null || validDestinationPlayerId(parsed.promptPlayerId))
+      )
+        return undefined;
+      return {
+        version: 1,
+        kind: 'deposit_media_enqueue',
+        updateId,
+        privateChatId,
+        fileId: parsed.fileId,
+        fileKind: parsed.fileKind as 'photo' | 'image' | 'pdf',
+        fileSize: parsed.fileSize as number | null,
+        caption: parsed.caption as string | null,
+        promptPlayerId: parsed.promptPlayerId as string | null,
+      };
+    }
+    case 'deposit_media_claim':
+      return parsed.version === 1 &&
+        Object.keys(parsed).length === 2 &&
+        hasOnlyKeys(parsed, OUTCOME_CLAIM_KEYS)
+        ? { version: 1, kind: 'deposit_media_claim' }
+        : undefined;
+    case 'deposit_media_complete': {
+      if (
+        parsed.version !== 1 ||
+        Object.keys(parsed).length !== MEDIA_COMPLETE_KEYS.size ||
+        !hasOnlyKeys(parsed, MEDIA_COMPLETE_KEYS) ||
+        canonicalTelegramIdentifier(parsed.updateId, true) === undefined ||
+        typeof parsed.leaseToken !== 'string' ||
+        !NOTIFICATION_UUID_PATTERN.test(parsed.leaseToken) ||
+        !['complete', 'retry'].includes(parsed.processingResult as string)
+      )
+        return undefined;
+      return {
+        version: 1,
+        kind: 'deposit_media_complete',
+        updateId: parsed.updateId as string,
+        leaseToken: parsed.leaseToken,
+        processingResult: parsed.processingResult as 'complete' | 'retry',
+      };
+    }
     case 'payment_instruction_record':
     case 'deposit_temporary_record':
     case 'deposit_temporary_cancel': {

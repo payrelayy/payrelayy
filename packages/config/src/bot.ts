@@ -77,6 +77,8 @@ export interface BotConfig extends RuntimeConfig {
   readonly telegramActionChannel: BotTelegramActionChannelConfig;
   readonly playerValidationIntakeEnabled: boolean;
   readonly receiverSmsCandidateEnabled: boolean;
+  readonly depositMediaQueueEnabled: boolean;
+  readonly depositMediaWorkerEnabled: boolean;
   readonly screenshotReferenceReader: BotScreenshotReferenceReaderConfig;
   readonly screenshotReferenceSmsCorrectionEnabled: boolean;
   readonly supportContactUrl: string | undefined;
@@ -374,6 +376,35 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
     false,
     'BOT_RECEIVER_SMS_CANDIDATE_ENABLED',
   );
+  const depositMediaQueueEnabled = booleanFromEnv(
+    environment.BOT_DEPOSIT_MEDIA_QUEUE_ENABLED,
+    false,
+    'BOT_DEPOSIT_MEDIA_QUEUE_ENABLED',
+  );
+  const depositMediaWorkerEnabled = booleanFromEnv(
+    environment.BOT_DEPOSIT_MEDIA_WORKER_ENABLED,
+    depositMediaQueueEnabled,
+    'BOT_DEPOSIT_MEDIA_WORKER_ENABLED',
+  );
+  if (depositMediaQueueEnabled && !depositMediaWorkerEnabled) {
+    throw new Error('The deposit media queue requires its worker.');
+  }
+  if (
+    depositMediaQueueEnabled &&
+    (!enabled || !receiverSmsCandidateEnabled || !telegramActionChannel.enabled)
+  ) {
+    throw new Error(
+      'The deposit media queue requires the live receiver SMS route and private action channel.',
+    );
+  }
+  if (
+    depositMediaWorkerEnabled &&
+    (!enabled || !receiverSmsCandidateEnabled || !telegramActionChannel.enabled)
+  ) {
+    throw new Error(
+      'The deposit media worker requires the live receiver SMS route and private action channel.',
+    );
+  }
   const screenshotReferenceReaderEnabled = booleanFromEnv(
     environment.BOT_SCREENSHOT_REFERENCE_READER_ENABLED,
     false,
@@ -445,6 +476,8 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
       telegramActionChannel,
       playerValidationIntakeEnabled,
       receiverSmsCandidateEnabled,
+      depositMediaQueueEnabled,
+      depositMediaWorkerEnabled,
       screenshotReferenceReader,
       screenshotReferenceSmsCorrectionEnabled,
       supportContactUrl,
@@ -492,6 +525,8 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
     telegramActionChannel,
     playerValidationIntakeEnabled,
     receiverSmsCandidateEnabled,
+    depositMediaQueueEnabled,
+    depositMediaWorkerEnabled,
     screenshotReferenceReader,
     screenshotReferenceSmsCorrectionEnabled,
     supportContactUrl,
@@ -520,6 +555,8 @@ export function redactedBotConfigForLog(config: BotConfig): Omit<
   };
   readonly playerValidationIntakeEnabled: boolean;
   readonly receiverSmsCandidateEnabled: boolean;
+  readonly depositMediaQueueEnabled: boolean;
+  readonly depositMediaWorkerEnabled: boolean;
   readonly screenshotReferenceReader: {
     readonly enabled: boolean;
     readonly keyConfigured: boolean;
@@ -548,6 +585,8 @@ export function redactedBotConfigForLog(config: BotConfig): Omit<
     },
     playerValidationIntakeEnabled: config.playerValidationIntakeEnabled,
     receiverSmsCandidateEnabled: config.receiverSmsCandidateEnabled,
+    depositMediaQueueEnabled: config.depositMediaQueueEnabled,
+    depositMediaWorkerEnabled: config.depositMediaWorkerEnabled,
     screenshotReferenceSmsCorrectionEnabled: config.screenshotReferenceSmsCorrectionEnabled,
     screenshotReferenceReader: {
       enabled: config.screenshotReferenceReader.enabled,

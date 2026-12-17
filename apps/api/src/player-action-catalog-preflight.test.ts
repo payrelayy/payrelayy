@@ -183,6 +183,9 @@ describe('Player-ID action catalog preflight', () => {
     for (const signature of [
       'app.claim_telegram_referral_notification()',
       'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
+      'app.enqueue_telegram_deposit_media(bigint,bigint,text,text,integer,text,text)',
+      'app.claim_telegram_deposit_media()',
+      'app.complete_telegram_deposit_media(bigint,uuid,text)',
     ]) {
       expect(PLAYER_ACTION_CATALOG_PREFLIGHT_SQL).toContain(
         `coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,

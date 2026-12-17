@@ -96,6 +96,26 @@ export type TelegramPrivateActionEnvelope =
     }
   | {
       readonly version: 1;
+      /** Bot-only durable intake. This is customer evidence, never payment authority. */
+      readonly kind: 'deposit_media_enqueue';
+      readonly updateId: string;
+      readonly privateChatId: string;
+      readonly fileId: string;
+      readonly fileKind: 'photo' | 'image' | 'pdf';
+      readonly fileSize: number | null;
+      readonly caption: string | null;
+      readonly promptPlayerId: string | null;
+    }
+  | { readonly version: 1; readonly kind: 'deposit_media_claim' }
+  | {
+      readonly version: 1;
+      readonly kind: 'deposit_media_complete';
+      readonly updateId: string;
+      readonly leaseToken: string;
+      readonly processingResult: 'complete' | 'retry';
+    }
+  | {
+      readonly version: 1;
       /** Bot process only; no customer or Telegram Update is fabricated for this poll. */
       readonly kind: 'deposit_outcome_claim';
     }
@@ -289,6 +309,30 @@ export type TelegramPrivateActionResult =
   | {
       readonly version: 1;
       readonly outcome: 'deposit_temporary_cleanup_completed';
+      readonly accepted: boolean;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'deposit_media_enqueued';
+      readonly accepted: boolean;
+      readonly newlyEnqueued: boolean;
+    }
+  | { readonly version: 1; readonly outcome: 'deposit_media_none' }
+  | {
+      readonly version: 1;
+      readonly outcome: 'deposit_media_delivery';
+      readonly updateId: string;
+      readonly leaseToken: string;
+      readonly privateChatId: string;
+      readonly fileId: string;
+      readonly fileKind: 'photo' | 'image' | 'pdf';
+      readonly fileSize: number | null;
+      readonly caption: string | null;
+      readonly selectedPlayerId: string | null;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'deposit_media_completed';
       readonly accepted: boolean;
     }
   | {
@@ -687,6 +731,9 @@ export function redactTelegramPrivateActionForLog(action: TelegramPrivateActionE
       action.kind !== 'referral_payout_preview_command' &&
       action.kind !== 'deposit_outcome_claim' &&
       action.kind !== 'deposit_outcome_complete' &&
+      action.kind !== 'deposit_media_claim' &&
+      action.kind !== 'deposit_media_complete' &&
+      action.kind !== 'deposit_media_enqueue' &&
       action.kind !== 'player_validation_outcome_claim' &&
       action.kind !== 'player_validation_outcome_complete' &&
       action.kind !== 'referral_notification_claim' &&

@@ -5,12 +5,15 @@ import type {
 } from '@fetanagent/contracts';
 import { message } from '@fetanagent/i18n';
 import { Bot, InlineKeyboard } from 'grammy';
+import { sequentialize } from '@grammyjs/runner';
 
 import {
   extractTelegramProofMediaText,
   recognizeTelegramProofMedia,
   selectTelegramProofMedia,
+  type TelegramProofMedia,
 } from './telegram-deposit-media.js';
+import { runTelegramDepositMediaWorker } from './telegram-deposit-media-worker.js';
 import {
   DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL,
   DIGITALOCEAN_SCREENSHOT_MODEL,
@@ -128,6 +131,12 @@ if (!config.telegram.enabled) {
 }
 
 const bot = new Bot(config.telegram.token);
+// Preserve ordering within a customer chat while other customers run concurrently.
+bot.use(
+  sequentialize((context) =>
+    context.chat ? `chat:${context.chat.id}` : context.from ? `user:${context.from.id}` : undefined,
+  ),
+);
 const telegramToken = config.telegram.token;
 const pollingReadiness = createTelegramPollingReadiness();
 bot.api.config.use(pollingReadiness.transformer);
@@ -268,6 +277,40 @@ const screenshotRecognition = primaryScreenshotVision
         ...(backupScreenshotVision ? { backupVision: backupScreenshotVision } : {}),
       })
   : undefined;
+
+async function extractSelectedProofMedia(media: TelegramProofMedia, hasCaption: boolean) {
+  return extractTelegramProofMediaText(media, {
+    token: telegramToken,
+    getFile: (fileId) => bot.api.getFile(fileId),
+    ...(screenshotRecognition ? { recognize: screenshotRecognition } : {}),
+    ...(config.screenshotReferenceSmsCorrectionEnabled && screenshotRecognition && !hasCaption
+      ? {
+          review: async (
+            bytes: Buffer,
+            kind: 'photo' | 'image' | 'pdf',
+            recognizedText: string,
+          ) => {
+            if (kind === 'pdf') return recognizedText;
+            const proof = reduceTelegramAutoReceiverSmsProofInput(recognizedText, 'ocr_text');
+            if (proof.kind !== 'candidate') return recognizedText;
+            const corrected = await correctScreenshotReferenceFromSms(
+              proof,
+              (probe) => {
+                if (!playerActions.enabled) throw new Error('Telegram action channel is disabled.');
+                return deliverTelegramPrivateAction(probe, playerActions);
+              },
+              async () => {
+                const localText = await recognizeTelegramProofMedia(bytes, kind);
+                const local = reduceTelegramAutoReceiverSmsProofInput(localText, 'ocr_text');
+                return local.kind === 'candidate' ? local : null;
+              },
+            );
+            return corrected === proof.transactionReference ? recognizedText : corrected;
+          },
+        }
+      : {}),
+  });
+}
 const unreadableReferenceText =
   'I couldn’t read the reference. Send a clearer receipt or type the reference.';
 
@@ -301,6 +344,8 @@ async function deliverPlayerAction(
   reply: (text: string, keyboard?: InlineKeyboard) => Promise<unknown>,
   temporaryAttempt?: {
     readonly handle: TelegramTemporaryMessageHandle | undefined;
+    /** A queued job must stay pending when its protected proof action is unavailable. */
+    readonly retryOnFailure?: boolean;
   },
 ): Promise<void> {
   if (!playerActions.enabled) return;
@@ -411,6 +456,13 @@ async function deliverPlayerAction(
       );
     }
   } catch {
+    if (temporaryAttempt?.retryOnFailure) {
+      console.warn(
+        { playerActionKind: action.kind },
+        'Queued Telegram Player-ID action delivery will retry.',
+      );
+      throw new Error('Queued Telegram Player-ID action delivery is unavailable.');
+    }
     await cancelTelegramTemporaryMessage(temporaryMessageDependencies, temporary);
     console.warn(
       { playerActionKind: action.kind },
@@ -626,6 +678,45 @@ bot.on('message', async (context) => {
         );
         return;
       }
+      if (config.depositMediaQueueEnabled) {
+        try {
+          const queued = await deliverTelegramPrivateActionWithRetry(
+            {
+              version: 1,
+              kind: 'deposit_media_enqueue',
+              updateId: String(metadata.updateId),
+              privateChatId: String(context.chat.id),
+              fileId: selection.media.fileId,
+              fileKind: selection.media.kind,
+              fileSize: selection.media.fileSize ?? null,
+              caption: 'caption' in context.message ? (context.message.caption ?? null) : null,
+              promptPlayerId: parseTelegramTelebirrPaymentPromptReply(replyToMessage) ?? null,
+            },
+            playerActions,
+          );
+          if (queued.outcome !== 'deposit_media_enqueued' || !queued.accepted) {
+            await context.reply(
+              'Receipt reading is busy. Try again or type the reference.',
+              await depositActionOptions(),
+            );
+            return;
+          }
+          if (queued.newlyEnqueued) {
+            await startTelegramTemporaryMessage(
+              temporaryMessageDependencies,
+              String(metadata.updateId),
+              String(context.chat.id),
+              TELEGRAM_TEMPORARY_MEDIA_TEXT,
+            );
+          }
+        } catch {
+          await context.reply(
+            'Receipt reading is busy. Try again or type the reference.',
+            await depositActionOptions(),
+          );
+        }
+        return;
+      }
       const temporary = await startTelegramTemporaryMessage(
         temporaryMessageDependencies,
         String(metadata.updateId),
@@ -634,38 +725,10 @@ bot.on('message', async (context) => {
       );
       let extracted: Awaited<ReturnType<typeof extractTelegramProofMediaText>>;
       try {
-        extracted = await extractTelegramProofMediaText(selection.media, {
-          token: telegramToken,
-          getFile: (fileId) => bot.api.getFile(fileId),
-          ...(screenshotRecognition ? { recognize: screenshotRecognition } : {}),
-          ...(config.screenshotReferenceSmsCorrectionEnabled &&
-          screenshotRecognition &&
-          !('caption' in context.message && context.message.caption?.trim())
-            ? {
-                review: async (
-                  bytes: Buffer,
-                  kind: 'photo' | 'image' | 'pdf',
-                  recognizedText: string,
-                ) => {
-                  if (kind === 'pdf') return recognizedText;
-                  const proof = reduceTelegramAutoReceiverSmsProofInput(recognizedText, 'ocr_text');
-                  if (proof.kind !== 'candidate') return recognizedText;
-                  const corrected = await correctScreenshotReferenceFromSms(
-                    proof,
-                    // This optional read-only check must not delay the ordinary submission
-                    // through the action client's retry path during an API outage.
-                    (probe) => deliverTelegramPrivateAction(probe, playerActions),
-                    async () => {
-                      const localText = await recognizeTelegramProofMedia(bytes, kind);
-                      const local = reduceTelegramAutoReceiverSmsProofInput(localText, 'ocr_text');
-                      return local.kind === 'candidate' ? local : null;
-                    },
-                  );
-                  return corrected === proof.transactionReference ? recognizedText : corrected;
-                },
-              }
-            : {}),
-        });
+        extracted = await extractSelectedProofMedia(
+          selection.media,
+          Boolean('caption' in context.message && context.message.caption?.trim()),
+        );
       } catch {
         await cancelTelegramTemporaryMessage(temporaryMessageDependencies, temporary);
         await context.reply(
@@ -979,6 +1042,76 @@ if (playerActions.enabled) {
   });
 }
 
+async function processQueuedDepositMedia(
+  delivery: Extract<TelegramPrivateActionResult, { readonly outcome: 'deposit_media_delivery' }>,
+): Promise<void> {
+  const chatId = Number(delivery.privateChatId);
+  const reply = (text: string, keyboard?: InlineKeyboard) =>
+    bot.api.sendMessage(chatId, text, keyboard ? { reply_markup: keyboard } : undefined);
+  const media: TelegramProofMedia = {
+    kind: delivery.fileKind,
+    fileId: delivery.fileId,
+    fileSize: delivery.fileSize ?? undefined,
+  };
+  let extracted: Awaited<ReturnType<typeof extractSelectedProofMedia>>;
+  try {
+    extracted = await extractSelectedProofMedia(media, Boolean(delivery.caption?.trim()));
+  } catch {
+    await reply(
+      'I couldn’t read that receipt. Try again or type the reference.',
+      (await depositActionOptions())?.reply_markup,
+    );
+    return;
+  }
+  if (extracted.kind !== 'text') {
+    await reply(
+      extracted.kind === 'busy'
+        ? 'Receipt reading is busy. Try again or type the reference.'
+        : extracted.kind === 'too_large'
+          ? 'File too large. Send an image or PDF under 5 MB, or type the reference.'
+          : extracted.kind === 'unreadable'
+            ? unreadableReferenceText
+            : 'I couldn’t read that receipt. Try again or type the reference.',
+      (await depositActionOptions())?.reply_markup,
+    );
+    return;
+  }
+  const metadata = {
+    updateId: Number(delivery.updateId),
+    chat: { id: chatId, type: 'private' },
+    from: { id: chatId, isBot: false, languageCode: 'en' },
+    replyToMessage: undefined,
+    caption: delivery.caption ?? undefined,
+    extractedText: extracted.text,
+    sourceKind: delivery.fileKind === 'pdf' ? ('pdf_text' as const) : ('ocr_text' as const),
+  };
+  const mediaSubmission = reduceTelegramAutoReceiverSmsMediaSubmission(metadata);
+  if (mediaSubmission?.kind === 'action') {
+    if (mediaSubmission.action.kind !== 'saved_receiver_sms_proof_command')
+      throw new Error('Unexpected queued media action.');
+    if (delivery.selectedPlayerId === null) {
+      await reply(TELEGRAM_GUIDED_DEPOSIT_PROMPT_TEXT);
+      return;
+    }
+    await deliverPlayerAction(
+      {
+        ...mediaSubmission.action,
+        kind: 'deposit_proof_command',
+        playerId: delivery.selectedPlayerId,
+      },
+      reply,
+      { handle: undefined, retryOnFailure: true },
+    );
+  } else {
+    await reply(
+      mediaSubmission?.kind === 'selection_required'
+        ? TELEGRAM_MULTIPLE_PAYMENT_REFERENCES_TEXT
+        : unreadableReferenceText,
+      (await depositActionOptions())?.reply_markup,
+    );
+  }
+}
+
 bot.catch((error) => {
   console.error(
     {
@@ -991,6 +1124,8 @@ bot.catch((error) => {
 
 const outcomeNotifierAbort = new AbortController();
 let outcomeNotifier: Promise<void> | undefined;
+const mediaWorkerAbort = new AbortController();
+let mediaWorker: Promise<void> | undefined;
 await runTelegramPolling(
   bot,
   {
@@ -1003,6 +1138,15 @@ await runTelegramPolling(
         supportRefreshTimer.unref();
       }
       if (playerActions.enabled) {
+        if (config.depositMediaWorkerEnabled) {
+          mediaWorker = runTelegramDepositMediaWorker(
+            {
+              request: (action) => deliverTelegramPrivateActionWithRetry(action, playerActions),
+              process: processQueuedDepositMedia,
+            },
+            mediaWorkerAbort.signal,
+          );
+        }
         outcomeNotifier = runTelegramDepositOutcomeNotifier(
           {
             request: (action) => deliverTelegramPrivateActionWithRetry(action, playerActions),
@@ -1060,8 +1204,10 @@ await runTelegramPolling(
     onShutdown: () => {
       if (supportRefreshTimer) clearInterval(supportRefreshTimer);
       outcomeNotifierAbort.abort();
+      mediaWorkerAbort.abort();
       pollingReadiness.stop();
     },
   },
 );
 await outcomeNotifier;
+await mediaWorker;

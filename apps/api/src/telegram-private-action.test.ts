@@ -65,6 +65,44 @@ describe('bot-only deposit outcome actions', () => {
     }
   });
 });
+describe('bot-only durable media actions', () => {
+  it('accepts bounded file pointers and lease actions without customer image bytes', () => {
+    const enqueue = {
+      version: 1,
+      kind: 'deposit_media_enqueue',
+      updateId: '123',
+      privateChatId: '456',
+      fileId: 'AgAC_safe-id=',
+      fileKind: 'pdf',
+      fileSize: 1024,
+      caption: 'Reference on receipt',
+      promptPlayerId: null,
+    };
+    const claim = { version: 1, kind: 'deposit_media_claim' };
+    const complete = {
+      version: 1,
+      kind: 'deposit_media_complete',
+      updateId: '123',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+      processingResult: 'retry',
+    };
+    for (const action of [enqueue, claim, complete])
+      expect(parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action)))).toEqual(
+        action,
+      );
+    for (const invalid of [
+      { ...enqueue, bytes: 'a'.repeat(100) },
+      { ...enqueue, fileId: 'invalid\nfile-id' },
+      { ...enqueue, fileSize: 5 * 1024 * 1024 + 1 },
+      { ...enqueue, promptPlayerId: 'two players' },
+      { ...enqueue, caption: 'a'.repeat(1025) },
+      { ...complete, leaseToken: 'not-a-token' },
+    ])
+      expect(
+        parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(invalid))),
+      ).toBeUndefined();
+  });
+});
 describe('bot-only screenshot reference probe', () => {
   it('accepts one canonical provider reference and rejects extra or malformed input', () => {
     const probe = {

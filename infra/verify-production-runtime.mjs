@@ -71,6 +71,7 @@ const [
   routineReleaseDrainIdleSql,
   routineReleaseDrainDisarmSql,
   financialSwitchFingerprintSql,
+  telegramMediaQueuePreflightSql,
   paidPollActivateSql,
   paidPollDisableSql,
   paidSettlementActivateSql,
@@ -151,6 +152,7 @@ const [
   read('infra/sql/production-routine-release-drain-idle.sql'),
   read('infra/sql/production-routine-release-drain-disarm.sql'),
   read('infra/sql/production-financial-switch-fingerprint.sql'),
+  read('infra/sql/production-telegram-media-queue-preflight.sql'),
   read('infra/sql/production-routine-paid-poll-activate.sql'),
   read('infra/sql/production-routine-paid-poll-disable.sql'),
   read('infra/sql/production-routine-paid-settlement-activate.sql'),
@@ -1264,6 +1266,28 @@ assert.match(
 );
 assert.match(workflow, /secrets\.PRODUCTION_SCREENSHOT_MODEL_ACCESS_KEY/u);
 assert.match(helper, /required\+=\(bot-screenshot-reference-model-access-key\)/u);
+assert.ok(
+  compose.includes('BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: ${BOT_DEPOSIT_MEDIA_QUEUE_ENABLED:-false}'),
+);
+const mediaWorkerPreparation = /# Start the durable media worker[\s\S]*?\n          fi/u.exec(
+  workflow,
+)?.[0];
+assert.ok(mediaWorkerPreparation, 'the guarded worker-only preparation must exist');
+assert.match(mediaWorkerPreparation, /CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1'/u);
+assert.match(mediaWorkerPreparation, /BOT_DEPOSIT_MEDIA_WORKER_ENABLED: "true"/u);
+assert.ok(
+  mediaWorkerPreparation.includes(
+    'BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: ${BOT_DEPOSIT_MEDIA_QUEUE_ENABLED:-false}',
+  ),
+);
+assert.match(workflow, /production-telegram-media-queue-preflight\.sql/u);
+for (const signature of [
+  'app.enqueue_telegram_deposit_media(bigint,bigint,text,text,integer,text,text)',
+  'app.claim_telegram_deposit_media()',
+  'app.complete_telegram_deposit_media(bigint,uuid,text)',
+]) {
+  assert.ok(telegramMediaQueuePreflightSql.includes(signature));
+}
 const operationalTransferNames = [
   ...baseTransferNames,
   ...transferredNames(operationalTransferBlock),

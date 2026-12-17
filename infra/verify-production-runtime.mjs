@@ -1269,17 +1269,13 @@ assert.match(helper, /required\+=\(bot-screenshot-reference-model-access-key\)/u
 assert.ok(
   compose.includes('BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: ${BOT_DEPOSIT_MEDIA_QUEUE_ENABLED:-false}'),
 );
-const mediaWorkerPreparation = /# Start the durable media worker[\s\S]*?\n          fi/u.exec(
+const mediaWorkerPreparation = /# The worker-only predecessor[\s\S]*?\n          fi/u.exec(
   workflow,
 )?.[0];
-assert.ok(mediaWorkerPreparation, 'the guarded worker-only preparation must exist');
+assert.ok(mediaWorkerPreparation, 'the guarded media queue activation must exist');
 assert.match(mediaWorkerPreparation, /CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1'/u);
 assert.match(mediaWorkerPreparation, /BOT_DEPOSIT_MEDIA_WORKER_ENABLED: "true"/u);
-assert.ok(
-  mediaWorkerPreparation.includes(
-    'BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: ${BOT_DEPOSIT_MEDIA_QUEUE_ENABLED:-false}',
-  ),
-);
+assert.match(mediaWorkerPreparation, /BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: "true"/u);
 assert.match(workflow, /production-telegram-media-queue-preflight\.sql/u);
 for (const signature of [
   'app.enqueue_telegram_deposit_media(bigint,bigint,text,text,integer,text,text)',

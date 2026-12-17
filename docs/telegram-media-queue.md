@@ -29,6 +29,10 @@ execution, and uncertainty switches are unchanged. Roll out in this order:
 4. Enable `BOT_DEPOSIT_MEDIA_QUEUE_ENABLED` on the bot only. Confirm a test media submission keeps
    the same reading notice and later result, then inspect pending job age and retries.
 
+The guarded production CBE Birr release makes step 4 in its sealed Compose copy. Its predecessor
+is the worker-only release, so a failed activation restores inline intake while the worker can
+finish accepted jobs. Other production profiles retain the off defaults.
+
 The 2026-12-17 production migration was recorded before the compatible API deployed. Its three
 runtime grants were temporarily revoked so the previous API could remain healthy. After the
 compatible API is healthy, restore all three grants together, confirm readiness, and continue

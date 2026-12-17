@@ -6,7 +6,7 @@ cannot derive another provider key and never accepts the API encryption master o
 master.
 
 Every opening also requires a nonsecret worker profile and an independently approved v2 producer
-root profile. The worker profile fixes the CBE provider, proof-opening purpose, reserved source
+root profile. The worker profile fixes the CBE Birr provider, proof-opening purpose, reserved source
 label, envelope/key versions, child-key ID, and both producer root identities. The module rejects
 profile or key drift before the callback runs. The child-key fingerprint proves only that the
 supplied child key and ID match; the caller must establish the profiles' provenance and immutability

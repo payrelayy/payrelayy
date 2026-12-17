@@ -1,8 +1,8 @@
-# CBE Birr authoritative-receipt transport boundary
+﻿# CBE Birr authoritative-receipt transport boundary
 
 `@fetanagent/cbe-birr-authoritative-receipt-transport` implements a bounded transport for
 the fixed CBE Birr official-receipt route. It can perform at most one request when called with an
-exact request-scoped control. A CBE-only, no-money adapter in `apps/worker` now imports its narrow
+exact request-scoped control. A CBE Birr only, no-money adapter in `apps/worker` now imports its narrow
 advisory subpath, but no worker entrypoint, deployed service, queue, or feature switch invokes it.
 
 The public transport entry point does not parse receipt fields or produce authoritative evidence.
@@ -126,10 +126,10 @@ instruction expiry, or receiver rotation, the result needs review rather than au
 All tests use clearly marked synthetic references, full 12-digit receiver inputs, nine-digit `PH` selectors, byte envelopes,
 DNS answers, streams, and errors. The lower-level DNS/HTTPS seam is available only by a relative
 module import in package tests; it is not re-exported by the package entry point. No test contacts
-CBE or any other network destination.
+CBE Birr or any other network destination.
 
 The worker manifest and no-money adapter import the package. Its advisory composition
-depends on the scoped CBE receiver opener as well as the isolated PDF parser and pure official-source
+depends on the scoped CBE Birr receiver opener as well as the isolated PDF parser and pure official-source
 policy. The public transport entry point still exposes no receiver material. The package has no
 dependency on runtime configuration, Supabase, PostgreSQL, filesystem access, settlement, KemerBet,
 Telegram, customer web, or deployment code. The parser has no dependency back on the transport.
@@ -143,7 +143,7 @@ one request, no parse on incident stop or malformed response, and no leakage on 
 
 One bounded read-only diagnostic using an already-completed Owner receipt reached
 `response_headers_rejected` before any PDF body or field could be accepted. A second bounded,
-headers-only diagnostic isolated the cause to CBE's `Set-Cookie` response header. It observed a
+headers-only diagnostic isolated the cause to CBE Birr's `Set-Cookie` response header. It observed a
 200 PDF response with one allowed `Content-Type`, no content encoding or redirect location, and
 chunked transfer without a conflicting content length. It did not retain response headers or
 receipt content. The transport now ignores bounded response cookies without sending or storing

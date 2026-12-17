@@ -1,4 +1,4 @@
-name: Production CBE receiver key plan
+name: Production CBE Birr receiver key plan
 
 on:
   workflow_dispatch:
@@ -12,15 +12,15 @@ on:
         required: true
         type: string
       confirm_receiver_revision_id:
-        description: Independently reviewed active CBE receiver revision UUID
+        description: Independently reviewed active CBE Birr receiver revision UUID
         required: true
         type: string
       confirm_receiver_version:
-        description: Independently reviewed active CBE receiver version
+        description: Independently reviewed active CBE Birr receiver version
         required: true
         type: string
       confirm_operation:
-        description: Type PLAN CBE RECEIVER KEY - NO FILES
+        description: Type PLAN CBE RECEIVER KEY - NO FILES (legacy phrase for CBE Birr)
         required: true
         type: string
 

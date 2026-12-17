@@ -1,4 +1,4 @@
-name: Resume production receiver SMS deposits from CBE-stopped incident
+name: Resume production receiver SMS deposits from CBE Birr stopped incident
 
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       confirm_operation:
-        description: Type ENABLE LIVE RECEIVER SMS DEPOSITS WITH CBE
+        description: Type ENABLE LIVE RECEIVER SMS DEPOSITS WITH CBE (legacy phrase for CBE Birr)
         required: true
         type: string
 

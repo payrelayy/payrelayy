@@ -24,14 +24,14 @@ delivery sequence.
 
 The repository implements an English-only Telegram bot with public action onboarding, a unified
 default-off customer deposit intake/status boundary for web and Telegram, a disabled authoritative
-CBE foundation, and a disabled-by-default customer web authentication/workspace foundation. The
+CBE Birr foundation, and a disabled-by-default customer web authentication/workspace foundation. The
 customer source includes a responsive PWA shell, generic account creation and
 sign-in, server-handled Supabase Auth cookies, sign-out, forgot-password recovery, an immutable Auth
 UUID-to-customer mapping, Player-ID submit/list actions, and protected deposit-reference/status
 routes. The customer workspace uses a dedicated direct-PostgreSQL BFF/runtime with six exact private
 functions. It is not
 deployment-wired or publicly enabled, and it has no Player-ID ownership proof, validated association,
-eligibility writer, authoritative CBE transport, or live financial activation. The pure
+eligibility writer, authoritative CBE Birr transport, or live financial activation. The pure
 `@fetanagent/customer-web-player-ownership-proof-prerequisite` package freezes the next web
 ownership-proof boundary as advisory-only and blocked: no authoritative proof source, challenge,
 delivery path, evidence protocol, or positive result has been selected, and it adds no runtime or
@@ -90,7 +90,7 @@ The current foundation is deliberately safe:
   HMAC-pseudonymous fixed-window throttle for sensitive public routes; production startup now
   requires its fixed secret mount and fails closed when PostgreSQL cannot decide. Deposit writes
   additionally require three locked live
-  switches, including the new authoritative-CBE switch that is created disabled;
+  switches, including the new authoritative CBE Birr switch that is created disabled;
 - customer Player-ID copy is limited to `Checking`, `Ready`, and `Could not confirm`. `Ready` is
   unreachable for a web-origin request until a later proof-bearing ownership boundary is reviewed
   and implemented and an Owner separately records deposit eligibility. The list
@@ -232,7 +232,7 @@ environment file.
 | `packages/cbe-birr-authoritative-lookup-prerequisite`       | Pure blocked lookup-prerequisite inventory; every capability is false                                                                |
 | `packages/cbe-birr-reference-opening`                       | Dormant CBE Birr-only scoped-key proof-reference opening boundary                                                                    |
 | `packages/cbe-birr-worker-key-custody`                      | Dormant guarded Linux child-key/profile loader requiring independent release pins; no app import                                     |
-| `packages/cbe-birr-worker-key-provisioning-check`           | Offline consistency check for a proposed CBE child key and approved producer roots                                                   |
+| `packages/cbe-birr-worker-key-provisioning-check`           | Offline consistency check for a proposed CBE Birr child key and approved producer roots                                              |
 | `packages/customer-web-access-foundation`                   | Historical pure web/PWA decision record; no runtime or authentication                                                                |
 | `packages/customer-web-auth-runtime`                        | Server-only Supabase Auth adapter; disabled by configuration                                                                         |
 | `packages/customer-web-workspace-runtime`                   | Seven-function account, Player-ID, deposit, status, and durable throttle BFF                                                         |

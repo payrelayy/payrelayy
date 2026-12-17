@@ -1,4 +1,4 @@
-# CBE Birr deposit product contract
+﻿# CBE Birr deposit product contract
 
 This document records the approved CBE Birr deposit behavior for FetanAgent. It is the product
 contract for the implementation that follows; it does not activate a provider worker, create a
@@ -11,7 +11,7 @@ TeleBirr is governed by its separate approved contract in
 | Decision                      | Approved behavior                                                                                                                                                                                                                                   |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Payment participants          | The payer, submitting FetanAgent user, and KemerBet account holder may all be different people. No identity match among them is required.                                                                                                           |
-| Sender and claimant identity  | Do not match or require the CBE sender, Telegram identity, web identity, or KemerBet identity.                                                                                                                                                      |
+| Sender and claimant identity  | Do not match or require the CBE Birr sender, Telegram identity, web identity, or KemerBet identity.                                                                                                                                                 |
 | Destination                   | Each Telegram account has one saved Player ID at a time. The customer may replace it with **Change Player ID**; different Telegram accounts may save the same Player ID.                                                                            |
 | Amount entry                  | The customer does not enter an amount. The principal paid amount comes only from the freshly retrieved official receipt.                                                                                                                            |
 | Per-deposit limits            | 25 ETB minimum and 25,000 ETB maximum. An out-of-range receipt goes to manual review.                                                                                                                                                               |
@@ -32,7 +32,7 @@ screenshot, photograph, PDF, QR code, OCR result, amount, sender, receiver, date
 Customer material can supply candidate transaction IDs only; it can never prove payment or create a
 claim by itself.
 
-The authoritative candidate source for CBE Birr v1 is a new server retrieval of the official CBE
+The authoritative candidate source for CBE Birr v1 is a new server retrieval of the official CBE Birr
 receipt. The product design does not depend on a private provider API, provider credential, customer
 browser session, sender login, or customer-supplied receipt HTML. Runtime activation still requires
 the fixed official route, response behavior, access rules, parser, and deployment controls to pass
@@ -43,8 +43,8 @@ the repository's separate source-policy and operational reviews.
 The supported customer inputs are:
 
 - a transaction ID;
-- a complete CBE receipt URL;
-- pasted CBE SMS text;
+- a complete CBE Birr receipt URL;
+- pasted CBE Birr SMS text;
 - a screenshot or photograph; or
 - a receipt PDF.
 
@@ -63,7 +63,7 @@ parameters, fragment, and redirects never select the server fetch target.
 The server constructs the lookup itself using:
 
 - HTTPS only;
-- the compiled allowlisted official CBE receipt host;
+- the compiled allowlisted official CBE Birr receipt host;
 - the fixed official receipt path;
 - the normalized candidate transaction ID; and
 - FetanAgent's protected, configured full `251` receiver-wallet phone as the lookup selector.
@@ -160,7 +160,7 @@ main actions are available through `/menu` and on definitive payment outcome mes
 financial activation remains subject to its separate verification checks.
 
 FetanAgent deliberately does not prove that the submitting user owns the Player ID and does not
-match the CBE sender to the customer or KemerBet account. Different Telegram and web accounts may
+match the CBE Birr sender to the customer or KemerBet account. Different Telegram and web accounts may
 deposit to the same Player ID.
 
 This decision makes an unused valid transaction ID a one-use bearer claim inside FetanAgent:
@@ -242,7 +242,7 @@ binds the amount and receiver revision to that earlier intent snapshot. It must 
 reused to simulate this contract. The new proof boundary must preserve the official occurrence time
 and derive the applicable receiver revision and amount before the immutable claim is created.
 
-The Telegram and web interfaces must therefore stop requiring an amount for this CBE flow. Existing
+The Telegram and web interfaces must therefore stop requiring an amount for this CBE Birr flow. Existing
 ownership records must not be reused as the Telegram account's single current Player selection,
 and ownership must not be a prerequisite for selecting a beneficiary. Current Player-ID validity
 and deposit eligibility remain mandatory destination safety checks.
@@ -254,5 +254,5 @@ activation. Real screenshots and SMS supplied during product discussion contain 
 financial data and must not be committed as fixtures.
 
 Until those changes and gates pass, `FINANCIAL_ACTIONS_MODE=dry_run`,
-`KEMERBET_EXECUTOR_ENABLED=false`, and `KEMERBET_FINAL_ACTION_ENABLED=false`; no CBE receipt may
+`KEMERBET_EXECUTOR_ENABLED=false`, and `KEMERBET_FINAL_ACTION_ENABLED=false`; no CBE Birr receipt may
 cause a real claim or credit.

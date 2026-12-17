@@ -1,6 +1,6 @@
 \set ON_ERROR_STOP on
 
--- Incident-stop profile: CBE stays independently configured live while both
+-- Incident-stop profile: CBE Birr stays independently configured live while both
 -- shared gates remain disabled. This read-only check cannot resume deposits.
 
 begin transaction isolation level serializable read only;
@@ -66,7 +66,7 @@ left join app.feature_switches feature_switch
 \gset
 \if :exact_cbe_stopped_feature_switches
 \else
-  \warn 'The exact CBE-stopped production feature-switch profile is unavailable.'
+  \warn 'The exact CBE Birr stopped production feature-switch profile is unavailable.'
   select 1 / 0 as rejected;
 \endif
 

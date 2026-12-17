@@ -63,7 +63,7 @@ left join app.feature_switches feature_switch
 \gset
 \if :exact_cbe_live_feature_switches
 \else
-  \warn 'The exact CBE-live production feature-switch profile is unavailable.'
+  \warn 'The exact CBE Birr live production feature-switch profile is unavailable.'
   select 1 / 0 as rejected;
 \endif
 

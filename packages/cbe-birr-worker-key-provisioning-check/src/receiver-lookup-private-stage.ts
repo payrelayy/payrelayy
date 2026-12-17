@@ -327,7 +327,7 @@ async function readExactFile(
 
 /**
  * Stage a one-use bundle under a fixed, pre-existing empty root-owned directory. This does not
- * mount the files into any worker or enable CBE. A later deployment must verify the exact mount,
+ * mount the files into any worker or enable CBE Birr. A later deployment must verify the exact mount,
  * active revision, pins, and runtime custody again before use.
  */
 export async function stageCbeBirrReceiverDeliveryBundle(

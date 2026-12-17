@@ -1,4 +1,4 @@
-name: Plan production CBE reference-opening child
+name: Plan production CBE Birr reference-opening child
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       confirm_operation:
-        description: Type PLAN CBE REFERENCE KEY - NO WORKER
+        description: Type PLAN CBE REFERENCE KEY - NO WORKER (legacy phrase for CBE Birr)
         required: true
         type: string
 

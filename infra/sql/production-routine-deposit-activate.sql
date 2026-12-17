@@ -36,7 +36,7 @@ set local idle_in_transaction_session_timeout = '20s';
 -- no-money official-origin observation or a fresh signed receiver-SMS phone check-in
 -- proves the paired-phone source route; disposable SQL tests prove the one-use
 -- claim/job path. Keep both shared financial gates disabled while provisioning this separate Windows transport
--- credential. The independently managed CBE switch must match the operator's
+-- credential. The independently managed CBE Birr switch must match the operator's
 -- explicit expected mode; this operation never changes it.
 select (
   select pg_catalog.count(*) = 7

@@ -163,4 +163,4 @@ jobs:
             echo '::error::The guarded activation response was not the expected no-payment result.' >&2
             exit 1
           }
-          echo 'Routine execution transport login provisioned with shared deposit switches disabled and the confirmed independent CBE mode unchanged. No Player credit was performed.' >>"$GITHUB_STEP_SUMMARY"
+          echo 'Routine execution transport login provisioned with shared deposit switches disabled and the confirmed independent CBE Birr mode unchanged. No Player credit was performed.' >>"$GITHUB_STEP_SUMMARY"

@@ -35,7 +35,7 @@ export const CBE_BIRR_PROOF_TO_PDF_REFERENCE_LOCAL_REVIEW = Object.freeze({
 });
 
 /**
- * Scoped source review of the local v2 CBE proof capture and the unwired receipt transport's
+ * Scoped source review of the local v2 CBE Birr proof capture and the unwired receipt transport's
  * TID validator. Synthetic cross-package tests pin their 8–32 ASCII alphanumeric and uppercase
  * behavior. This does not attest provider acceptance, authorize decryption, or complete the
  * separate receiver/canonical-reference ownership review.

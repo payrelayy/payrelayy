@@ -7,7 +7,7 @@ import {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
-/** Bound no-money route; PostgreSQL independently requires CBE verification disabled. */
+/** Bound no-money route; PostgreSQL independently requires CBE Birr verification disabled. */
 export const ISSUE_TELEGRAM_CBE_BIRR_DRY_RUN_INSTRUCTION_SQL = `
   select instruction_id, issued_at, expires_at, request_replayed
   from app.issue_telegram_cbe_birr_dry_run_instruction(

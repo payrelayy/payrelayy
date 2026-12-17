@@ -1,4 +1,4 @@
-# CBE Birr offline normalization candidate
+﻿# CBE Birr offline normalization candidate
 
 `@fetanagent/cbe-birr-normalization-candidate` is a small, pure, synthetic-data-only proposal for
 the three value formats needed by a future official receipt lookup. It has no application or worker
@@ -16,7 +16,7 @@ reviews establish the local provider-aware v2 proof-to-unwired-transport `TID` r
 newly protected v2 receiver revision-to-`PH` relationship, and exact comparison of an opened v2
 proof reference with a synthetic PDF `Order ID`. A different reference rejects, and malformed or
 conflicting PDF values stay in review. These reviews do not prove revision or key provenance, that
-CBE issued the receipt or defines `Order ID` as a transaction ID, receipt credit identity, provider
+CBE Birr issued the receipt or defines `Order ID` as a transaction ID, receipt credit identity, provider
 acceptance, or settlement. Authoritative normalization ownership remains unassigned.
 It must not be imported into the bot, API, Companion, or verifier as an authorization decision.
 No live CBE Birr reference, account, receipt, or other personal data is stored here.

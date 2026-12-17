@@ -1,9 +1,9 @@
-# CBE Birr receiver-revision protection candidate
+﻿# CBE Birr receiver-revision protection candidate
 
 `packages/deposit-reference-protection/src/cbe-birr-receiver-lookup.ts` is an **offline, internal**
 candidate for protecting the full CBE Birr receiving phone used by a future official receipt
 lookup. It is not exported from the package entry point, imported by an application, called by
-SQL, or connected to a payment switch. Its synthetic tests do not contact CBE or store an actual
+SQL, or connected to a payment switch. Its synthetic tests do not contact CBE Birr or store an actual
 phone or receipt.
 
 The candidate requires an exact full `251` plus nine-digit receiving phone, a preassigned
@@ -46,9 +46,9 @@ gives only the Owner-control role execution access. The function requires a newl
 assigned UUID/version, matching v1/v2 display masks, and all payment switches disabled. An
 existing v1 account may only gain v2 material through a **new** same-account receiver revision
 with reason `protection_upgrade`; it cannot be updated in place. A later migration permits that
-one-time upgrade while the exact two shared TeleBirr deposit switches are live, only if CBE
+one-time upgrade while the exact two shared TeleBirr deposit switches are live, only if CBE Birr
 verification, the private pilot, and TeleBirr's legacy verifier remain disabled and there are no
-CBE deposit intents, proofs, instructions, routine candidates, or earlier v2 lookup revisions. The existing switch lock order,
+CBE Birr deposit intents, proofs, instructions, routine candidates, or earlier v2 lookup revisions. The existing switch lock order,
 Owner-only grant, same-account check, immutable revision, and idempotent replay remain in place.
 Other rotations still require all payment switches disabled. The migration changes no receiver or
 switch by itself. SQL can validate only envelope

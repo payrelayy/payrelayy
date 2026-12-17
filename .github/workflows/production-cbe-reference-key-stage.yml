@@ -1,4 +1,4 @@
-name: Stage production CBE reference key without worker
+name: Stage production CBE Birr reference key without worker
 
 on:
   workflow_dispatch:
@@ -24,7 +24,7 @@ on:
         required: true
         type: string
       confirm_operation:
-        description: Type STAGE CBE REFERENCE KEY - NO WORKER
+        description: Type STAGE CBE REFERENCE KEY - NO WORKER (legacy phrase for CBE Birr)
         required: true
         type: string
 
@@ -111,7 +111,7 @@ jobs:
           echo "known_hosts=$folder/known-hosts" >> "$GITHUB_OUTPUT"
           echo "helper_sha=$(sha256sum infra/operations/fetanagent-cbe-reference-key-installer.sh | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
-      - name: Recheck stopped CBE and stage only the approved child
+      - name: Recheck stopped CBE Birr and stage only the approved child
         shell: bash
         env:
           CBE_APPROVED_PIN_PLAN_DIGEST: ${{ inputs.confirm_pin_plan_digest }}

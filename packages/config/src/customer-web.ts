@@ -566,7 +566,7 @@ export function loadCustomerWebDepositConfig(
   );
   if (!referenceEncryptionSecret || !referenceFingerprintSecret) {
     throw new Error(
-      'Both CBE deposit-reference secret files are required when deposits are enabled.',
+      'Both CBE Birr deposit-reference secret files are required when deposits are enabled.',
     );
   }
   const profile = loadAndVerifyCbeDepositReferenceKeyProfile(

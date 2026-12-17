@@ -26,7 +26,7 @@ on:
         required: true
         type: string
       confirm_operation:
-        description: Type the exact confirmation phrase for the selected production operation
+        description: Type the exact confirmation phrase; legacy CBE wording means CBE Birr, never CBE Bank
         required: true
         type: string
       confirm_telebirr_pilot_revision_id:
@@ -46,7 +46,7 @@ on:
           - disabled
           - enabled
       confirm_financial_switch_profile:
-        description: Exact expected production payment switches during this release
+        description: Expected switches; cbe-live-v1 and cbe-stopped-v1 refer to CBE Birr, not CBE Bank
         required: true
         default: disabled
         type: choice
@@ -135,17 +135,17 @@ jobs:
           esac
           if [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ]]; then
             [[ "$CONFIRMED_OPERATION" == 'DEPLOY SCREENSHOT READER WITH CBE LIVE' ]] || {
-              echo '::error::The CBE-live release confirmation is not exact.'
+              echo '::error::The CBE Birr live release confirmation is not exact.'
               exit 1
             }
           elif [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-v1' ]]; then
             [[ "$CONFIRMED_OPERATION" == 'DEPLOY CBE STOPPED PHONE PROOF' ]] || {
-              echo '::error::The CBE-stopped phone-proof confirmation is not exact.'
+              echo '::error::The CBE Birr stopped phone-proof confirmation is not exact.'
               exit 1
             }
           elif [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-sms-v1' ]]; then
             [[ "$CONFIRMED_OPERATION" == 'DEPLOY CBE STOPPED SIGNED SMS' ]] || {
-              echo '::error::The CBE-stopped signed-SMS confirmation is not exact.'
+              echo '::error::The CBE Birr stopped signed-SMS confirmation is not exact.'
               exit 1
             }
           else
@@ -1095,7 +1095,7 @@ jobs:
                 "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-v1' ||
                 "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-sms-v1' ]]; then
             [[ "$state" == 'true,true,true,true' ]] || {
-              echo '::error::The guarded CBE release requires existing SMS grants and logins.'
+              echo '::error::The guarded CBE Birr release requires existing SMS grants and logins.'
               exit 1
             }
           fi
@@ -1268,7 +1268,7 @@ jobs:
                 "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-v1' ||
                 "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-sms-v1' ]]; then
             [[ "$current_state" == 'present' ]] || {
-              echo '::error::The guarded CBE release requires the reviewed running predecessor.'
+              echo '::error::The guarded CBE Birr release requires the reviewed running predecessor.'
               exit 1
             }
             predecessor_sha="$(ssh "${ssh_opts[@]}" "$remote" \
@@ -1474,7 +1474,7 @@ jobs:
           ssh "${ssh_opts[@]}" "$remote" \
             "sudo -n '$helper' verify '${{ steps.protected.outputs.helper_sha }}' && sudo -n '$helper' install '$GITHUB_SHA' '${GITHUB_SHA:0:12}' '$incoming'"
 
-      - name: Recheck guarded CBE payment state before activation
+      - name: Recheck guarded CBE Birr payment state before activation
         if: inputs.mode == 'deploy-inert' && (inputs.confirm_financial_switch_profile == 'cbe-live-v1' || inputs.confirm_financial_switch_profile == 'cbe-stopped-v1' || inputs.confirm_financial_switch_profile == 'cbe-stopped-sms-v1')
         shell: bash
         env:
@@ -1666,9 +1666,9 @@ jobs:
           if [[ "$REQUESTED_MODE" == 'deploy-inert' && "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ]]; then
             echo 'Production screenshot reference reading is deployed with the existing CBE Birr payment switches and signed receiver SMS route preserved. TeleBirr authority remains disabled. No test payment was made.' >>"$GITHUB_STEP_SUMMARY"
           elif [[ "$REQUESTED_MODE" == 'deploy-inert' && "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-v1' ]]; then
-            echo 'Production CBE-stopped phone transport is deployed with receiver SMS and TeleBirr no-money proof, independent CBE verification configured live, and both shared payment gates disabled. No paid receipt poll, payment, or Player credit was attempted.' >>"$GITHUB_STEP_SUMMARY"
+            echo 'Production CBE Birr stopped phone transport is deployed with receiver SMS and TeleBirr no-money proof, independent CBE Birr verification configured live, and both shared payment gates disabled. No paid receipt poll, payment, or Player credit was attempted.' >>"$GITHUB_STEP_SUMMARY"
           elif [[ "$REQUESTED_MODE" == 'deploy-inert' && "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-sms-v1' ]]; then
-            echo 'Production CBE-stopped signed-SMS transport is deployed with the existing receiver SMS path, independent CBE verification configured live, and both shared payment gates disabled. The expired separate TeleBirr no-money lookup is inactive. No paid receipt poll, payment, or Player credit was attempted.' >>"$GITHUB_STEP_SUMMARY"
+            echo 'Production CBE Birr stopped signed-SMS transport is deployed with the existing receiver SMS path, independent CBE Birr verification configured live, and both shared payment gates disabled. The expired separate TeleBirr no-money lookup is inactive. No paid receipt poll, payment, or Player credit was attempted.' >>"$GITHUB_STEP_SUMMARY"
           elif [[ "$REQUESTED_MODE" == 'deploy-inert' && '${{ steps.protected.outputs.sms_mode }}' == 'true' ]]; then
             echo 'Production web, Telegram, and receiving-phone SMS transport are deployed. The SMS database route and all seven financial switches remain disabled; no SMS claim, job, or Player credit can start.' >>"$GITHUB_STEP_SUMMARY"
           elif [[ "$REQUESTED_MODE" == 'deploy-inert' ]]; then

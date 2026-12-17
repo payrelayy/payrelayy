@@ -2,6 +2,10 @@
 
 This map guides additions of payment methods and credit platforms without replacing the live deposit system. It describes a staged direction, not a new production route or a change to financial switches.
 
+## Payment method names
+
+The current wallet method is **CBE Birr** (`cbe_birr`). **CBE Bank** is a separate future payment method and must receive its own provider code, evidence source, receiver binding, and activation review. Customer, Owner, and operator-facing text should spell out CBE Birr. Existing deployment identifiers such as `cbe-live-v1`, confirmation phrases, file paths, and persisted codes are stable compatibility contracts; their legacy shorthand refers only to CBE Birr and does not grant or describe CBE Bank capability.
+
 ## Current path and ownership
 
 | Step                   | Existing implementation                                                                                                                                                                        | Owner of the decision                                                                                   |

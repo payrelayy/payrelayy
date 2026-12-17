@@ -1,4 +1,4 @@
-# CBE Birr fixture-only dry run
+﻿# CBE Birr fixture-only dry run
 
 ## Current launch-preparation scope
 
@@ -26,7 +26,7 @@ provider credential, or real receiver-account access. The advisory assessment mi
 create provider evidence, verification attempts, payment claims, jobs, Telegram actions, or
 KemerBet execution. It does not create customer-facing payment instructions.
 
-TeleBirr and CBE bank are deferred as distinct future adapters. Each must receive independent
+TeleBirr and CBE Bank are deferred as distinct future adapters. Each must receive independent
 authorization, fixture/regression coverage, evidence-source validation, duplicate protection,
 reconciliation, staging review, and an explicit launch approval before it can be enabled.
 

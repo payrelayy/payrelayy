@@ -2,7 +2,7 @@ import { createDecipheriv, createHmac } from 'node:crypto';
 import { isProxy } from 'node:util/types';
 
 /**
- * Offline CBE-only worker decrypt candidate for provider-aware v2 proof references. Deliberately
+ * Offline CBE Birr only worker decrypt candidate for provider-aware v2 proof references. Deliberately
  * absent from the package entry point and every application. A valid plaintext does not prove
  * receipt origin, proof ownership, an independent worker key lifecycle, or lease eligibility.
  */
@@ -60,7 +60,7 @@ function exactInput(candidate: unknown): Readonly<Record<string, unknown>> | und
 }
 
 /**
- * Opens exactly one authenticated CBE v2 envelope with the encryption master only. The caller
+ * Opens exactly one authenticated CBE Birr v2 envelope with the encryption master only. The caller
  * must obtain that master through a separately reviewed worker lifecycle and must never log or
  * persist the returned reference. This function performs no database, lease, or provider action.
  */

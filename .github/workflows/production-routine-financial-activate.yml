@@ -23,7 +23,7 @@ on:
           - disabled
           - live
       confirm_operation:
-        description: Type ENABLE LIVE ROUTINE TELEBIRR DEPOSITS when CBE is disabled, or ENABLE LIVE ROUTINE DEPOSITS WITH CBE when it is live
+        description: Type ENABLE LIVE ROUTINE TELEBIRR DEPOSITS if CBE Birr is disabled; otherwise ENABLE LIVE ROUTINE DEPOSITS WITH CBE (legacy phrase for CBE Birr)
         required: true
         type: string
 
@@ -153,4 +153,4 @@ jobs:
             echo '::error::The guarded activation response was not exact.' >&2
             exit 1
           }
-          echo 'Shared live intake and serial execution gates enabled with the confirmed independent CBE mode unchanged; no test payment or Player credit was performed by this workflow.' >>"$GITHUB_STEP_SUMMARY"
+          echo 'Shared live intake and serial execution gates enabled with the confirmed independent CBE Birr mode unchanged; no test payment or Player credit was performed by this workflow.' >>"$GITHUB_STEP_SUMMARY"

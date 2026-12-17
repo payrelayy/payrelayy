@@ -184,7 +184,7 @@ function collectContextCandidates(
       if (precedingCharacter && LABEL_CONTEXT_CONTINUATION_PATTERN.test(precedingCharacter)) {
         continue;
       }
-      // A CBE receipt's VAT Invoice No is a tax field, not a payment reference.
+      // A CBE Birr receipt's VAT Invoice No is a tax field, not a payment reference.
       if (
         /^invoice/iu.test(match[0]) &&
         VAT_INVOICE_PREFIX_PATTERN.test(text.slice(Math.max(0, match.index - 16), match.index))

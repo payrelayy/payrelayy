@@ -1,4 +1,4 @@
-# CBE Birr provider-aware proof open candidate
+﻿# CBE Birr provider-aware proof open candidate
 
 `packages/deposit-reference-protection/src/cbe-birr-proof-open.ts` is an internal, offline candidate
 for opening one provider-aware v2 CBE Birr proof reference. It is not exported by the package entry
@@ -39,7 +39,7 @@ tests. Actual private-file provisioning, independent custody, rotation, recovery
 pinning remain unimplemented; the blockers remain open.
 
 The dormant `@fetanagent/cbe-birr-worker-key-custody` package now has a guarded Linux loader for
-the CBE child key, its worker opening profile, and the nonsecret producer-root profile. It requires
+the CBE Birr child key, its worker opening profile, and the nonsecret producer-root profile. It requires
 fixed private paths, a nonroot process, regular single-link files with restricted permissions,
 stable no-follow reads, and separately supplied release pins for both profile-file digests, the
 child-key ID, and deployment target. It refuses inline and producer-master secrets, checks the

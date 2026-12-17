@@ -1,4 +1,4 @@
-# Provider-verification specification
+﻿# Provider-verification specification
 
 This is FetanAgent's independent verification contract. The implemented launch-preparation scope
 now includes provider-separated protected references, private amount-free dry-run proof intake,
@@ -80,7 +80,7 @@ database transaction. For CBE Birr, the future implementation must prove:
    more than five minutes ahead may be tolerated only when every other fact is exact; older or more
    future-dated receipts require review.
 5. The selected Player ID remains active and deposit-eligible at the settlement and execution
-   boundaries. The CBE sender, FetanAgent customer, and KemerBet account holder need not match.
+   boundaries. The CBE Birr sender, FetanAgent customer, and KemerBet account holder need not match.
 6. No open review or conflicting state exists, and the canonical-reference fingerprint has not
    funded or been conclusively claimed by another deposit.
 
@@ -136,7 +136,7 @@ does not require a private provider API, provider credential, sender identity ma
 identity match, or KemerBet ownership match. It does require fresh server retrieval of the fixed
 official receipt route and exact independent receipt evidence before a claim can exist.
 
-CBE Birr is a wallet provider, distinct from CBE bank. Existing genuine receipt research indicates
+CBE Birr is a wallet provider, distinct from the future CBE Bank method. Existing genuine receipt research indicates
 that an official lookup is scoped by the transaction ID together with the configured receiver
 phone. That pair is lookup material only, not proof by itself.
 
@@ -190,11 +190,11 @@ Stage 1F implements the separate pure package
 `@fetanagent/cbe-birr-authoritative-lookup-prerequisite`. Its only valid-request disposition is
 `blocked`, with 11 exact blockers. Synthetic cross-package tests establish narrow local
 proof-reference-to-`TID`, v2 receiver-envelope-to-`PH`, and proof-reference-to-synthetic-PDF
-`Order ID` format compatibility. An internal CBE-only proof-open candidate authenticates v2
+`Order ID` format compatibility. An internal CBE Birr only proof-open candidate authenticates v2
 ciphertext without the fingerprint master. These code paths remain unwired. The blockers still cover
 live response attestation and runtime transport; receiver protection, provenance, and fresh
 provisioning; an independently provisioned worker decrypt lifecycle; canonical-reference ownership;
-and a non-mutating prerequisite gate before any lease. Private default-off CBE instruction and
+and a non-mutating prerequisite gate before any lease. Private default-off CBE Birr instruction and
 proof-binding tables now record exact v2 receiver-revision lineage for future intake. Their
 read-only preflight remains blocked and has no runtime writer or lease consumer.
 The existing legacy lease mutates durable state and returns protected material, so a future boundary

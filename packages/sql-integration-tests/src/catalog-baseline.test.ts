@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, type QueryResultRow } from 'pg';
 
+import { PLAYER_ACTION_RECEIVER_SMS_CATALOG_PREFLIGHT_SQL } from '../../../apps/api/src/player-action-catalog-preflight.js';
+
 import {
   createSqlIntegrationClient,
   readSqlIntegrationEnvironment,
@@ -10863,6 +10865,40 @@ describe('production deposit policy cutovers', () => {
 
   afterAll(async () => {
     await postCutoverClient?.end();
+  });
+
+  it('keeps the API catalog ready while media functions exist without runtime grants', async () => {
+    await postCutoverClient.query('begin');
+    try {
+      await postCutoverClient.query(`revoke execute on function
+        app.enqueue_telegram_deposit_media(bigint,bigint,text,text,integer,text,text),
+        app.claim_telegram_deposit_media(),
+        app.complete_telegram_deposit_media(bigint,uuid,text)
+        from fetanagent_player_actions`);
+      const grants = await postCutoverClient.query<{ any_granted: boolean }>(`
+        select pg_catalog.bool_or(pg_catalog.has_function_privilege(
+          'fetanagent_player_actions_runtime', signature, 'EXECUTE'
+        )) as any_granted from (values
+          ('app.enqueue_telegram_deposit_media(bigint,bigint,text,text,integer,text,text)'),
+          ('app.claim_telegram_deposit_media()'),
+          ('app.complete_telegram_deposit_media(bigint,uuid,text)')
+        ) as media(signature)`);
+      expect(grants.rows).toEqual([{ any_granted: false }]);
+      await postCutoverClient.query('set session authorization fetanagent_player_actions_runtime');
+      try {
+        const readiness = await postCutoverClient.query<Record<string, boolean>>(
+          PLAYER_ACTION_RECEIVER_SMS_CATALOG_PREFLIGHT_SQL,
+        );
+        expect(readiness.rows[0]).toMatchObject({
+          allowed_functions_hardened: true,
+          allowed_functions_execution_private: true,
+        });
+      } finally {
+        await postCutoverClient.query('reset session authorization');
+      }
+    } finally {
+      await postCutoverClient.query('rollback');
+    }
   });
 
   it('limits business metrics and Telegram ID directory to the active Owner runtime', async () => {

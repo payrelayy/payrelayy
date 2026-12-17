@@ -207,6 +207,26 @@ describe('Player-ID action catalog preflight', () => {
     );
   });
 
+  it('accepts hardened media functions staged without their runtime grants', () => {
+    const sql = PLAYER_ACTION_RECEIVER_SMS_CATALOG_PREFLIGHT_SQL;
+    const hardening = sql
+      .split('as exact_function_surface_allowed,')[1]
+      ?.split('as allowed_functions_hardened')[0];
+    expect(hardening).toBeDefined();
+    for (const signature of [
+      'app.enqueue_telegram_deposit_media(bigint,bigint,text,text,integer,text,text)',
+      'app.claim_telegram_deposit_media()',
+      'app.complete_telegram_deposit_media(bigint,uuid,text)',
+    ]) {
+      expect(hardening).toContain(
+        `(pg_catalog.to_regprocedure('${signature}') is not null)::integer`,
+      );
+      expect(hardening).not.toContain(
+        `has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')`,
+      );
+    }
+  });
+
   it('requires the exact private candidate RPC only when the staging route is selected', async () => {
     const queries: string[] = [];
     await expect(

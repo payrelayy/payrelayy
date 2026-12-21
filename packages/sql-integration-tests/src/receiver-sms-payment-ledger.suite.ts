@@ -2876,9 +2876,11 @@ export function registerOwnerFencedOutsideCreditSqlTests(
           [candidate, nextInbound, nextFingerprint, `hmac-sha256-v1:${hexDigest()}`],
         );
         await client.query(
-          `update app.inbound_events set processed_at=pg_catalog.clock_timestamp()
-            where id=$1::uuid`,
-          [nextInbound],
+          `update app.inbound_events inbound set processed_at=candidate.submitted_at
+            from app.receiver_sms_deposit_candidates candidate
+            where inbound.id=candidate.origin_inbound_event_id
+              and candidate.id=$1::uuid`,
+          [nextCandidate.rows[0]!.id],
         );
         await fixturePaymentEvent(
           client,

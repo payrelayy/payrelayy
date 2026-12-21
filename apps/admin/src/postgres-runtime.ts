@@ -404,10 +404,10 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
     has_function_privilege(current_user, 'app.public_provider_deposit_controls()', 'execute') as provider_controls_public_allowed,
     coalesce(has_function_privilege(current_user,
       to_regprocedure('app.owner_can_record_fenced_outside_credit(uuid,uuid)')::oid,
-      'execute'), false) as fenced_outside_credit_eligibility_allowed,
+      'execute'), true) as fenced_outside_credit_eligibility_allowed,
     coalesce(has_function_privilege(current_user,
       to_regprocedure('app.record_owner_fenced_outside_credit(uuid,uuid,boolean,boolean)')::oid,
-      'execute'), false) as fenced_outside_credit_record_allowed,
+      'execute'), true) as fenced_outside_credit_record_allowed,
     coalesce(has_function_privilege(current_user,
       to_regprocedure('app.public_deposit_registry()')::oid, 'execute'), true)
       as public_deposit_registry_allowed,

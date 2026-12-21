@@ -160,6 +160,9 @@ and is not eligible for this action.
 The database migration must precede the Owner build because the new build checks the two private
 function grants at startup. Apply the migration and deploy the matching Owner build as one guarded
 handoff: the earlier build's exact grant count will reject a restart after these grants are added.
+The Owner submitted-payment list reads fenced eligibility separately from the payment projection
+to stay within the runtime's per-query deadline; the guarded record command rechecks eligibility
+under its transaction lock.
 If the new build cannot start, revoke both grants from `fetanagent_owner_control` before restarting
 the earlier build. Reapply both grants before retrying the new build. Completed manual records,
 claims, and uncertain attempts remain in place through either rollback. Do not remove either

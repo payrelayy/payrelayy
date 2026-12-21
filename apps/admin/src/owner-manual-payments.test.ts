@@ -45,7 +45,7 @@ describe('Owner manual payment boundary', () => {
             expect(sql).toContain("case when payment_status = 'pending'");
             expect(sql).toContain('then app.owner_can_record_stopped_credit');
             expect(sql).toContain('else false end as can_record_stopped_credit');
-            expect(sql).toContain('then app.owner_can_record_fenced_outside_credit');
+            expect(sql).not.toContain('app.owner_can_record_fenced_outside_credit');
             return {
               rows: [
                 {
@@ -97,6 +97,53 @@ describe('Owner manual payment boundary', () => {
       ]);
     },
   );
+
+  it('loads a fenced Owner action in a separate bounded read', async () => {
+    const calls: Array<{ sql: string; values: readonly (string | number | boolean | null)[] }> = [];
+    const service = new PostgresOwnerManualPayments({
+      query: async (sql, values) => {
+        calls.push({ sql, values });
+        if (calls.length === 1)
+          return {
+            rows: [
+              {
+                case_id: null,
+                candidate_id: candidate,
+                legacy_candidate_id: null,
+                payment_event_id: sms,
+                provider_code: 'telebirr',
+                reference_masked: '***E2UR',
+                submitted_at: new Date('2026-12-21T13:30:00Z'),
+                payment_at: new Date('2026-12-21T13:29:00Z'),
+                amount_minor: '2500',
+                receiver_account_id: null,
+                receiver_account_masked: null,
+                player_id: '30814261',
+                payment_status: 'pending',
+                status_detail: 'Automatic processing or reconciliation; check before manual credit',
+                owner_case_status: null,
+                rejection_reason: null,
+                decided_at: null,
+                completed_at: null,
+                can_approve: false,
+                can_reject: false,
+                can_record_stopped_credit: false,
+                can_record_fenced_outside_credit: false,
+              },
+            ],
+          };
+        return { rows: [{ candidate_id: candidate, allowed: true }] };
+      },
+    });
+    await expect(service.listSubmittedPayments(actor, 'pending')).resolves.toMatchObject([
+      { candidateId: candidate, canRecordFencedOutsideCredit: true },
+    ]);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.sql).toContain('list_owner_submitted_payments');
+    expect(calls[0]!.sql).not.toContain('app.owner_can_record_fenced_outside_credit');
+    expect(calls[1]!.sql).toContain('app.owner_can_record_fenced_outside_credit');
+    expect(calls[1]!.values).toEqual([actor, candidate]);
+  });
 
   it('opens new SMS, opens older matched SMS, and marks older unmatched SMS unavailable', async () => {
     const receiver = protectReceiverAccountReference({

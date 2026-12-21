@@ -7151,6 +7151,7 @@ function validManualPaymentCase(value) {
     [null,'awaiting_manual_credit','manually_credited','rejected'].includes(value.ownerCaseStatus) &&
     typeof value.canApprove === 'boolean' && typeof value.canReject === 'boolean' &&
     typeof value.canRecordStoppedCredit === 'boolean' &&
+    typeof value.canRecordFencedOutsideCredit === 'boolean' &&
     (!value.canApprove || (value.status === 'pending' && value.canReject)) &&
     (!value.canRecordStoppedCredit ||
       (value.status === 'pending' && value.candidateId !== null &&
@@ -7158,6 +7159,10 @@ function validManualPaymentCase(value) {
         ((!value.canApprove && !value.canReject) ||
           (value.canApprove && value.canReject &&
             value.statusDetail === 'Automatic window expired; Owner decision needed')))) &&
+    (!value.canRecordFencedOutsideCredit ||
+      (value.status === 'pending' && value.candidateId !== null &&
+        value.paymentEventId !== null && !value.canApprove && !value.canReject &&
+        !value.canRecordStoppedCredit)) &&
     Number.isFinite(Date.parse(value.submittedAt)) &&
     (value.paymentAt === null || Number.isFinite(Date.parse(value.paymentAt))) &&
     (value.decidedAt === null || Number.isFinite(Date.parse(value.decidedAt))) &&
@@ -7415,6 +7420,38 @@ async function recordStoppedCredit(value, button) {
   }
 }
 
+async function recordFencedOutsideCredit(value, credited, reviewed, button) {
+  if (!accessToken || receiverSmsOldBusy || !value.canRecordFencedOutsideCredit ||
+      !value.candidateId) return;
+  if (!credited.checked || !reviewed.checked) {
+    setNotice('Confirm the outside credit and check the earlier attempt in KemerBet history.');
+    return;
+  }
+  receiverSmsOldBusy = true;
+  button.disabled = true;
+  button.textContent = 'Recording…';
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest(
+      '/v1/owner/fenced-outside-credits/' + encodeURIComponent(value.candidateId) + '/record', {
+        method: 'POST', headers: manualPaymentHeaders(requestId),
+        body: JSON.stringify({ playerCreditedConfirmed: true,
+          originalAttemptReviewed: true, requestId }),
+      });
+    if (!response.ok) throw new Error('fenced_outside_credit');
+    manualPaymentStatusFilter.value = 'approved';
+    setNotice('Outside credit recorded. The earlier automatic outcome remains unconfirmed.');
+  } catch (error) {
+    if (!isSignedOutError(error))
+      setNotice('The credit record could not be confirmed. Refresh before acting again.');
+  } finally {
+    receiverSmsOldBusy = false;
+    button.disabled = false;
+    button.textContent = 'Record reviewed outside credit';
+    if (accessToken) await Promise.all([loadManualPaymentCases(true),loadReceiverSmsInbox(true)]);
+  }
+}
+
 function manualCompletionForm(value, oneClickSms = false) {
   const form = document.createElement('form');
   form.className = 'manual-completion-form';
@@ -7553,6 +7590,37 @@ function renderManualPaymentCase(value) {
     record.textContent = 'Record outside credit';
     record.addEventListener('click',() => void recordStoppedCredit(value,record));
     card.append(note,record);
+  } else if (value.canRecordFencedOutsideCredit) {
+    const note = document.createElement('p');
+    note.className = 'request-meta';
+    note.textContent = 'The earlier automatic KemerBet action is unconfirmed. Check this exact Player and amount in KemerBet history before recording a credit you already made outside FetanAgent. This will not transfer again.';
+    const form = document.createElement('form');
+    form.className = 'manual-completion-form';
+    const creditedLabel = document.createElement('label');
+    creditedLabel.className = 'confirmation-row';
+    const creditedCheck = document.createElement('input');
+    creditedCheck.type = 'checkbox';
+    creditedCheck.name = 'playerCreditedConfirmed';
+    const creditedText = document.createElement('span');
+    creditedText.textContent = 'I already credited this exact Player and amount in KemerBet.';
+    creditedLabel.append(creditedCheck,creditedText);
+    const reviewedLabel = document.createElement('label');
+    reviewedLabel.className = 'confirmation-row';
+    const reviewedCheck = document.createElement('input');
+    reviewedCheck.type = 'checkbox';
+    reviewedCheck.name = 'originalAttemptReviewed';
+    const reviewedText = document.createElement('span');
+    reviewedText.textContent = 'I checked KemerBet history for the earlier automatic attempt and possible duplicate credit.';
+    reviewedLabel.append(reviewedCheck,reviewedText);
+    const record = document.createElement('button');
+    record.type = 'submit';
+    record.textContent = 'Record reviewed outside credit';
+    form.append(creditedLabel,reviewedLabel,record);
+    form.addEventListener('submit',(event) => {
+      event.preventDefault();
+      void recordFencedOutsideCredit(value,creditedCheck,reviewedCheck,record);
+    });
+    card.append(note,form);
   } else if (value.status === 'pending') {
     const actions = document.createElement('div');
     actions.className = 'submitted-payment-actions';

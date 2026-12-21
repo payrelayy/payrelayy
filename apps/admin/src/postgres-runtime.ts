@@ -67,6 +67,7 @@ export interface OwnerControlPostgresRuntime {
             | 'listSubmittedPayments'
             | 'approveForImmediateCredit'
             | 'recordStoppedCredit'
+            | 'recordFencedOutsideCredit'
           >
         >)
     | undefined;
@@ -402,6 +403,12 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
     has_function_privilege(current_user, 'app.set_owner_provider_deposit_control(uuid,uuid,text,boolean)', 'execute') as provider_controls_set_allowed,
     has_function_privilege(current_user, 'app.public_provider_deposit_controls()', 'execute') as provider_controls_public_allowed,
     coalesce(has_function_privilege(current_user,
+      to_regprocedure('app.owner_can_record_fenced_outside_credit(uuid,uuid)')::oid,
+      'execute'), true) as fenced_outside_credit_eligibility_allowed,
+    coalesce(has_function_privilege(current_user,
+      to_regprocedure('app.record_owner_fenced_outside_credit(uuid,uuid,boolean,boolean)')::oid,
+      'execute'), true) as fenced_outside_credit_record_allowed,
+    coalesce(has_function_privilege(current_user,
       to_regprocedure('app.public_deposit_registry()')::oid, 'execute'), true)
       as public_deposit_registry_allowed,
     coalesce(has_function_privilege(current_user, to_regprocedure('app.get_owner_deposit_availability(uuid)')::oid, 'execute'), true) as deposit_availability_get_allowed,
@@ -509,6 +516,12 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
         + coalesce(has_function_privilege(current_user,
             to_regprocedure('app.record_owner_stopped_credit(uuid,uuid,boolean)')::oid,
             'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.owner_can_record_fenced_outside_credit(uuid,uuid)')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.record_owner_fenced_outside_credit(uuid,uuid,boolean,boolean)')::oid,
+            'execute'), false)::integer
         + (to_regprocedure('app.list_owner_routine_telebirr_transactions(uuid,text,date,date,text,integer,integer)') is not null)::integer
         + coalesce(has_function_privilege(current_user,
             to_regprocedure('app.finalize_routine_telebirr_paid_observation(uuid)')::oid,
@@ -611,6 +624,8 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
           ,coalesce(to_regprocedure('app.approve_owner_manual_payment_for_immediate_credit(uuid,uuid,bigint,uuid,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.owner_can_record_stopped_credit(uuid,uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.record_owner_stopped_credit(uuid,uuid,boolean)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.owner_can_record_fenced_outside_credit(uuid,uuid)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.record_owner_fenced_outside_credit(uuid,uuid,boolean,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.list_owner_routine_telebirr_transactions(uuid,text,date,date,text,integer,integer)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.finalize_routine_telebirr_paid_observation(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.issue_owner_routine_telebirr_device_pairing_challenge(uuid,uuid)')::oid, 0::oid)

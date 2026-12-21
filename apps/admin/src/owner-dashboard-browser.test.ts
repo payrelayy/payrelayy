@@ -451,6 +451,7 @@ describe('Owner full payment identifiers', () => {
         canApprove: false,
         canReject: false,
         canRecordStoppedCredit: false,
+        canRecordFencedOutsideCredit: false,
         rejectionReason: null,
         decidedAt: null,
         completedAt: null,
@@ -1260,6 +1261,7 @@ describe('Owner manual payment review', () => {
     canApprove: true,
     canReject: true,
     canRecordStoppedCredit: false,
+    canRecordFencedOutsideCredit: false,
     rejectionReason: null,
     decidedAt: null,
     completedAt: null,
@@ -1459,6 +1461,61 @@ describe('Owner manual payment review', () => {
     );
     expect(record).toBeDefined();
     await record?.listeners.get('click')?.({ preventDefault() {} });
+    await vi.waitFor(() => expect(recorded).toBe(true));
+    expect(
+      browser.fetchCalls.filter(
+        (call) => call.init.method === 'POST' && call.url.endsWith('/record'),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('offers a reviewed outside-credit action only after both confirmations', async () => {
+    const fenced = {
+      ...pending,
+      paymentEventId: '44444444-4444-4444-8444-444444444444',
+      paymentAt: '2026-12-21T13:29:05Z',
+      amountMinor: '2500',
+      receiverAccountId: '55555555-5555-4555-8555-555555555555',
+      receiverAccountMasked: '***1234',
+      statusDetail: 'Automatic processing or reconciliation; check before manual credit',
+      canApprove: false,
+      canReject: false,
+      canRecordFencedOutsideCredit: true,
+    };
+    let recorded = false;
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url, init) => {
+        if (url.startsWith('/v1/owner/submitted-payments?'))
+          return response(200, { payments: recorded ? [] : [fenced] });
+        if (url.endsWith('/fenced-outside-credits/' + fenced.candidateId + '/record')) {
+          expect(JSON.parse(String(init.body))).toMatchObject({
+            playerCreditedConfirmed: true,
+            originalAttemptReviewed: true,
+          });
+          recorded = true;
+          return response(200, { completed: { status: 'manually_credited' } });
+        }
+        if (url === '/v1/owner/receiver-accounts') return response(200, { receivers: [] });
+        return undefined;
+      },
+    });
+    browser.element('#manual-payment-status-filter').value = 'pending';
+    await browser.signIn();
+    await browser.call('loadManualPaymentCases', true);
+    const card = browser.element('#receiver-sms-old-list').children[0] as FakeElement;
+    const form = card.children.find(
+      (child): child is FakeElement =>
+        child instanceof FakeElement && child.className === 'manual-completion-form',
+    );
+    expect(form).toBeDefined();
+    expect(JSON.stringify(card)).toContain('earlier automatic KemerBet action is unconfirmed');
+    await form?.listeners.get('submit')?.({ preventDefault() {} });
+    expect(recorded).toBe(false);
+    const credited = (form?.children[0] as FakeElement).children[0] as FakeElement;
+    const reviewed = (form?.children[1] as FakeElement).children[0] as FakeElement;
+    credited.checked = true;
+    reviewed.checked = true;
+    await form?.listeners.get('submit')?.({ preventDefault() {} });
     await vi.waitFor(() => expect(recorded).toBe(true));
     expect(
       browser.fetchCalls.filter(

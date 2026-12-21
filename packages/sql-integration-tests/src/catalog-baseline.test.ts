@@ -77,6 +77,7 @@ import {
   registerExpiredReceiverSmsQueueOwnerHandoffSqlTests,
   registerOwnerDuplicateCreditStatusSqlTests,
   registerOwnerStoppedPreActionCreditSqlTests,
+  registerOwnerFencedOutsideCreditSqlTests,
   registerPostCutoverReceiverSmsRangeSqlTests,
   registerReceiverSmsPaymentLedgerSqlTests,
   registerReceiverSmsSettlementRetrySqlTests,
@@ -290,6 +291,8 @@ const referralReceiverSmsSubmitterMigrationName =
 const referralNotificationsHistoryMigrationName =
   '20261209135206_referral_notifications_history.sql';
 const telegramMediaJobsMigrationName = '20261217201500_telegram_media_jobs.sql';
+const ownerFencedOutsideCreditMigrationName =
+  '20261221140843_owner_reviewed_fenced_outside_credit.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -764,6 +767,7 @@ describe('disposable SQL migration baseline', () => {
       (name) =>
         name !== depositRangeMigrationName &&
         name !== telegramMediaJobsMigrationName &&
+        name !== ownerFencedOutsideCreditMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -10818,6 +10822,7 @@ describe('production deposit policy cutovers', () => {
       referralReceiverSmsSubmitterMigrationName,
       referralNotificationsHistoryMigrationName,
       telegramMediaJobsMigrationName,
+      ownerFencedOutsideCreditMigrationName,
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),
@@ -12008,6 +12013,10 @@ describe('production deposit policy cutovers', () => {
     () => ownerAuthUserId,
   );
   registerOwnerStoppedPreActionCreditSqlTests(
+    () => postCutoverClient,
+    () => ownerAuthUserId,
+  );
+  registerOwnerFencedOutsideCreditSqlTests(
     () => postCutoverClient,
     () => ownerAuthUserId,
   );

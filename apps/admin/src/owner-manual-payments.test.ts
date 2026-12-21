@@ -45,6 +45,7 @@ describe('Owner manual payment boundary', () => {
             expect(sql).toContain("case when payment_status = 'pending'");
             expect(sql).toContain('then app.owner_can_record_stopped_credit');
             expect(sql).toContain('else false end as can_record_stopped_credit');
+            expect(sql).toContain('then app.owner_can_record_fenced_outside_credit');
             return {
               rows: [
                 {
@@ -78,6 +79,7 @@ describe('Owner manual payment boundary', () => {
                   can_approve: status === 'pending',
                   can_reject: status === 'pending',
                   can_record_stopped_credit: false,
+                  can_record_fenced_outside_credit: false,
                 },
               ],
             };
@@ -220,6 +222,7 @@ describe('Owner manual payment boundary', () => {
               can_approve: true,
               can_reject: true,
               can_record_stopped_credit: false,
+              can_record_fenced_outside_credit: false,
             },
           ],
         };
@@ -257,6 +260,7 @@ describe('Owner manual payment boundary', () => {
       can_approve: true,
       can_reject: true,
       can_record_stopped_credit: true,
+      can_record_fenced_outside_credit: false,
     };
     const service = new PostgresOwnerManualPayments({
       query: async () => ({ rows: [row] }),
@@ -318,6 +322,30 @@ describe('Owner manual payment boundary', () => {
       [expect.stringContaining('app.record_owner_stopped_credit'), [actor, candidate, true]],
     ]);
     await expect(service.recordStoppedCredit(actor, 'bad')).rejects.toBeInstanceOf(
+      OwnerManualPaymentRejectedError,
+    );
+    expect(calls).toHaveLength(1);
+  });
+
+  it('records a reviewed fenced outside credit through one guarded database function', async () => {
+    const calls: unknown[] = [];
+    const service = new PostgresOwnerManualPayments({
+      query: async (sql, values) => {
+        calls.push([sql, values]);
+        return { rows: [{ completed: { caseId: ownerCase, status: 'manually_credited' } }] };
+      },
+    });
+    expect(await service.recordFencedOutsideCredit(actor, candidate)).toEqual({
+      caseId: ownerCase,
+      status: 'manually_credited',
+    });
+    expect(calls).toEqual([
+      [
+        expect.stringContaining('app.record_owner_fenced_outside_credit'),
+        [actor, candidate, true, true],
+      ],
+    ]);
+    await expect(service.recordFencedOutsideCredit(actor, 'bad')).rejects.toBeInstanceOf(
       OwnerManualPaymentRejectedError,
     );
     expect(calls).toHaveLength(1);

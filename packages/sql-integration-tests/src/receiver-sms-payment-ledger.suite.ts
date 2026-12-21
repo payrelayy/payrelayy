@@ -2887,6 +2887,12 @@ export function registerOwnerFencedOutsideCreditSqlTests(
           'telebirr',
           2500,
         );
+        const nextMatch = await client.query<{ disposition: string }>(
+          `select disposition from app.receiver_sms_payment_matches
+            where candidate_id=$1::uuid`,
+          [nextCandidate.rows[0]!.id],
+        );
+        expect(nextMatch.rows).toEqual([{ disposition: 'ready' }]);
         expect(
           (
             await client.query<{ outcome: string }>(

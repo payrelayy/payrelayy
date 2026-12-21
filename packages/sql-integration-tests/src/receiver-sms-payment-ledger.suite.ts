@@ -2893,13 +2893,22 @@ export function registerOwnerFencedOutsideCreditSqlTests(
           [nextCandidate.rows[0]!.id],
         );
         expect(nextMatch.rows).toEqual([{ disposition: 'ready' }]);
-        expect(
-          (
-            await client.query<{ outcome: string }>(
-              `select app.settle_next_receiver_sms_match() as outcome`,
-            )
-          ).rows,
-        ).toEqual([{ outcome: 'queued' }]);
+        const nextSettlement = await client.query<{ outcome: string }>(
+          `select app.settle_next_receiver_sms_match() as outcome`,
+        );
+        const nextRetry = await client.query<{
+          last_category: string;
+          last_sqlstate: string;
+          last_constraint_name: string | null;
+        }>(
+          `select last_category,last_sqlstate,last_constraint_name
+            from app.receiver_sms_settlement_retries where candidate_id=$1::uuid`,
+          [nextCandidate.rows[0]!.id],
+        );
+        expect({ outcome: nextSettlement.rows, retries: nextRetry.rows }).toEqual({
+          outcome: [{ outcome: 'queued' }],
+          retries: [],
+        });
         const nextJob = await client.query<{ execution_job_id: string }>(
           `select execution_job_id from app.finalize_receiver_sms_match($1::uuid)`,
           [nextCandidate.rows[0]!.id],

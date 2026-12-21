@@ -414,18 +414,11 @@ export class PostgresOwnerManualPayments {
                     )
                   then app.owner_can_record_stopped_credit($1::uuid,candidate_id)
                    else false end as can_record_stopped_credit,
-                 case when payment_status = 'pending'
-                     and candidate_id is not null
-                     and payment_event_id is not null
-                     and owner_case_status is null
-                     and status_detail =
-                       'Automatic processing or reconciliation; check before manual credit'
-                   then app.owner_can_record_fenced_outside_credit($1::uuid,candidate_id)
-                   else false end as can_record_fenced_outside_credit${
-                     this.displaySecrets
-                       ? ', reference_ciphertext, reference_fingerprint, receiver_ciphertext, receiver_fingerprint'
-                       : ''
-                   }
+                 false as can_record_fenced_outside_credit${
+                   this.displaySecrets
+                     ? ', reference_ciphertext, reference_fingerprint, receiver_ciphertext, receiver_fingerprint'
+                     : ''
+                 }
            from app.${
              this.displaySecrets
                ? 'list_owner_submitted_payments_sensitive'
@@ -434,7 +427,7 @@ export class PostgresOwnerManualPayments {
         [actor, status, limit, offset],
       );
       if (result.rows.length > limit) throw new OwnerManualPaymentUnavailableError();
-      return result.rows.map((raw) => {
+      const payments = result.rows.map((raw) => {
         const row = object(raw);
         if (
           row.payment_status !== status ||
@@ -524,6 +517,55 @@ export class PostgresOwnerManualPayments {
           canRecordFencedOutsideCredit: row.can_record_fenced_outside_credit,
         };
       });
+      // The submitted-payment projection and the fenced eligibility function
+      // each plan near the Owner runtime's five-second query limit in production.
+      // Keep them as separate, bounded reads; the record command rechecks all
+      // evidence and the one-use claim under its transaction lock.
+      const candidateIds = [
+        ...new Set(
+          payments
+            .filter(
+              (payment) =>
+                payment.status === 'pending' &&
+                payment.candidateId !== null &&
+                payment.paymentEventId !== null &&
+                payment.ownerCaseStatus === null &&
+                payment.statusDetail ===
+                  'Automatic processing or reconciliation; check before manual credit' &&
+                !payment.canApprove &&
+                !payment.canReject &&
+                !payment.canRecordStoppedCredit,
+            )
+            .map((payment) => payment.candidateId!),
+        ),
+      ];
+      if (candidateIds.length === 0) return payments;
+      const eligibility = await this.database.query(
+        `select submitted.candidate_id,
+                app.owner_can_record_fenced_outside_credit(
+                  $1::uuid, submitted.candidate_id::uuid) as allowed
+           from pg_catalog.unnest(pg_catalog.string_to_array($2::text, ','))
+             as submitted(candidate_id)`,
+        [actor, candidateIds.join(',')],
+      );
+      if (eligibility.rows.length !== candidateIds.length)
+        throw new OwnerManualPaymentUnavailableError();
+      const expected = new Set(candidateIds);
+      const seen = new Set<string>();
+      const allowed = new Set<string>();
+      for (const raw of eligibility.rows) {
+        const row = object(raw);
+        const id = uuid(row.candidate_id);
+        if (!id || !expected.has(id) || seen.has(id) || typeof row.allowed !== 'boolean')
+          throw new OwnerManualPaymentUnavailableError();
+        seen.add(id);
+        if (row.allowed) allowed.add(id);
+      }
+      return payments.map((payment) => ({
+        ...payment,
+        canRecordFencedOutsideCredit:
+          payment.candidateId !== null && allowed.has(payment.candidateId),
+      }));
     } catch (error) {
       translate(error);
     }

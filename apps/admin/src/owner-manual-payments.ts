@@ -65,6 +65,7 @@ export interface OwnerSubmittedPayment {
   readonly canApprove: boolean;
   readonly canReject: boolean;
   readonly canRecordStoppedCredit: boolean;
+  readonly canRecordFencedOutsideCredit: boolean;
 }
 
 export interface OwnerReceiverSmsInboxItem {
@@ -412,11 +413,19 @@ export class PostgresOwnerManualPayments {
                       'Automatic window expired; Owner decision needed'
                     )
                   then app.owner_can_record_stopped_credit($1::uuid,candidate_id)
-                  else false end as can_record_stopped_credit${
-                    this.displaySecrets
-                      ? ', reference_ciphertext, reference_fingerprint, receiver_ciphertext, receiver_fingerprint'
-                      : ''
-                  }
+                   else false end as can_record_stopped_credit,
+                 case when payment_status = 'pending'
+                     and candidate_id is not null
+                     and payment_event_id is not null
+                     and owner_case_status is null
+                     and status_detail =
+                       'Automatic processing or reconciliation; check before manual credit'
+                   then app.owner_can_record_fenced_outside_credit($1::uuid,candidate_id)
+                   else false end as can_record_fenced_outside_credit${
+                     this.displaySecrets
+                       ? ', reference_ciphertext, reference_fingerprint, receiver_ciphertext, receiver_fingerprint'
+                       : ''
+                   }
            from app.${
              this.displaySecrets
                ? 'list_owner_submitted_payments_sensitive'
@@ -440,6 +449,7 @@ export class PostgresOwnerManualPayments {
           typeof row.can_approve !== 'boolean' ||
           typeof row.can_reject !== 'boolean' ||
           typeof row.can_record_stopped_credit !== 'boolean' ||
+          typeof row.can_record_fenced_outside_credit !== 'boolean' ||
           (row.can_approve && (status !== 'pending' || !row.can_reject)) ||
           (row.can_record_stopped_credit &&
             (status !== 'pending' ||
@@ -451,6 +461,13 @@ export class PostgresOwnerManualPayments {
                   row.can_reject &&
                   row.status_detail === 'Automatic window expired; Owner decision needed'
                 )))) ||
+          (row.can_record_fenced_outside_credit &&
+            (status !== 'pending' ||
+              row.candidate_id === null ||
+              row.payment_event_id === null ||
+              row.can_approve ||
+              row.can_reject ||
+              row.can_record_stopped_credit)) ||
           (row.rejection_reason !== null && typeof row.rejection_reason !== 'string')
         )
           throw new OwnerManualPaymentUnavailableError();
@@ -504,6 +521,7 @@ export class PostgresOwnerManualPayments {
           canApprove: row.can_approve,
           canReject: row.can_reject,
           canRecordStoppedCredit: row.can_record_stopped_credit,
+          canRecordFencedOutsideCredit: row.can_record_fenced_outside_credit,
         };
       });
     } catch (error) {
@@ -561,6 +579,27 @@ export class PostgresOwnerManualPayments {
       const result = await this.database.query(
         `select app.record_owner_stopped_credit($1::uuid,$2::uuid,$3::boolean) as completed`,
         [actor, candidateId, true],
+      );
+      if (result.rows.length !== 1) throw new OwnerManualPaymentUnavailableError();
+      const row = object(object(result.rows[0]).completed);
+      if (row.status !== 'manually_credited') throw new OwnerManualPaymentUnavailableError();
+      return { caseId: uuid(row.caseId)!, status: 'manually_credited' };
+    } catch (error) {
+      translate(error);
+    }
+  }
+
+  async recordFencedOutsideCredit(
+    actor: string,
+    candidateId: string,
+  ): Promise<{ readonly caseId: string; readonly status: 'manually_credited' }> {
+    if (!UUID.test(actor) || !UUID.test(candidateId)) throw new OwnerManualPaymentRejectedError();
+    try {
+      const result = await this.database.query(
+        `select app.record_owner_fenced_outside_credit(
+          $1::uuid,$2::uuid,$3::boolean,$4::boolean
+        ) as completed`,
+        [actor, candidateId, true, true],
       );
       if (result.rows.length !== 1) throw new OwnerManualPaymentUnavailableError();
       const row = object(object(result.rows[0]).completed);

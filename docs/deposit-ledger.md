@@ -146,6 +146,25 @@ assert that KemerBet never received Transfer, authorize a retry, or apply to a n
 deposit. Its distinct terminal attempt status no longer blocks unrelated agent-account work, but
 live activation remains a separate guarded decision.
 
+A normal routine payment with a fenced, ambiguous automatic attempt can be recorded as credited
+outside FetanAgent only through the Owner's reviewed outside-credit action. The protected command
+requires the signed receiving-phone payment, the matching one-use claim, a completed ambiguous
+reconciliation and isolated Owner review, and no signed dispatch or positive confirmation. The
+Owner confirms both that the exact Player and amount were credited outside FetanAgent and that
+KemerBet history was checked for the earlier attempt and a possible duplicate. The command records
+one manual-credit case, resolves the Owner review, and queues the existing customer outcome. It
+leaves the original intent in `execution_review`, the attempt in `review_required`, and the payment
+claim and final-action fence intact. Neither a lost response nor an internal reference authorizes
+another automatic transfer. A case with signed dispatch evidence needs its own exact reconciliation
+and is not eligible for this action.
+The database migration must precede the Owner build because the new build checks the two private
+function grants at startup. Apply the migration and deploy the matching Owner build as one guarded
+handoff: the earlier build's exact grant count will reject a restart after these grants are added.
+If the new build cannot start, revoke both grants from `fetanagent_owner_control` before restarting
+the earlier build. Reapply both grants before retrying the new build. Completed manual records,
+claims, and uncertain attempts remain in place through either rollback. Do not remove either
+function while the new Owner build is running.
+
 The canonical intent and job triggers enforce the same correspondence. Execution jobs require one
 attempt and `max_attempts = 1`; `retry_wait` is rejected. An intent can enter execution only behind
 the durable fence, and can become `executed` only after its reconciliation job, immutable positive

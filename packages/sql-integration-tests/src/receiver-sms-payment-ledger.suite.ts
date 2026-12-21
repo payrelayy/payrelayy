@@ -2676,6 +2676,246 @@ export function registerOwnerStoppedPreActionCreditSqlTests(
   });
 }
 
+export function registerOwnerFencedOutsideCreditSqlTests(
+  getClient: () => Client,
+  getOwner: () => string,
+): void {
+  describe('Owner reviewed fenced outside credit', () => {
+    it('keeps an ambiguous 25 ETB transfer one-use while recording an already-made outside credit', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await persistentPolicyFixture(client, getOwner());
+        await client.query(
+          `update app.feature_switches set mode = 'live'
+            where feature_key in ('payment_verification','deposit_execution')`,
+        );
+        await client.query(
+          `update app.receiver_sms_route_control set enabled = true,
+            cutover_at = pg_catalog.clock_timestamp() - interval '1 day'
+            where singleton`,
+        );
+        const fingerprint = hexDigest();
+        const candidate = await fixtureCandidate(client, fingerprint, new Date().toISOString());
+        await client.query(
+          `update app.inbound_events inbound set processed_at = candidate.submitted_at
+            from app.receiver_sms_deposit_candidates candidate
+            where inbound.id = candidate.origin_inbound_event_id
+              and candidate.id = $1::uuid`,
+          [candidate],
+        );
+        await fixturePaymentEvent(client, fingerprint, new Date().toISOString(), 'telebirr', 2500);
+        expect(
+          (
+            await client.query<{ outcome: string }>(
+              `select app.settle_next_receiver_sms_match() as outcome`,
+            )
+          ).rows,
+        ).toEqual([{ outcome: 'queued' }]);
+        const finalized = await client.query<{ deposit_intent_id: string }>(
+          `select deposit_intent_id from app.finalize_receiver_sms_match($1::uuid)`,
+          [candidate],
+        );
+        expect(finalized.rows).toHaveLength(1);
+        const workerId = randomUUID();
+        await client.query(
+          `alter table app.deposit_jobs
+            disable trigger deposit_jobs_require_owner_approved_telebirr_execution`,
+        );
+        const lease = await client.query<{
+          execution_attempt_id: string;
+          lease_token: string;
+        }>(`select * from app.lease_next_deposit_execution($1::uuid,300)`, [workerId]);
+        await client.query(
+          `alter table app.deposit_jobs
+            enable trigger deposit_jobs_require_owner_approved_telebirr_execution`,
+        );
+        expect(lease.rows).toHaveLength(1);
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        expect(
+          (
+            await client.query<{ allowed: boolean }>(
+              `select app.owner_can_record_fenced_outside_credit($1::uuid,$2::uuid) as allowed`,
+              [getOwner(), candidate],
+            )
+          ).rows,
+        ).toEqual([{ allowed: false }]);
+        await client.query('reset session authorization');
+        const attemptId = lease.rows[0]!.execution_attempt_id;
+        const leaseToken = lease.rows[0]!.lease_token;
+        expect(
+          (
+            await client.query<{ first_fence_acquired: boolean }>(
+              `select first_fence_acquired
+            from app.fence_deposit_execution_final_action($1::uuid,$2::uuid)`,
+              [attemptId, leaseToken],
+            )
+          ).rows,
+        ).toEqual([{ first_fence_acquired: true }]);
+        expect(
+          (
+            await client.query<{ disposition: string }>(
+              `select app.route_routine_deposit_uncertainty_to_review(
+            $1::uuid,$2::uuid,'execution_uncertain') as disposition`,
+              [attemptId, workerId],
+            )
+          ).rows,
+        ).toEqual([{ disposition: 'owner_review' }]);
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        expect(
+          (
+            await client.query<{ allowed: boolean }>(
+              `select app.owner_can_record_fenced_outside_credit($1::uuid,$2::uuid) as allowed`,
+              [getOwner(), candidate],
+            )
+          ).rows,
+        ).toEqual([{ allowed: true }]);
+        await client.query('reset session authorization');
+        await client.query('savepoint signed_dispatch');
+        await client.query(
+          `insert into app.routine_telebirr_dispatch_evidence
+            (execution_attempt_id,broker_request_id,provider_response_digest,exact_player_credit_match)
+           values ($1::uuid,$2::uuid,$3::text,true)`,
+          [attemptId, randomUUID(), `sha256:${hexDigest()}`],
+        );
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        expect(
+          (
+            await client.query<{ allowed: boolean }>(
+              `select app.owner_can_record_fenced_outside_credit($1::uuid,$2::uuid) as allowed`,
+              [getOwner(), candidate],
+            )
+          ).rows,
+        ).toEqual([{ allowed: false }]);
+        await client.query('reset session authorization');
+        await client.query('rollback to savepoint signed_dispatch');
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        await client.query('savepoint fenced_attestation');
+        await expect(
+          client.query(
+            `select app.record_owner_fenced_outside_credit($1::uuid,$2::uuid,true,false)`,
+            [getOwner(), candidate],
+          ),
+        ).rejects.toThrow();
+        // Recover the transaction after the expected rejection.
+        await client.query('rollback to savepoint fenced_attestation');
+        const recorded = await client.query<{ result: { caseId: string; status: string } }>(
+          `select app.record_owner_fenced_outside_credit(
+            $1::uuid,$2::uuid,true,true) as result`,
+          [getOwner(), candidate],
+        );
+        expect(recorded.rows[0]!.result.status).toBe('manually_credited');
+        expect(
+          (
+            await client.query<{ result: { caseId: string; status: string } }>(
+              `select app.record_owner_fenced_outside_credit(
+            $1::uuid,$2::uuid,true,true) as result`,
+              [getOwner(), candidate],
+            )
+          ).rows,
+        ).toEqual(recorded.rows);
+        await client.query('reset session authorization');
+        const state = await client.query<{
+          intent_status: string;
+          attempt_status: string;
+          claim_count: string;
+          review_status: string;
+          resolution_code: string;
+          owner_status: string;
+          notices: string;
+        }>(
+          `select intent.status::text as intent_status,
+            attempt.status::text as attempt_status,
+            (select count(*)::text from app.deposit_payment_claims claim
+              where claim.deposit_intent_id = intent.id) as claim_count,
+            review.status::text as review_status, review.resolution_code,
+            owner_case.status as owner_status,
+            (select count(*)::text from app.telegram_deposit_outcome_deliveries delivery
+              where delivery.candidate_id=$1::uuid and delivery.notification_stage='manual_final'
+                and delivery.outcome_code='credited') as notices
+           from app.receiver_sms_settlement_lineages lineage
+           join app.deposit_intents intent on intent.id=lineage.deposit_intent_id
+           join app.deposit_execution_attempts attempt on attempt.deposit_intent_id=intent.id
+           join app.deposit_review_cases review on review.deposit_intent_id=intent.id
+           join app.owner_manual_payment_cases owner_case on owner_case.candidate_id=lineage.candidate_id
+           where lineage.candidate_id=$1::uuid`,
+          [candidate],
+        );
+        expect(state.rows).toEqual([
+          {
+            intent_status: 'execution_review',
+            attempt_status: 'review_required',
+            claim_count: '1',
+            review_status: 'resolved',
+            resolution_code: 'owner_outside_credit_auto_uncertain',
+            owner_status: 'manually_credited',
+            notices: '1',
+          },
+        ]);
+
+        const original = await client.query<{ origin_identity_id: string }>(
+          `select origin_identity_id from app.receiver_sms_deposit_candidates
+            where id=$1::uuid`,
+          [candidate],
+        );
+        const nextInbound = await fixtureInboundEvent(client, original.rows[0]!.origin_identity_id);
+        const nextFingerprint = hexDigest();
+        const nextCandidate = await client.query<{ id: string }>(
+          `insert into app.receiver_sms_deposit_candidates (
+            origin_inbound_event_id,origin_identity_id,submitting_customer_id,
+            beneficiary_customer_id,platform_id,player_account_id,
+            player_deposit_eligibility_decision_id,payment_provider_id,provider_code,
+            reference_ciphertext,reference_fingerprint,reference_masked,
+            reference_key_version,reference_profile_version,semantic_input_hmac,submitted_at
+          ) select $2::uuid,origin_identity_id,submitting_customer_id,
+            beneficiary_customer_id,platform_id,player_account_id,
+            player_deposit_eligibility_decision_id,payment_provider_id,provider_code,
+            reference_ciphertext,$3::text,'***NEXT',reference_key_version,
+            reference_profile_version,$4::text,pg_catalog.clock_timestamp()
+          from app.receiver_sms_deposit_candidates where id=$1::uuid returning id`,
+          [candidate, nextInbound, nextFingerprint, `hmac-sha256-v1:${hexDigest()}`],
+        );
+        await client.query(
+          `update app.inbound_events set processed_at=pg_catalog.clock_timestamp()
+            where id=$1::uuid`,
+          [nextInbound],
+        );
+        await fixturePaymentEvent(
+          client,
+          nextFingerprint,
+          new Date().toISOString(),
+          'telebirr',
+          2500,
+        );
+        expect(
+          (
+            await client.query<{ outcome: string }>(
+              `select app.settle_next_receiver_sms_match() as outcome`,
+            )
+          ).rows,
+        ).toEqual([{ outcome: 'queued' }]);
+        const nextJob = await client.query<{ execution_job_id: string }>(
+          `select execution_job_id from app.finalize_receiver_sms_match($1::uuid)`,
+          [nextCandidate.rows[0]!.id],
+        );
+        expect(nextJob.rows).toHaveLength(1);
+        expect(
+          (
+            await client.query<{ deposit_intent_id: string }>(
+              `select deposit_intent_id
+                from app.assess_routine_telebirr_execution_job($1::uuid)`,
+              [nextJob.rows[0]!.execution_job_id],
+            )
+          ).rows,
+        ).toHaveLength(1);
+      } finally {
+        await client.query('reset session authorization').catch(() => undefined);
+        await client.query('rollback');
+      }
+    });
+  });
+}
+
 export function registerExpiredReceiverSmsQueueOwnerHandoffSqlTests(
   getClient: () => Client,
   getOwner: () => string,

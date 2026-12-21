@@ -77,6 +77,7 @@ import {
   registerExpiredReceiverSmsQueueOwnerHandoffSqlTests,
   registerOwnerDuplicateCreditStatusSqlTests,
   registerOwnerStoppedPreActionCreditSqlTests,
+  registerOwnerFencedOutsideCreditSqlTests,
   registerPostCutoverReceiverSmsRangeSqlTests,
   registerReceiverSmsPaymentLedgerSqlTests,
   registerReceiverSmsSettlementRetrySqlTests,
@@ -12008,6 +12009,10 @@ describe('production deposit policy cutovers', () => {
     () => ownerAuthUserId,
   );
   registerOwnerStoppedPreActionCreditSqlTests(
+    () => postCutoverClient,
+    () => ownerAuthUserId,
+  );
+  registerOwnerFencedOutsideCreditSqlTests(
     () => postCutoverClient,
     () => ownerAuthUserId,
   );

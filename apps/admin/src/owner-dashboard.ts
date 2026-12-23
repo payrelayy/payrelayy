@@ -90,7 +90,7 @@ export const OWNER_CONTROL_GROUPS = [
     controls: [
       {
         label: 'Payment methods',
-        description: 'Check TeleBirr and CBE Birr and turn either method on or off.',
+        description: 'Check TeleBirr, CBE Birr, and CBE Bank and control each method.',
         effect: 'Affects new deposits',
         view: 'methods',
         section: 'payment-methods-title',
@@ -1455,7 +1455,7 @@ const ownerViews = {
   },
   methods: {
     title: 'Payment methods',
-    description: 'Check each receiver and turn TeleBirr or CBE Birr on or off.',
+    description: 'Check each receiver and control TeleBirr, CBE Birr, and CBE Bank deposits.',
     sections: ['payment-methods-title', 'receiver-title'],
   },
   players: {

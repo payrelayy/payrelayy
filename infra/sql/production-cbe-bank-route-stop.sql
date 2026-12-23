@@ -20,4 +20,11 @@ update app.cbe_bank_route_control
   set enabled = false, changed_at = pg_catalog.clock_timestamp()
   where singleton and enabled;
 
+-- A stopped bank route has no customer entry-point grants. This also keeps
+-- the reviewed predecessor API ready if a later rollback needs it.
+revoke execute on function
+  app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text),
+  app.prepare_telegram_cbe_bank_destination(uuid,text)
+  from fetanagent_player_actions;
+
 commit;

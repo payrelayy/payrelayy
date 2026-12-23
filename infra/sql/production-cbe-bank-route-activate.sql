@@ -45,6 +45,30 @@ select (select count(*) = 1 from app.cbe_bank_route_control
     where role.rolname in ('fetanagent_cbe_bank_lookup_runtime',
       'fetanagent_cbe_bank_settlement_runtime')
       and role.rolcanlogin and role.rolvaliduntil = 'infinity'::timestamptz)
+  and (select count(*) = 2 and pg_catalog.bool_and(
+      routine.prosecdef and routine.prokind = 'f'
+      and routine.proconfig = array['search_path=pg_catalog, pg_temp']::text[]
+      and routine.proowner = 'postgres'::pg_catalog.regrole)
+    from pg_catalog.pg_proc routine
+    where routine.oid in (
+      'app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text)'::pg_catalog.regprocedure,
+      'app.prepare_telegram_cbe_bank_destination(uuid,text)'::pg_catalog.regprocedure))
+  and not exists (
+    select 1 from pg_catalog.pg_proc routine
+    cross join lateral pg_catalog.aclexplode(
+      coalesce(routine.proacl,
+        pg_catalog.acldefault('f',routine.proowner))) privilege
+    where routine.oid in (
+      'app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text)'::pg_catalog.regprocedure,
+      'app.prepare_telegram_cbe_bank_destination(uuid,text)'::pg_catalog.regprocedure)
+      and privilege.privilege_type = 'EXECUTE'
+      and privilege.grantee not in (routine.proowner,
+        'fetanagent_player_actions'::pg_catalog.regrole))
+  and not pg_catalog.has_function_privilege('fetanagent_player_actions_runtime',
+    'app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text)',
+    'EXECUTE')
+  and not pg_catalog.has_function_privilege('fetanagent_player_actions_runtime',
+    'app.prepare_telegram_cbe_bank_destination(uuid,text)', 'EXECUTE')
   and app.routine_telebirr_signed_worker_recent(interval '45 seconds')
   as activation_safe
 \gset
@@ -55,6 +79,13 @@ select (select count(*) = 1 from app.cbe_bank_route_control
 \endif
 
 select app.require_owner_deposit_availability();
+
+-- Grant both customer entry points in the same transaction that opens the
+-- bank-only route. The running API accepts either exact two-function state.
+grant execute on function
+  app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text),
+  app.prepare_telegram_cbe_bank_destination(uuid,text)
+  to fetanagent_player_actions;
 
 update app.cbe_bank_route_control
   set enabled = true, cutover_at = pg_catalog.clock_timestamp(),

@@ -464,11 +464,10 @@ export async function playerActionCatalogPreflightPassed(
       (receiverSmsCandidateEnabled || !allowInactiveReceiverSmsGrant)
     )
       continue;
-    if (
-      variant.bank !== cbeBankCandidateEnabled &&
-      (cbeBankCandidateEnabled || !allowInactiveCbeBankGrant)
-    )
-      continue;
+    // The bank route is still off while the new API replaces its predecessor.
+    // Permit either exact grant state during that handoff. The route activation
+    // transaction grants both bank functions before opening customer intake.
+    if (variant.bank !== cbeBankCandidateEnabled && !allowInactiveCbeBankGrant) continue;
     const result = await database.query(variant.sql, []);
     if (catalogRowPassed(result.rows)) return true;
   }

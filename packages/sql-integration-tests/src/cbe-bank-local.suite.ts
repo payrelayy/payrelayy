@@ -77,6 +77,7 @@ export function registerCbeBankLocalSqlTests(
         '20261223164744_cbe_bank_owner_grant_pause_for_runtime_handoff_20261223.sql',
         '20261223165444_cbe_bank_settlement_entrypoint_only.sql',
         '20261223194500_cbe_bank_beneficiary_binding.sql',
+        '20261223203554_cbe_bank_resolved_outside_credit_reply.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -424,6 +425,65 @@ export function registerCbeBankLocalSqlTests(
             )
           ).rows[0]?.status,
         ).toBe('held_review');
+        // Owner-attested outside credit closes an unattempted execution job.
+        // A later proof of the same FT must use the existing credited reply,
+        // while the submitted-FT Owner form remains forbidden above.
+        await client.query(
+          `update app.deposit_jobs set status='cancelled',
+            last_error_code='owner_attested_outside_credit_before_action'
+          where id=$1::uuid`,
+          [settled.rows[0]!.execution_job_id],
+        );
+        await client.query(
+          `update app.deposit_intents set status='execution_review'
+          where id=$1::uuid`,
+          [settled.rows[0]!.deposit_intent_id],
+        );
+        const awaitingReview = await client.query<{ duplicate_state: string }>(
+          `select app.cbe_bank_duplicate_state($1::uuid) as duplicate_state`,
+          [first.candidate_id],
+        );
+        expect(awaitingReview.rows[0]!.duplicate_state).toBe('none');
+        const review = await client.query<{ id: string }>(
+          `insert into app.deposit_review_cases
+            (deposit_intent_id,review_kind,reason_code)
+          values($1::uuid,'execution','owner_attested_outside_credit_before_action')
+          returning id`,
+          [settled.rows[0]!.deposit_intent_id],
+        );
+        const openReview = await client.query<{ duplicate_state: string }>(
+          `select app.cbe_bank_duplicate_state($1::uuid) as duplicate_state`,
+          [first.candidate_id],
+        );
+        expect(openReview.rows[0]!.duplicate_state).toBe('none');
+        await client.query(
+          `update app.deposit_review_cases set status='resolved',
+            resolution_code='owner_attested_outside_credit_before_action'
+          where id=$1::uuid`,
+          [review.rows[0]!.id],
+        );
+        const outside = await client.query<{
+          first: string;
+          repeated: string;
+          attempts: string;
+          job_status: string;
+        }>(
+          `select app.cbe_bank_duplicate_state($1::uuid) as first,
+            app.cbe_bank_duplicate_state($2::uuid) as repeated,
+            (select count(*)::text from app.deposit_execution_attempts
+              where deposit_intent_id=$3::uuid) as attempts,
+            (select status::text from app.deposit_jobs
+              where id=$4::uuid) as job_status`,
+          [
+            first.candidate_id,
+            sameAccount.candidate_id,
+            settled.rows[0]!.deposit_intent_id,
+            settled.rows[0]!.execution_job_id,
+          ],
+        );
+        expect(outside.rows).toEqual([
+          { first: 'credited', repeated: 'credited', attempts: '0', job_status: 'cancelled' },
+        ]);
       } finally {
         await client.query('rollback');
       }

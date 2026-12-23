@@ -327,6 +327,7 @@ const emergencyOwnerBankListBaseGrantRevokeMigrationName =
   '20261223213343_emergency_owner_bank_list_base_grant_revoke.sql';
 const cbeBankOwnerSubmittedGrantMigrationName =
   '20261223214700_cbe_bank_owner_submitted_grant_after_runtime.sql';
+const cbeBankFastNotFoundMigrationName = '20261223222500_cbe_bank_fast_not_found.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -829,6 +830,7 @@ describe('disposable SQL migration baseline', () => {
         name !== emergencyOwnerBankListPreflightRevokeMigrationName &&
         name !== emergencyOwnerBankListBaseGrantRevokeMigrationName &&
         name !== cbeBankOwnerSubmittedGrantMigrationName &&
+        name !== cbeBankFastNotFoundMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11570,7 +11572,8 @@ describe('production deposit policy cutovers', () => {
         name !== cbeBankTransitionReadinessMigrationName &&
         name !== emergencyOwnerBankListPreflightRevokeMigrationName &&
         name !== emergencyOwnerBankListBaseGrantRevokeMigrationName &&
-        name !== cbeBankOwnerSubmittedGrantMigrationName,
+        name !== cbeBankOwnerSubmittedGrantMigrationName &&
+        name !== cbeBankFastNotFoundMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

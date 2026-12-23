@@ -544,10 +544,18 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
   }
   if (
     value.outcome === 'cbe_bank_candidate_received' &&
-    keys.length === 5 &&
+    (keys.length === 5 || keys.length === 6) &&
     value.providerCode === 'cbe_bank' &&
     value.providerName === 'CBE Bank' &&
-    (value.matchStatus === 'pending_lookup' || value.matchStatus === 'already_used')
+    (value.matchStatus === 'pending_lookup' || value.matchStatus === 'already_used') &&
+    (keys.length === 5 ||
+      [
+        'credited',
+        'same_account_pending',
+        'other_account_pending',
+        'closed',
+        'recorded_elsewhere',
+      ].includes(value.duplicateState as string))
   ) {
     return value as unknown as TelegramPrivateActionResult;
   }

@@ -232,6 +232,30 @@ describe('CBE Bank source lookup', () => {
     );
   });
 
+  it('creates no bank evidence when an altered FT or receiver suffix returns no PDF', async () => {
+    const requested: string[] = [];
+    const noReceipt = {
+      fetch: async (url: string | URL | Request) => {
+        requested.push(String(url));
+        return new Response(null, { status: 404 });
+      },
+    };
+    expect(await lookupCbeBankReceipt('FT26001ZZZZZ', [RECEIVER], noReceipt)).toEqual({
+      kind: 'not_found_yet',
+    });
+    expect(
+      await lookupCbeBankReceipt(
+        REFERENCE,
+        [{ ...RECEIVER, accountNumber: '1000123456790' }],
+        noReceipt,
+      ),
+    ).toEqual({ kind: 'not_found_yet' });
+    expect(requested).toEqual([
+      'https://apps.cbe.com.et:100/?id=FT26001ZZZZZ23456789',
+      'https://apps.cbe.com.et:100/?id=FT26001ABCDE23456790',
+    ]);
+  });
+
   it('holds network failure, malformed responses, and ambiguous bank matches', async () => {
     expect(
       (

@@ -30,12 +30,21 @@ async function receiver(client: Client, ownerAuthUserId: string) {
   return result.rows[0]!;
 }
 
-async function candidate(client: Client, ownerAdminId: string, fingerprint: string) {
-  const actor = await fixtureTelegramActor(client, ownerAdminId, false);
+async function candidate(
+  client: Client,
+  ownerAdminId: string,
+  fingerprint: string,
+  existingActor?: { customerId: string; identityId: string },
+) {
+  const actor = existingActor ?? (await fixtureTelegramActor(client, ownerAdminId, false));
   const playerId = await fixtureEligiblePlayer(client, actor.customerId);
   const inboundId = await fixtureInboundEvent(client, actor.identityId);
-  const result = await client.query<{ candidate_id: string; proof_status: string }>(
-    `select candidate_id,proof_status from app.capture_telegram_cbe_bank_candidate(
+  const result = await client.query<{
+    candidate_id: string;
+    proof_status: string;
+    duplicate_state: string;
+  }>(
+    `select candidate_id,proof_status,duplicate_state from app.capture_telegram_cbe_bank_candidate(
       $1::uuid,$2::text,$3::text,$4::text,'***BCDE',2::smallint,2::smallint,$5::text)`,
     [inboundId, playerId, referenceCiphertext, fingerprint, `hmac-sha256-v1:${digest()}`],
   );
@@ -81,6 +90,7 @@ export function registerCbeBankLocalSqlTests(
         lookup_can_settle: boolean;
         settlement_can_lookup: boolean;
         player_can_capture: boolean;
+        player_can_classify_any_bank_candidate: boolean;
       }>(`
         select has_function_privilege('fetanagent_cbe_bank_lookup',
             'app.settle_next_cbe_bank_verified()', 'EXECUTE') as lookup_can_settle,
@@ -88,12 +98,16 @@ export function registerCbeBankLocalSqlTests(
             'app.claim_cbe_bank_lookup_job()', 'EXECUTE') as settlement_can_lookup,
           has_function_privilege('fetanagent_player_actions',
             'app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text)',
-            'EXECUTE') as player_can_capture`);
+            'EXECUTE') as player_can_capture,
+          has_function_privilege('fetanagent_player_actions_runtime',
+            'app.cbe_bank_duplicate_state(uuid)',
+            'EXECUTE') as player_can_classify_any_bank_candidate`);
       expect(grants.rows).toEqual([
         {
           lookup_can_settle: false,
           settlement_can_lookup: false,
           player_can_capture: true,
+          player_can_classify_any_bank_candidate: false,
         },
       ]);
     });
@@ -114,10 +128,16 @@ export function registerCbeBankLocalSqlTests(
         const occurred = (await client.query<{ at: Date }>(`select clock_timestamp() as at`))
           .rows[0]!.at;
         const fingerprint = digest();
-        const first = await candidate(client, getOwnerAdminId(), fingerprint);
+        const actor = await fixtureTelegramActor(client, getOwnerAdminId(), false);
+        const first = await candidate(client, getOwnerAdminId(), fingerprint, actor);
         expect(first.proof_status).toBe('pending_lookup');
-        const second = await candidate(client, getOwnerAdminId(), fingerprint);
-        expect(second.proof_status).toBe('already_used');
+        expect(first.duplicate_state).toBe('none');
+        const sameAccount = await candidate(client, getOwnerAdminId(), fingerprint, actor);
+        expect(sameAccount.proof_status).toBe('already_used');
+        expect(sameAccount.duplicate_state).toBe('same_account_pending');
+        const otherAccount = await candidate(client, getOwnerAdminId(), fingerprint);
+        expect(otherAccount.proof_status).toBe('already_used');
+        expect(otherAccount.duplicate_state).toBe('other_account_pending');
         const claim = await client.query<{ candidate_id: string; lease_token: string }>(
           `select candidate_id,lease_token from app.claim_cbe_bank_lookup_job()`,
         );
@@ -190,7 +210,7 @@ export function registerCbeBankLocalSqlTests(
             await client.query(
               `select status from app.cbe_bank_lookup_jobs
           where candidate_id = $1::uuid`,
-              [second.candidate_id],
+              [sameAccount.candidate_id],
             )
           ).rows[0]?.status,
         ).toBe('held_review');

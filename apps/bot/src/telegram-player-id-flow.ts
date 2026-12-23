@@ -285,6 +285,21 @@ export function presentTelegramPlayerIdFlowResult(
       // these submissions are not left with no bot reply.
       return { kind: 'message', text: TELEGRAM_PAYMENT_RECEIVED_TEXT };
     case 'cbe_bank_candidate_received':
+      if (result.duplicateState === 'credited') {
+        return depositReply(TELEGRAM_PAYMENT_ALREADY_CREDITED_TEXT);
+      }
+      if (result.duplicateState === 'same_account_pending') {
+        return depositReply(TELEGRAM_PAYMENT_ALREADY_SUBMITTED_WAIT_TEXT);
+      }
+      if (result.duplicateState === 'other_account_pending') {
+        return depositReply(TELEGRAM_PAYMENT_ALREADY_SUBMITTED_OTHER_TEXT);
+      }
+      if (result.duplicateState === 'closed') {
+        return depositReply(TELEGRAM_PAYMENT_ALREADY_CLOSED_TEXT);
+      }
+      if (result.duplicateState === 'recorded_elsewhere') {
+        return depositReply(TELEGRAM_PAYMENT_ALREADY_RECORDED_TEXT);
+      }
       return result.matchStatus === 'already_used'
         ? depositReply(TELEGRAM_PAYMENT_ALREADY_USED_TEXT)
         : { kind: 'message', text: TELEGRAM_PAYMENT_RECEIVED_TEXT };

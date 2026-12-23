@@ -10,9 +10,17 @@ import { createTelegramActionSemanticHmac } from './telegram-action-capability.j
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const FT = /^FT[A-Z0-9]{10}$/u;
 const STATUSES = new Set(['pending_lookup', 'already_used']);
+const DUPLICATE_STATES = new Set([
+  'none',
+  'credited',
+  'same_account_pending',
+  'other_account_pending',
+  'closed',
+  'recorded_elsewhere',
+]);
 
 export const CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL = `
-  select candidate_id, proof_status, submitted_at, request_replayed
+  select candidate_id, proof_status, submitted_at, request_replayed, duplicate_state
   from app.capture_telegram_cbe_bank_candidate(
     $1::uuid,$2::text,$3::text,$4::text,$5::text,
     $6::smallint,$7::smallint,$8::text
@@ -81,7 +89,7 @@ export async function captureTelegramCbeBankCandidate(
     typeof row !== 'object' ||
     row === null ||
     Array.isArray(row) ||
-    Object.keys(row).length !== 4 ||
+    Object.keys(row).length !== 5 ||
     !('candidate_id' in row) ||
     typeof row.candidate_id !== 'string' ||
     !UUID.test(row.candidate_id) ||
@@ -92,7 +100,10 @@ export async function captureTelegramCbeBankCandidate(
     !(row.submitted_at instanceof Date) ||
     Number.isNaN(row.submitted_at.getTime()) ||
     !('request_replayed' in row) ||
-    typeof row.request_replayed !== 'boolean'
+    typeof row.request_replayed !== 'boolean' ||
+    !('duplicate_state' in row) ||
+    typeof row.duplicate_state !== 'string' ||
+    !DUPLICATE_STATES.has(row.duplicate_state)
   ) {
     throw new Error('CBE Bank candidate intake is unavailable.');
   }
@@ -102,5 +113,15 @@ export async function captureTelegramCbeBankCandidate(
     providerCode: 'cbe_bank',
     providerName: 'CBE Bank',
     matchStatus: row.proof_status as 'pending_lookup' | 'already_used',
+    ...(row.duplicate_state === 'none'
+      ? {}
+      : {
+          duplicateState: row.duplicate_state as
+            | 'credited'
+            | 'same_account_pending'
+            | 'other_account_pending'
+            | 'closed'
+            | 'recorded_elsewhere',
+        }),
   };
 }

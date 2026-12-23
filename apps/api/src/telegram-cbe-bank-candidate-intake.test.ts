@@ -47,6 +47,7 @@ describe('Telegram CBE Bank candidate intake', () => {
                 proof_status: 'pending_lookup',
                 submitted_at: new Date(),
                 request_replayed: false,
+                duplicate_state: 'none',
               },
             ],
           };
@@ -66,6 +67,64 @@ describe('Telegram CBE Bank candidate intake', () => {
     expect(calls[0]?.query).toBe(CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL);
     expect(JSON.stringify(calls)).not.toContain(action.transactionReference);
     expect(calls[0]?.values).toHaveLength(8);
+  });
+
+  it('passes bounded duplicate states to the bot without exposing the FT', async () => {
+    for (const duplicateState of [
+      'credited',
+      'same_account_pending',
+      'other_account_pending',
+      'closed',
+      'recorded_elsewhere',
+    ] as const) {
+      const result = await captureTelegramCbeBankCandidate(
+        {
+          async query() {
+            return {
+              rows: [
+                {
+                  candidate_id: candidateId,
+                  proof_status: 'already_used',
+                  submitted_at: new Date(),
+                  request_replayed: false,
+                  duplicate_state: duplicateState,
+                },
+              ],
+            };
+          },
+        },
+        inboundId,
+        action,
+        config,
+      );
+      expect(result).toMatchObject({
+        outcome: 'cbe_bank_candidate_received',
+        duplicateState,
+      });
+      expect(JSON.stringify(result)).not.toContain(action.transactionReference);
+    }
+    await expect(
+      captureTelegramCbeBankCandidate(
+        {
+          async query() {
+            return {
+              rows: [
+                {
+                  candidate_id: candidateId,
+                  proof_status: 'already_used',
+                  submitted_at: new Date(),
+                  request_replayed: false,
+                  duplicate_state: 'unknown',
+                },
+              ],
+            };
+          },
+        },
+        inboundId,
+        action,
+        config,
+      ),
+    ).rejects.toThrow(/unavailable/u);
   });
 
   it('rejects a wrong-length FT or disabled bank route before storage', async () => {

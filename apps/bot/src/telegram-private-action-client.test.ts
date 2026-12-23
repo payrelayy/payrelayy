@@ -830,6 +830,32 @@ describe('Telegram private-action bot client', () => {
     }
   });
 
+  it('accepts only the bounded CBE Bank duplicate state', async () => {
+    const result = {
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'already_used',
+      duplicateState: 'same_account_pending',
+    } as const;
+    await expect(
+      deliverTelegramPrivateAction(action, config, {
+        fetch: async () => ({ status: 200, json: async () => result }),
+      }),
+    ).resolves.toEqual(result);
+    for (const unsafe of [
+      { ...result, duplicateState: 'unknown' },
+      { ...result, transactionReference: 'FT26001ABCDE' },
+    ]) {
+      await expect(
+        deliverTelegramPrivateAction(action, config, {
+          fetch: async () => ({ status: 200, json: async () => unsafe }),
+        }),
+      ).rejects.toEqual(new TelegramPrivateActionDeliveryError(false));
+    }
+  });
+
   it('accepts only the narrow same-customer completed-duplicate projection', async () => {
     const duplicateResult = {
       version: 1,

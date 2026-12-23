@@ -478,6 +478,45 @@ describe('Telegram Player-ID flow presentation', () => {
     );
   });
 
+  it('uses the same credited, pending, and closed replies for CBE Bank as the wallet methods', () => {
+    for (const duplicateState of [
+      'credited',
+      'same_account_pending',
+      'other_account_pending',
+      'closed',
+      'recorded_elsewhere',
+    ] as const) {
+      const bank = presentTelegramPlayerIdFlowResult({
+        version: 1,
+        outcome: 'cbe_bank_candidate_received',
+        providerCode: 'cbe_bank',
+        providerName: 'CBE Bank',
+        matchStatus: 'already_used',
+        duplicateState,
+      });
+      const wallet = presentTelegramPlayerIdFlowResult({
+        version: 1,
+        outcome: 'receiver_sms_candidate_received',
+        providerCode: 'cbe_birr',
+        providerName: 'CBE Birr',
+        matchStatus: 'already_used',
+        duplicateState,
+      });
+      expect(bank).toEqual(wallet);
+    }
+    expect(
+      presentTelegramPlayerIdFlowResult({
+        version: 1,
+        outcome: 'cbe_bank_candidate_received',
+        providerCode: 'cbe_bank',
+        providerName: 'CBE Bank',
+        matchStatus: 'already_used',
+      }),
+    ).toEqual(
+      depositMenu('❌ This payment reference has already been used. It can’t be submitted again.'),
+    );
+  });
+
   it('immediately explains a same-customer completed duplicate without exposing the reference', () => {
     const presentation = presentTelegramPlayerIdFlowResult({
       version: 1,

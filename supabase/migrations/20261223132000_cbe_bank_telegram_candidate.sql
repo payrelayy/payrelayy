@@ -66,6 +66,68 @@ alter function app.resolve_cbe_bank_candidate_player(text) owner to postgres;
 revoke all on function app.resolve_cbe_bank_candidate_player(text)
   from public, anon, authenticated, service_role;
 
+-- Match the existing receiver-SMS duplicate wording without making a second
+-- payment claim. The protected fingerprint is the only comparison key.
+create function app.cbe_bank_duplicate_state(p_candidate_id uuid)
+returns text language plpgsql volatile security definer
+set search_path = pg_catalog, pg_temp as $$
+declare
+  v_candidate app.cbe_bank_deposit_candidates%rowtype;
+  v_first app.cbe_bank_deposit_candidates%rowtype;
+  v_case app.owner_manual_payment_cases%rowtype;
+begin
+  select * into v_candidate from app.cbe_bank_deposit_candidates candidate
+    where candidate.id = p_candidate_id;
+  if v_candidate.id is null then
+    raise exception 'The CBE Bank submission is unavailable.';
+  end if;
+  select * into v_case from app.owner_manual_payment_cases owner_case
+    where owner_case.payment_provider_id = v_candidate.payment_provider_id
+      and owner_case.reference_fingerprint = v_candidate.reference_fingerprint;
+  if v_case.status = 'manually_credited' or exists (
+    select 1 from app.provider_payment_evidence evidence
+    join app.deposit_payment_claims claim
+      on claim.provider_payment_evidence_id = evidence.id
+    join app.deposit_intents intent on intent.id = claim.deposit_intent_id
+    where evidence.payment_provider_id = v_candidate.payment_provider_id
+      and evidence.canonical_reference_fingerprint = v_candidate.reference_fingerprint
+      and intent.status = 'executed'
+  ) then
+    return 'credited';
+  end if;
+  select * into v_first from app.cbe_bank_deposit_candidates candidate
+    where candidate.payment_provider_id = v_candidate.payment_provider_id
+      and candidate.reference_fingerprint = v_candidate.reference_fingerprint
+    order by candidate.recorded_at, candidate.id limit 1;
+  if v_case.status = 'rejected' or exists (
+    select 1 from app.cbe_bank_settlement_lineages lineage
+    join app.deposit_intents intent on intent.id = lineage.deposit_intent_id
+    where lineage.candidate_id = v_first.id
+      and intent.status in ('rejected','expired','cancelled')
+  ) or exists (
+    select 1 from app.cbe_bank_lookup_jobs lookup
+    where lookup.candidate_id = v_first.id and lookup.status = 'held_review'
+      and v_first.submitted_at <= pg_catalog.clock_timestamp() - interval '70 minutes'
+  ) then
+    return 'closed';
+  end if;
+  if v_first.id <> v_candidate.id then
+    if v_first.origin_identity_id = v_candidate.origin_identity_id then
+      return 'same_account_pending';
+    end if;
+    return 'other_account_pending';
+  end if;
+  if v_case.id is not null and v_case.candidate_id is distinct from v_candidate.id then
+    return 'recorded_elsewhere';
+  end if;
+  return 'none';
+end;
+$$;
+alter function app.cbe_bank_duplicate_state(uuid) owner to postgres;
+revoke all on function app.cbe_bank_duplicate_state(uuid)
+  from public, anon, authenticated, service_role,
+    fetanagent_player_actions, fetanagent_player_actions_runtime;
+
 create function app.capture_telegram_cbe_bank_candidate(
   p_origin_inbound_event_id uuid, p_player_id text,
   p_reference_ciphertext text, p_reference_fingerprint text,
@@ -74,7 +136,7 @@ create function app.capture_telegram_cbe_bank_candidate(
 )
 returns table (
   candidate_id uuid, proof_status text, submitted_at timestamptz,
-  request_replayed boolean
+  request_replayed boolean, duplicate_state text
 )
 language plpgsql security definer
 set search_path = pg_catalog, pg_temp
@@ -141,6 +203,8 @@ begin
       where conversation.telegram_identity_id = v_identity.id) then
     raise exception 'The Telegram customer is unavailable.';
   end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'cbe_bank_reference:' || p_reference_fingerprint, 0));
   select * into v_existing from app.cbe_bank_deposit_candidates candidate
     where candidate.origin_inbound_event_id = p_origin_inbound_event_id for share;
   if v_existing.id is not null then
@@ -158,7 +222,8 @@ begin
     v_status := case when exists (select 1 from app.cbe_bank_review_holds held
       where held.candidate_id = v_existing.id and held.reason_code = 'duplicate_reference')
       then 'already_used' else 'pending_lookup' end;
-    return query select v_existing.id, v_status, v_existing.submitted_at, true;
+    return query select v_existing.id, v_status, v_existing.submitted_at, true,
+      app.cbe_bank_duplicate_state(v_existing.id);
     return;
   end if;
   if v_inbound.processed_at is not null
@@ -209,8 +274,8 @@ begin
   v_status := 'pending_lookup';
   if exists (select 1 from app.cbe_bank_deposit_candidates previous
     where previous.reference_fingerprint = v_existing.reference_fingerprint
-      and (previous.submitted_at, previous.id) <
-        (v_existing.submitted_at, v_existing.id)) then
+      and (previous.recorded_at, previous.id) <
+        (v_existing.recorded_at, v_existing.id)) then
     insert into app.cbe_bank_review_holds (candidate_id,reason_code)
       values (v_existing.id,'duplicate_reference');
     update app.cbe_bank_lookup_jobs job set status = 'held_review',
@@ -218,7 +283,8 @@ begin
       where job.candidate_id = v_existing.id;
     v_status := 'already_used';
   end if;
-  return query select v_existing.id, v_status, v_existing.submitted_at, false;
+  return query select v_existing.id, v_status, v_existing.submitted_at, false,
+    app.cbe_bank_duplicate_state(v_existing.id);
 end;
 $$;
 alter function app.capture_telegram_cbe_bank_candidate(

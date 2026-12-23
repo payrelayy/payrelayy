@@ -368,10 +368,23 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
     coalesce(has_function_privilege(current_user, to_regprocedure('app.get_owner_platform_play_destination(uuid,text)')::oid, 'execute'), true) as platform_play_read_allowed,
     coalesce(has_function_privilege(current_user, to_regprocedure('app.set_owner_platform_play_destination(uuid,text,text,integer)')::oid, 'execute'), true) as platform_play_write_allowed,
     coalesce(has_function_privilege(current_user, to_regprocedure('app.get_public_platform_play_destination(text)')::oid, 'execute'), true) as platform_play_public_projection_allowed,
-    coalesce(has_function_privilege(current_user, to_regprocedure('app.list_owner_cbe_bank_review_cases(uuid,integer)')::oid, 'execute'), true) as cbe_bank_review_list_allowed,
-    coalesce(has_function_privilege(current_user, to_regprocedure('app.list_owner_cbe_bank_manual_credits(uuid,integer)')::oid, 'execute'), true) as cbe_bank_manual_list_allowed,
-    coalesce(has_function_privilege(current_user, to_regprocedure('app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)')::oid, 'execute'), true) as cbe_bank_manual_record_allowed,
-    coalesce(has_function_privilege(current_user, to_regprocedure('app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)')::oid, 'execute'), true) as cbe_bank_receiver_rotate_allowed,
+    coalesce(has_function_privilege(current_user, to_regprocedure('app.list_owner_cbe_bank_review_cases(uuid,integer)')::oid, 'execute'), false) as cbe_bank_review_list_allowed,
+    coalesce(has_function_privilege(current_user, to_regprocedure('app.list_owner_cbe_bank_manual_credits(uuid,integer)')::oid, 'execute'), false) as cbe_bank_manual_list_allowed,
+    coalesce(has_function_privilege(current_user, to_regprocedure('app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)')::oid, 'execute'), false) as cbe_bank_manual_record_allowed,
+    coalesce(has_function_privilege(current_user, to_regprocedure('app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)')::oid, 'execute'), false) as cbe_bank_receiver_rotate_allowed,
+    (select count(*) in (0,4) and coalesce(bool_and(
+        routine.prosecdef and routine.proowner = 'postgres'::regrole
+        and routine.proconfig = array['search_path=pg_catalog, pg_temp']::text[]
+        and not exists (select 1
+          from aclexplode(coalesce(routine.proacl, acldefault('f', routine.proowner))) acl
+          where acl.privilege_type = 'EXECUTE'
+            and acl.grantee not in ('postgres'::regrole, 'fetanagent_owner_control'::regrole))), true)
+      from pg_proc routine where routine.oid in (
+        to_regprocedure('app.list_owner_cbe_bank_review_cases(uuid,integer)')::oid,
+        to_regprocedure('app.list_owner_cbe_bank_manual_credits(uuid,integer)')::oid,
+        to_regprocedure('app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)')::oid,
+        to_regprocedure('app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)')::oid
+      )) as cbe_bank_owner_functions_catalog_safe,
     (select count(*) = 4 and bool_and(
         routine.prosecdef and routine.proowner = 'postgres'::regrole
         and routine.proconfig = array['search_path=pg_catalog, pg_temp']::text[]
@@ -706,8 +719,18 @@ export function ownerControlCatalogReady(
     typeof row.payment_display_functions_allowed !== 'boolean'
   )
     return false;
+  const bankGrants = [
+    'cbe_bank_review_list_allowed',
+    'cbe_bank_manual_list_allowed',
+    'cbe_bank_manual_record_allowed',
+    'cbe_bank_receiver_rotate_allowed',
+  ] as const;
+  const bankValues = bankGrants.map((check) => row[check]);
+  if (!bankValues.every((value) => typeof value === 'boolean')) return false;
+  if (!bankValues.every((value) => value === bankValues[0])) return false;
   return Object.entries(row).every(
     ([check, value]) =>
+      (bankGrants.some((bankCheck) => bankCheck === check) && value === false) ||
       (check === 'cbe_birr_receiver_v2_rotate_allowed' &&
         !cbeBirrReceiverV2RotationEnabled &&
         value === false) ||

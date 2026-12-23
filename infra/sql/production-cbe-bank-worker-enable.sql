@@ -46,7 +46,19 @@ select pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
   and pg_catalog.has_function_privilege('fetanagent_cbe_bank_settlement_runtime',
     'app.settle_next_cbe_bank_verified()', 'EXECUTE')
   and not pg_catalog.has_function_privilege('fetanagent_cbe_bank_settlement_runtime',
+    'app.finalize_cbe_bank_verified_candidate(uuid)', 'EXECUTE')
+  and not pg_catalog.has_function_privilege('fetanagent_cbe_bank_settlement_runtime',
     'app.claim_cbe_bank_lookup_job()', 'EXECUTE')
+  and (select count(*) = 2 from pg_catalog.pg_proc routine
+    join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
+    where namespace.nspname = 'app'
+      and pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
+        routine.oid, 'EXECUTE'))
+  and (select count(*) = 1 from pg_catalog.pg_proc routine
+    join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
+    where namespace.nspname = 'app'
+      and pg_catalog.has_function_privilege('fetanagent_cbe_bank_settlement_runtime',
+        routine.oid, 'EXECUTE'))
   as separate_capabilities
 \gset
 \if :separate_capabilities

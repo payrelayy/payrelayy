@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
 
 export function registerRoutineTelebirrFinancialActivationSqlTests(
   getClient: () => Client,
   getOwnerAuthUserId: () => string,
+  getMigrationsDirectory: () => string,
 ): void {
   describe('dormant routine TeleBirr financial activation boundary', () => {
     it('installs private SMS cutover actions without enabling money or matching', async () => {
@@ -337,6 +340,39 @@ export function registerRoutineTelebirrFinancialActivationSqlTests(
                 app.observe_routine_telebirr_worker_liveness() as observed`,
       );
       expect(result.rows).toEqual([{ recent: false, observed: false }]);
+    });
+
+    it('keeps an absent worker check indexed without changing its result or grants', async () => {
+      const client = getClient();
+      const source = await readFile(
+        join(getMigrationsDirectory(), '20261223201500_routine_worker_liveness_index_cutoff.sql'),
+        'utf8',
+      );
+      const before = await client.query<{ recent: boolean; unsupported: boolean }>(
+        `select app.routine_telebirr_signed_worker_recent(interval '45 seconds') as recent,
+                app.routine_telebirr_signed_worker_recent(interval '44 seconds') as unsupported`,
+      );
+      await client.query(source);
+      const after = await client.query<{
+        recent: boolean;
+        unsupported: boolean;
+        public_execute: boolean;
+        indexed_cutoff: boolean;
+      }>(`select app.routine_telebirr_signed_worker_recent(interval '45 seconds') as recent,
+                app.routine_telebirr_signed_worker_recent(interval '44 seconds') as unsupported,
+                pg_catalog.has_function_privilege(
+                  'public', 'app.routine_telebirr_signed_worker_recent(interval)', 'EXECUTE'
+                ) as public_execute,
+                pg_catalog.strpos(routine.prosrc,
+                  'request.completed_at > pg_catalog.statement_timestamp() - p_max_age') > 0
+                  as indexed_cutoff
+           from pg_catalog.pg_proc routine
+           where routine.oid =
+             'app.routine_telebirr_signed_worker_recent(interval)'::pg_catalog.regprocedure`);
+      expect(before.rows).toEqual([{ recent: false, unsupported: false }]);
+      expect(after.rows).toEqual([
+        { recent: false, unsupported: false, public_execute: false, indexed_cutoff: true },
+      ]);
     });
 
     it('keeps verification and the durable execution queue live when the worker is absent', async () => {

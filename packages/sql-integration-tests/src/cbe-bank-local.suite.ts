@@ -80,6 +80,9 @@ export function registerCbeBankLocalSqlTests(
         '20261223203554_cbe_bank_resolved_outside_credit_reply.sql',
         '20261223205336_cbe_bank_owner_submitted_payments.sql',
         '20261223211220_cbe_bank_transition_readiness.sql',
+        '20261223213315_emergency_owner_bank_list_preflight_revoke.sql',
+        '20261223213343_emergency_owner_bank_list_base_grant_revoke.sql',
+        '20261223214700_cbe_bank_owner_submitted_grant_after_runtime.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(

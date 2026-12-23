@@ -127,6 +127,81 @@ describe('Owner manual payment boundary', () => {
   });
 
   it.each(['pending', 'approved', 'rejected'] as const)(
+    'opens a %s CBE Bank submission for the Owner without wallet actions',
+    async (status) => {
+      const proof = protectDepositProofReference({
+        provider: 'cbe_bank',
+        reference: 'FT26001ABCDE',
+        secrets: displaySecrets.proofSecrets,
+      });
+      const receiver = protectReceiverAccountReference({
+        provider: 'cbe_bank',
+        reference: '1000804108468',
+        secrets: displaySecrets.receiverSecrets,
+      });
+      const service = new PostgresOwnerManualPayments(
+        {
+          query: async (sql, values) => {
+            expect(sql).toContain('app.list_owner_cbe_bank_submitted_payments');
+            expect(values).toEqual([actor, status, 25, 0]);
+            return {
+              rows: [
+                {
+                  candidate_id: candidate,
+                  reference_ciphertext: proof.ciphertext,
+                  reference_fingerprint: proof.fingerprint,
+                  reference_masked: proof.masked,
+                  submitted_at: new Date('2026-12-23T10:00:00Z'),
+                  player_id: '12345678',
+                  payment_at: new Date('2026-12-23T09:59:00Z'),
+                  amount_minor: '23000',
+                  receiver_account_id: '55555555-5555-4555-8555-555555555555',
+                  receiver_account_masked: receiver.masked,
+                  receiver_ciphertext: receiver.ciphertext,
+                  receiver_fingerprint: receiver.fingerprint,
+                  payment_status: status,
+                  status_detail:
+                    status === 'approved'
+                      ? 'Automatic credit confirmed'
+                      : status === 'rejected'
+                        ? 'Payment not credited'
+                        : 'Receipt lookup retrying',
+                  review_reason: null,
+                  completed_at: status === 'pending' ? null : new Date('2026-12-23T10:01:00Z'),
+                },
+              ],
+            };
+          },
+        },
+        displaySecrets,
+      );
+      await expect(service.listCbeBankSubmittedPayments(actor, status)).resolves.toEqual([
+        {
+          candidateId: candidate,
+          referenceMasked: proof.masked,
+          reference: 'FT26001ABCDE',
+          submittedAt: '2026-12-23T10:00:00.000Z',
+          playerId: '12345678',
+          paymentAt: '2026-12-23T09:59:00.000Z',
+          amountMinor: '23000',
+          receiverAccountId: '55555555-5555-4555-8555-555555555555',
+          receiverAccountMasked: receiver.masked,
+          receiverAccount: '1000804108468',
+          status,
+          statusDetail:
+            status === 'approved'
+              ? 'Automatic credit confirmed'
+              : status === 'rejected'
+                ? 'Payment not credited'
+                : 'Receipt lookup retrying',
+          reviewReason: null,
+          completedAt: status === 'pending' ? null : '2026-12-23T10:01:00.000Z',
+        },
+      ]);
+    },
+  );
+
+  it.each(['pending', 'approved', 'rejected'] as const)(
     'opens the full CBE reference and receiver in a %s submission',
     async (status) => {
       const proof = protectDepositProofReference({

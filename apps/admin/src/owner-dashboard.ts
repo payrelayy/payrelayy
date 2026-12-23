@@ -451,13 +451,19 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             <h2 id="receiver-sms-old-title">Submitted payments <span class="waiting-badge" id="receiver-sms-old-badge" hidden></span></h2>
             <button class="secondary" id="receiver-sms-old-refresh" type="button">Refresh</button>
           </div>
-          <p class="receipt-label">Automatic credit continues normally. For an emergency manual credit, verify the payment, then click Approve. FetanAgent immediately records the reference as credited and queues the normal customer approval message. Credit the displayed Player ID in KemerBet immediately afterward. If no SMS arrived, first confirm the payment in your bank record.</p>
+          <p class="receipt-label">Choose Pending, Approved, or Rejected to see submitted TeleBirr, CBE Birr, and CBE Bank payments.</p>
           <label for="manual-payment-status-filter">Show payments</label>
           <select id="manual-payment-status-filter">
             <option value="pending">Pending</option>
             <option value="approved">Approved</option>
             <option value="rejected">Rejected</option>
           </select>
+          <h3>CBE Bank</h3>
+          <p class="request-meta" id="cbe-bank-submitted-status" role="status" aria-live="polite">Sign in to load CBE Bank submissions.</p>
+          <div class="request-list" id="cbe-bank-submitted-list"></div>
+          <button class="secondary transactions-more" id="cbe-bank-submitted-more" type="button" hidden>Show older CBE Bank payments</button>
+          <h3>TeleBirr and CBE Birr</h3>
+          <p class="receipt-label">Automatic credit continues normally. For an emergency manual credit, verify the payment, then click Approve. FetanAgent immediately records the reference as credited and queues the normal customer approval message. Credit the displayed Player ID in KemerBet immediately afterward. If no SMS arrived, first confirm the payment in your bank record.</p>
           <p class="request-meta" id="receiver-sms-old-status" role="status" aria-live="polite">Sign in to load submitted payments.</p>
           <div class="request-list" id="receiver-sms-old-list"></div>
           <button class="secondary transactions-more" id="manual-payment-more" type="button" hidden>Show older cases</button>
@@ -1650,6 +1656,9 @@ const receiverSmsOldList = document.querySelector('#receiver-sms-old-list');
 const receiverSmsOldRefresh = document.querySelector('#receiver-sms-old-refresh');
 const manualPaymentStatusFilter = document.querySelector('#manual-payment-status-filter');
 const manualPaymentMore = document.querySelector('#manual-payment-more');
+const cbeBankSubmittedStatus = document.querySelector('#cbe-bank-submitted-status');
+const cbeBankSubmittedList = document.querySelector('#cbe-bank-submitted-list');
+const cbeBankSubmittedMore = document.querySelector('#cbe-bank-submitted-more');
 const cbeBankReviewRefresh = document.querySelector('#cbe-bank-review-refresh');
 const cbeBankReviewStatus = document.querySelector('#cbe-bank-review-status');
 const cbeBankReviewList = document.querySelector('#cbe-bank-review-list');
@@ -1670,6 +1679,8 @@ const receiverSmsInboxMore = document.querySelector('#receiver-sms-inbox-more');
 let receiverSmsOldLoadGeneration = 0;
 let receiverSmsOldBusy = false;
 let manualPaymentOffset = 0;
+let cbeBankSubmittedOffset = 0;
+let cbeBankSubmittedLoadGeneration = 0;
 let receiverSmsInboxOffset = 0;
 let receiverSmsInboxLoadGeneration = 0;
 let receiverSmsInboxAppliedFilters = {
@@ -4407,11 +4418,16 @@ function signOut(message = 'Signed out.') {
   clearDepositIntake();
   clearReceiverChangeReviews();
   receiverSmsOldLoadGeneration += 1;
+  cbeBankSubmittedLoadGeneration += 1;
   receiverSmsOldList.replaceChildren();
+  cbeBankSubmittedList.replaceChildren();
+  cbeBankSubmittedStatus.textContent = 'Sign in to load CBE Bank submissions.';
+  cbeBankSubmittedMore.hidden = true;
   receiverSmsOldBadge.hidden = true;
   receiverSmsOldBadge.textContent = '';
   receiverSmsOldStatus.textContent = 'Sign in to load submitted payments.';
   manualPaymentOffset = 0;
+  cbeBankSubmittedOffset = 0;
   receiverSmsInboxOffset = 0;
   receiverSmsInboxLoadGeneration += 1;
   receiverSmsInboxProviderFilter.value = 'all';
@@ -7727,6 +7743,113 @@ function renderManualPaymentCase(value) {
   return card;
 }
 
+function validCbeBankSubmittedPayment(value) {
+  return value && typeof value === 'object' &&
+    typeof value.candidateId === 'string' && value.candidateId.length === 36 &&
+    typeof value.referenceMasked === 'string' && /^\\*{3}[A-Z0-9]{4}$/.test(value.referenceMasked) &&
+    (value.reference === undefined ||
+      (typeof value.reference === 'string' && /^FT[A-Z0-9]{10}$/.test(value.reference) &&
+        value.reference.endsWith(value.referenceMasked.slice(-4)))) &&
+    Number.isFinite(Date.parse(value.submittedAt)) &&
+    typeof value.playerId === 'string' &&
+    /^[^\\s\\u0000-\\u001f\\u007f]{1,64}$/.test(value.playerId) &&
+    (value.paymentAt === null || Number.isFinite(Date.parse(value.paymentAt))) &&
+    (value.amountMinor === null ||
+      (typeof value.amountMinor === 'string' && /^[1-9][0-9]*$/.test(value.amountMinor) &&
+        Number(value.amountMinor) <= 1000000000000)) &&
+    (value.receiverAccountId === null ||
+      (typeof value.receiverAccountId === 'string' && value.receiverAccountId.length === 36)) &&
+    (value.receiverAccountMasked === null ||
+      (typeof value.receiverAccountMasked === 'string' && /^\\*{3,4}[0-9]{4}$/.test(value.receiverAccountMasked))) &&
+    (value.receiverAccount === undefined || value.receiverAccount === null ||
+      (typeof value.receiverAccount === 'string' && /^[0-9]{9,24}$/.test(value.receiverAccount) &&
+        value.receiverAccount.endsWith(value.receiverAccountMasked?.slice(-4) || ''))) &&
+    ['pending','approved','rejected'].includes(value.status) &&
+    typeof value.statusDetail === 'string' && value.statusDetail.length > 0 &&
+    value.statusDetail.length <= 160 &&
+    (value.reviewReason === null ||
+      (typeof value.reviewReason === 'string' && /^[a-z_]{3,40}$/.test(value.reviewReason))) &&
+    (value.completedAt === null || Number.isFinite(Date.parse(value.completedAt)));
+}
+
+function renderCbeBankSubmittedPayment(value) {
+  const card = document.createElement('article');
+  card.className = 'request-card';
+  const title = document.createElement('h3');
+  title.textContent = 'CBE Bank · ' + (value.reference || value.referenceMasked);
+  const facts = document.createElement('dl');
+  facts.className = 'transaction-facts';
+  transactionFact(facts,'Status',value.status === 'approved' ? 'Approved' :
+    value.status === 'rejected' ? 'Rejected' : 'Pending');
+  transactionFact(facts,'Details',value.statusDetail);
+  transactionFact(facts,'Submitted',transactionDate(value.submittedAt));
+  transactionFact(facts,'Payment time',value.paymentAt
+    ? transactionDate(value.paymentAt) : 'Receipt not verified');
+  transactionFact(facts,'Amount',value.amountMinor ? minorEtb(value.amountMinor) : 'Not verified');
+  transactionFact(facts,'Receiving account',value.receiverAccount ||
+    value.receiverAccountMasked || 'No receiving account confirmed');
+  transactionFact(facts,'Player ID',value.playerId);
+  if (value.completedAt) transactionFact(facts,'Completed',transactionDate(value.completedAt));
+  card.append(title,facts);
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'secondary';
+  copy.textContent = 'Copy Player ID';
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(value.playerId);
+      setNotice('Player ID copied.');
+    } catch {
+      setNotice('Could not copy the Player ID. Select the visible ID to copy it.');
+    }
+  });
+  card.append(copy);
+  return card;
+}
+
+async function loadCbeBankSubmittedPayments(reset) {
+  if (!accessToken) return;
+  const generation = ownerAuthGeneration;
+  const loadGeneration = ++cbeBankSubmittedLoadGeneration;
+  const status = manualPaymentStatusFilter.value;
+  const offset = reset ? 0 : cbeBankSubmittedOffset;
+  cbeBankSubmittedMore.disabled = true;
+  cbeBankSubmittedStatus.textContent = 'Loading CBE Bank submissions…';
+  try {
+    const response = await ownerRequest('/v1/owner/cbe-bank-submitted-payments?status=' +
+      encodeURIComponent(status) + '&limit=25&offset=' + offset, {
+        method: 'GET', headers: {},
+      });
+    if (!response.ok) throw new Error('cbe_bank_submitted');
+    const payload = await response.json();
+    if (!payload || !Array.isArray(payload.payments) || payload.payments.length > 25 ||
+        !payload.payments.every(validCbeBankSubmittedPayment) ||
+        payload.payments.some((value) => value.status !== status))
+      throw new Error('cbe_bank_submitted');
+    if (generation !== ownerAuthGeneration || loadGeneration !== cbeBankSubmittedLoadGeneration ||
+        !accessToken || manualPaymentStatusFilter.value !== status) return;
+    if (reset) cbeBankSubmittedList.replaceChildren();
+    for (const value of payload.payments)
+      cbeBankSubmittedList.append(renderCbeBankSubmittedPayment(value));
+    cbeBankSubmittedOffset = offset + payload.payments.length;
+    cbeBankSubmittedMore.hidden = payload.payments.length < 25;
+    cbeBankSubmittedStatus.textContent = payload.payments.length === 0 && reset
+      ? 'No CBE Bank submissions in this view.'
+      : 'Showing ' + cbeBankSubmittedOffset + ' CBE Bank submission(s).';
+  } catch (error) {
+    if (generation === ownerAuthGeneration && loadGeneration === cbeBankSubmittedLoadGeneration &&
+        !isSignedOutError(error))
+      cbeBankSubmittedStatus.textContent = 'CBE Bank submissions are unavailable. Refresh to try again.';
+  } finally {
+    if (generation === ownerAuthGeneration && loadGeneration === cbeBankSubmittedLoadGeneration)
+      cbeBankSubmittedMore.disabled = false;
+  }
+}
+
+async function loadSubmittedPaymentViews(reset) {
+  await Promise.all([loadCbeBankSubmittedPayments(reset),loadManualPaymentCases(reset)]);
+}
+
 async function loadManualPaymentCases(reset) {
   if (!accessToken) return;
   const generation = ownerAuthGeneration;
@@ -8763,12 +8886,13 @@ async function loadReceiverSmsInbox(reset) {
   }
 }
 
-receiverSmsOldRefresh.addEventListener('click', () => void loadManualPaymentCases(true));
+receiverSmsOldRefresh.addEventListener('click', () => void loadSubmittedPaymentViews(true));
 cbeBankReviewRefresh.addEventListener('click', () => void loadCbeBankReviews());
 cbeBankManualRefresh.addEventListener('click', () => void loadCbeBankManualCredits());
 cbeBankManualForm.addEventListener('submit', (event) => void submitCbeBankManualCredit(event));
-manualPaymentStatusFilter.addEventListener('change', () => void loadManualPaymentCases(true));
+manualPaymentStatusFilter.addEventListener('change', () => void loadSubmittedPaymentViews(true));
 manualPaymentMore.addEventListener('click', () => void loadManualPaymentCases(false));
+cbeBankSubmittedMore.addEventListener('click', () => void loadCbeBankSubmittedPayments(false));
 receiverSmsInboxRefresh.addEventListener('click', () => void loadReceiverSmsInbox(true));
 systemOverviewRefresh.addEventListener('click', () => void loadSystemOverview());
 systemOverviewOpenSystem.addEventListener('click', () =>
@@ -9632,7 +9756,7 @@ async function loadOwnerPlayerQueues() {
       loadDepositIntake(),
       loadReceiverChangeReviews(),
       loadTelebirrFastAlerts(),
-      loadManualPaymentCases(true),
+      loadSubmittedPaymentViews(true),
       loadCbeBankReviews(),
       loadCbeBankManualCredits(),
       loadCurrentPilot(),

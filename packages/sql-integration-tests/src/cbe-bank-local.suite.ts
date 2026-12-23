@@ -78,6 +78,7 @@ export function registerCbeBankLocalSqlTests(
         '20261223165444_cbe_bank_settlement_entrypoint_only.sql',
         '20261223194500_cbe_bank_beneficiary_binding.sql',
         '20261223203554_cbe_bank_resolved_outside_credit_reply.sql',
+        '20261223205336_cbe_bank_owner_submitted_payments.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -254,6 +255,15 @@ export function registerCbeBankLocalSqlTests(
             execution_jobs: '0',
           },
         ]);
+        const approved = await client.query<{ candidate_id: string; payment_status: string }>(
+          `select candidate_id,payment_status from app.list_owner_cbe_bank_submitted_payments(
+            $1::uuid,'approved',25,0)`,
+          [getOwnerAuthUserId()],
+        );
+        expect(approved.rows).toContainEqual({
+          candidate_id: later.candidate_id,
+          payment_status: 'approved',
+        });
         await expect(
           client.query(recordSql, [
             getOwnerAuthUserId(),
@@ -284,6 +294,48 @@ export function registerCbeBankLocalSqlTests(
         const fingerprint = digest();
         const submitted = await candidate(client, getOwnerAdminId(), fingerprint);
         expect(submitted.proof_status).toBe('pending_lookup');
+        const pending = await client.query<{ candidate_id: string; payment_status: string }>(
+          `select candidate_id,payment_status from app.list_owner_cbe_bank_submitted_payments(
+            $1::uuid,'pending',25,0)`,
+          [getOwnerAuthUserId()],
+        );
+        expect(pending.rows).toContainEqual({
+          candidate_id: submitted.candidate_id,
+          payment_status: 'pending',
+        });
+        await client.query(
+          `update app.cbe_bank_lookup_jobs set status='held_review'
+           where candidate_id=$1::uuid`,
+          [submitted.candidate_id],
+        );
+        await client.query(
+          `insert into app.cbe_bank_review_holds(candidate_id,reason_code)
+           values($1::uuid,'payment_not_found')`,
+          [submitted.candidate_id],
+        );
+        await client.query(
+          `insert into app.telegram_deposit_outcome_deliveries(
+             bank_candidate_id,notification_stage,private_chat_id,
+             reference_masked,outcome_code,status,lease_token,
+             telegram_message_id,sent_at)
+           select candidate.id,'final',telegram.private_chat_id,
+             candidate.reference_masked,'not_verified','sent',
+             pg_catalog.gen_random_uuid(),1,pg_catalog.clock_timestamp()
+           from app.cbe_bank_deposit_candidates candidate
+           join app.telegram_identities telegram
+             on telegram.customer_identity_id=candidate.origin_identity_id
+           where candidate.id=$1::uuid`,
+          [submitted.candidate_id],
+        );
+        const rejected = await client.query<{ candidate_id: string; payment_status: string }>(
+          `select candidate_id,payment_status from app.list_owner_cbe_bank_submitted_payments(
+            $1::uuid,'rejected',25,0)`,
+          [getOwnerAuthUserId()],
+        );
+        expect(rejected.rows).toContainEqual({
+          candidate_id: submitted.candidate_id,
+          payment_status: 'rejected',
+        });
         await expect(
           client.query(
             `select app.record_owner_cbe_bank_manual_credit(
@@ -484,6 +536,20 @@ export function registerCbeBankLocalSqlTests(
         expect(outside.rows).toEqual([
           { first: 'credited', repeated: 'credited', attempts: '0', job_status: 'cancelled' },
         ]);
+        const approved = await client.query<{
+          candidate_id: string;
+          payment_status: string;
+          status_detail: string;
+        }>(
+          `select candidate_id,payment_status,status_detail
+          from app.list_owner_cbe_bank_submitted_payments($1::uuid,'approved',25,0)`,
+          [getOwnerAuthUserId()],
+        );
+        expect(approved.rows).toContainEqual({
+          candidate_id: first.candidate_id,
+          payment_status: 'approved',
+          status_detail: 'Credited outside FetanAgent; Owner confirmed',
+        });
       } finally {
         await client.query('rollback');
       }
@@ -544,6 +610,15 @@ export function registerCbeBankLocalSqlTests(
         expect(ownerReview.rows).toContainEqual({
           candidate_id: first.candidate_id,
           reason_code: 'old_receiver',
+        });
+        const pending = await client.query<{ candidate_id: string; payment_status: string }>(
+          `select candidate_id,payment_status from app.list_owner_cbe_bank_submitted_payments(
+            $1::uuid,'pending',25,0)`,
+          [getOwnerAuthUserId()],
+        );
+        expect(pending.rows).toContainEqual({
+          candidate_id: first.candidate_id,
+          payment_status: 'pending',
         });
       } finally {
         await client.query('rollback');

@@ -1,0 +1,150 @@
+name: Production CBE Bank route
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Inspect, activate, or stop only the CBE Bank route
+        required: true
+        type: choice
+        options: [status, activate, stop]
+      confirm_production_project_ref:
+        description: Exact production Supabase project ref
+        required: true
+        type: string
+      confirm_deployed_release_sha:
+        description: Exact current production release SHA
+        required: true
+        type: string
+      confirm_droplet_id:
+        description: Exact production Droplet ID
+        required: true
+        type: string
+      confirm_receiver_mask:
+        description: For activation, the reviewed bank receiver mask (***8468)
+        required: true
+        type: string
+      confirm_operation:
+        description: Type STATUS CBE BANK, ACTIVATE CBE BANK, or STOP CBE BANK
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fetanagent-production-runtime
+  cancel-in-progress: false
+
+jobs:
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate the exact production operation
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          PROJECT_REF: ${{ inputs.confirm_production_project_ref }}
+          RELEASE_SHA: ${{ inputs.confirm_deployed_release_sha }}
+          DROPLET_ID: ${{ inputs.confirm_droplet_id }}
+          RECEIVER_MASK: ${{ inputs.confirm_receiver_mask }}
+          OPERATION: ${{ inputs.confirm_operation }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == 'refs/heads/main' ]]
+          [[ "$PROJECT_REF" == 'xzztugbgtulptnbpoelr' ]]
+          [[ "$DROPLET_ID" == '593344964' ]]
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          case "$MODE:$OPERATION" in
+            'status:STATUS CBE BANK'|'activate:ACTIVATE CBE BANK'|'stop:STOP CBE BANK') ;;
+            *) exit 1 ;;
+          esac
+          if [[ "$MODE" == 'activate' ]]; then
+            [[ "$RELEASE_SHA" == "$GITHUB_SHA" ]]
+            [[ "$RECEIVER_MASK" == '***8468' ]]
+          else
+            [[ "$RECEIVER_MASK" == 'not-applicable' ]]
+          fi
+
+      - name: Prepare pinned production connection
+        id: protected
+        shell: bash
+        env:
+          CA_PEM: ${{ secrets.SUPABASE_CA_CERTIFICATE_PEM }}
+          VM_HOST: ${{ secrets.PRODUCTION_VM_HOST }}
+          VM_KNOWN_HOSTS: ${{ secrets.PRODUCTION_VM_KNOWN_HOSTS }}
+          VM_SSH_KEY: ${{ secrets.PRODUCTION_VM_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          protected="$RUNNER_TEMP/cbe-bank-production"
+          install -d -m 0700 "$protected"
+          umask 077
+          [[ -n "$CA_PEM" && -n "$VM_HOST" && -n "$VM_KNOWN_HOSTS" && -n "$VM_SSH_KEY" ]]
+          printf '%s\n' "$CA_PEM" >"$protected/supabase-ca.crt"
+          printf '%s\n' "$VM_KNOWN_HOSTS" >"$protected/known-hosts"
+          printf '%s\n' "$VM_SSH_KEY" >"$protected/deploy-key"
+          chmod 0600 "$protected"/*
+          openssl x509 -in "$protected/supabase-ca.crt" -noout -checkend 0 >/dev/null
+          ssh-keygen -y -f "$protected/deploy-key" >/dev/null
+          ssh-keygen -F "$VM_HOST" -f "$protected/known-hosts" >/dev/null
+          [[ "$VM_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          echo "path=$protected" >>"$GITHUB_OUTPUT"
+          echo "host=$VM_HOST" >>"$GITHUB_OUTPUT"
+
+      - name: Verify the exact healthy production release before activation
+        if: inputs.mode == 'activate'
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.confirm_deployed_release_sha }}
+          VM_HOST: ${{ steps.protected.outputs.host }}
+          PROTECTED: ${{ steps.protected.outputs.path }}
+        run: |
+          set -euo pipefail
+          helper_sha="$(sha256sum infra/operations/fetanagent-production-deploy-helper-v2.sh | cut -d ' ' -f 1)"
+          ssh -F /dev/null -i "$PROTECTED/deploy-key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$PROTECTED/known-hosts" \
+            "fetanagent-admin@$VM_HOST" \
+            "sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 verify '$helper_sha' && sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 status '$RELEASE_SHA'"
+
+      - name: Inspect or change only the bank route
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          RECEIVER_MASK: ${{ inputs.confirm_receiver_mask }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: aws-0-eu-west-1.pooler.supabase.com
+          PGPORT: '6543'
+          PGDATABASE: postgres
+          PGUSER: postgres.xzztugbgtulptnbpoelr
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.protected.outputs.path }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_cbe_bank_route_release
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          [[ -n "$PGPASSWORD" ]]
+          case "$MODE" in
+            activate)
+              psql -X -v expected_receiver_mask="$RECEIVER_MASK" \
+                -v expected_receiver_holder='Bizuayehu Alemayehu Asefa' \
+                --file=infra/sql/production-cbe-bank-route-activate.sql >/dev/null
+              ;;
+            stop)
+              psql -X --file=infra/sql/production-cbe-bank-route-stop.sql >/dev/null
+              ;;
+            status) ;;
+          esac
+          state="$(psql -X -q -A -t -v ON_ERROR_STOP=1 -c \
+            'select enabled from app.cbe_bank_route_control where singleton')"
+          [[ "$state" == 't' || "$state" == 'f' ]]
+          if [[ "$MODE" == 'activate' ]]; then [[ "$state" == 't' ]]; fi
+          if [[ "$MODE" == 'stop' ]]; then [[ "$state" == 'f' ]]; fi
+          echo "CBE Bank route enabled: $state. Existing payment method switches were not changed." >>"$GITHUB_STEP_SUMMARY"

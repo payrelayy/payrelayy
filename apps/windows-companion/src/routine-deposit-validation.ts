@@ -15,7 +15,9 @@ export function isRoutineDepositPolicy(candidate: unknown): candidate is Routine
     policy.mode === 'routine_production' &&
     policy.status === 'active' &&
     policy.version === 1 &&
-    (policy.provider === 'telebirr' || policy.provider === 'receiver_sms') &&
+    (policy.provider === 'telebirr' ||
+      policy.provider === 'receiver_sms' ||
+      policy.provider === 'verified_ledger') &&
     policy.platformCode === 'kemerbet' &&
     policy.currencyCode === 'ETB' &&
     (policy.minimumAmountMinor === 2500 || policy.minimumAmountMinor === 10000) &&
@@ -27,7 +29,9 @@ export function isRoutineDepositPolicy(candidate: unknown): candidate is Routine
     policy.maxConcurrentDeposits === 1 &&
     ((policy.provider === 'telebirr' &&
       policy.amountSource === 'official_receipt_settled_amount') ||
-      (policy.provider === 'receiver_sms' && policy.amountSource === 'receiver_sms_amount'))
+      (policy.provider === 'receiver_sms' && policy.amountSource === 'receiver_sms_amount') ||
+      (policy.provider === 'verified_ledger' &&
+        policy.amountSource === 'authoritative_payment_amount'))
   );
 }
 

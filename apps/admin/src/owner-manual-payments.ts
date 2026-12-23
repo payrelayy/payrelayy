@@ -1,4 +1,6 @@
 import {
+  protectDepositProofReference,
+  unprotectDepositProofReference,
   unprotectReceiverAccountReference,
   type DepositReferenceProtectionSecrets,
   type DepositProofReferenceProvider,
@@ -85,6 +87,25 @@ export interface OwnerReceiverSmsInboxItem {
   readonly status: string;
   readonly caseId: string | null;
   readonly canMarkManuallyCredited: boolean;
+}
+
+export interface OwnerCbeBankReviewCase {
+  readonly candidateId: string;
+  readonly referenceMasked: string;
+  readonly reference?: string;
+  readonly submittedAt: string;
+  readonly playerId: string;
+  readonly reasonCode: string;
+  readonly amountMinor: string | null;
+  readonly paymentAt: string | null;
+  readonly receiverMasked: string | null;
+}
+
+export interface OwnerCbeBankManualCredit {
+  readonly creditId: string;
+  readonly referenceMasked: string;
+  readonly reference?: string;
+  readonly recordedAt: string;
 }
 
 export interface OwnerSystemOverview {
@@ -265,6 +286,152 @@ export class PostgresOwnerManualPayments {
     private readonly database: OwnerManualPaymentDatabase,
     private readonly displaySecrets?: OwnerPaymentDisplaySecrets,
   ) {}
+
+  async recordCbeBankManualCredit(
+    actor: string,
+    request: {
+      readonly requestId: string;
+      readonly reference: string;
+      readonly outsideCreditConfirmed: true;
+    },
+  ): Promise<{
+    readonly creditId: string;
+    readonly status: 'manually_credited';
+    readonly alreadyRecorded: boolean;
+  }> {
+    const reference =
+      typeof request.reference === 'string' ? request.reference.trim().toUpperCase() : '';
+    if (
+      !UUID.test(actor) ||
+      !UUID.test(request.requestId) ||
+      !/^FT[A-Z0-9]{10}$/u.test(reference) ||
+      request.outsideCreditConfirmed !== true
+    )
+      throw new OwnerManualPaymentRejectedError();
+    if (!this.displaySecrets) throw new OwnerManualPaymentUnavailableError();
+    try {
+      const protectedReference = protectDepositProofReference({
+        provider: 'cbe_bank',
+        reference,
+        secrets: this.displaySecrets.proofSecrets,
+      });
+      const result = await this.database.query(
+        `select app.record_owner_cbe_bank_manual_credit(
+          $1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::boolean
+        ) as recorded`,
+        [
+          actor,
+          request.requestId,
+          protectedReference.ciphertext,
+          protectedReference.fingerprint,
+          protectedReference.masked,
+          true,
+        ],
+      );
+      if (result.rows.length !== 1) throw new OwnerManualPaymentUnavailableError();
+      const row = object(object(result.rows[0]).recorded);
+      if (row.status !== 'manually_credited' || typeof row.alreadyRecorded !== 'boolean')
+        throw new OwnerManualPaymentUnavailableError();
+      return {
+        creditId: uuid(row.creditId)!,
+        status: 'manually_credited',
+        alreadyRecorded: row.alreadyRecorded,
+      };
+    } catch (error) {
+      translate(error);
+    }
+  }
+
+  async listCbeBankManualCredits(
+    actor: string,
+    limit = 25,
+  ): Promise<readonly OwnerCbeBankManualCredit[]> {
+    if (!UUID.test(actor) || !Number.isSafeInteger(limit) || limit < 1 || limit > 50)
+      throw new OwnerManualPaymentRejectedError();
+    try {
+      const result = await this.database.query(
+        `select credit_id,reference_ciphertext,reference_fingerprint,
+          reference_masked,recorded_at
+        from app.list_owner_cbe_bank_manual_credits($1::uuid,$2::integer)`,
+        [actor, limit],
+      );
+      if (result.rows.length > limit) throw new OwnerManualPaymentUnavailableError();
+      return result.rows.map((raw) => {
+        const row = object(raw);
+        const referenceMasked = masked(row.reference_masked, MASKED_REFERENCE)!;
+        return {
+          creditId: uuid(row.credit_id)!,
+          referenceMasked,
+          ...(this.displaySecrets
+            ? {
+                reference: unprotectDepositProofReference({
+                  provider: 'cbe_bank',
+                  ciphertext: String(row.reference_ciphertext),
+                  fingerprint: String(row.reference_fingerprint),
+                  masked: referenceMasked,
+                  secrets: this.displaySecrets.proofSecrets,
+                }),
+              }
+            : {}),
+          recordedAt: date(row.recorded_at)!,
+        };
+      });
+    } catch (error) {
+      translate(error);
+    }
+  }
+
+  async listCbeBankReviewCases(
+    actor: string,
+    limit = 25,
+  ): Promise<readonly OwnerCbeBankReviewCase[]> {
+    if (!UUID.test(actor) || !Number.isSafeInteger(limit) || limit < 1 || limit > 50)
+      throw new OwnerManualPaymentRejectedError();
+    try {
+      const result = await this.database.query(
+        `select candidate_id,reference_ciphertext,reference_fingerprint,
+          reference_masked,submitted_at,player_id,reason_code,
+          amount_minor::text as amount_minor,payment_at,receiver_masked
+        from app.list_owner_cbe_bank_review_cases($1::uuid,$2::integer)`,
+        [actor, limit],
+      );
+      if (result.rows.length > limit) throw new OwnerManualPaymentUnavailableError();
+      return result.rows.map((raw) => {
+        const row = object(raw);
+        const referenceMasked = masked(row.reference_masked, MASKED_REFERENCE)!;
+        if (
+          typeof row.player_id !== 'string' ||
+          !PLAYER_ID.test(row.player_id) ||
+          typeof row.reason_code !== 'string' ||
+          !/^[a-z_]{3,40}$/u.test(row.reason_code)
+        )
+          throw new OwnerManualPaymentUnavailableError();
+        return {
+          candidateId: uuid(row.candidate_id)!,
+          referenceMasked,
+          ...(this.displaySecrets
+            ? {
+                reference: unprotectDepositProofReference({
+                  provider: 'cbe_bank',
+                  ciphertext: String(row.reference_ciphertext),
+                  fingerprint: String(row.reference_fingerprint),
+                  masked: referenceMasked,
+                  secrets: this.displaySecrets.proofSecrets,
+                }),
+              }
+            : {}),
+          submittedAt: date(row.submitted_at)!,
+          playerId: row.player_id,
+          reasonCode: row.reason_code,
+          amountMinor: amount(row.amount_minor, true),
+          paymentAt: date(row.payment_at, true),
+          receiverMasked: masked(row.receiver_masked, MASKED_RECEIVER, true),
+        };
+      });
+    } catch (error) {
+      translate(error);
+    }
+  }
 
   async systemOverview(actor: string): Promise<OwnerSystemOverview> {
     if (!UUID.test(actor)) throw new OwnerManualPaymentRejectedError();

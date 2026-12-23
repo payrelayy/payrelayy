@@ -131,6 +131,14 @@ describe('routine production serial deposit worker', () => {
     ).toBe(true);
     expect(isRoutineDepositPolicy({ ...policy, provider: 'receiver_sms' })).toBe(false);
     expect(isRoutineDepositPolicy({ ...policy, amountSource: 'receiver_sms_amount' })).toBe(false);
+    expect(
+      isRoutineDepositPolicy({
+        ...policy,
+        provider: 'verified_ledger',
+        amountSource: 'authoritative_payment_amount',
+      }),
+    ).toBe(true);
+    expect(isRoutineDepositPolicy({ ...policy, provider: 'verified_ledger' })).toBe(false);
     for (const altered of [
       { mode: 'private_pilot' },
       { maximumAmountMinor: 2500 },

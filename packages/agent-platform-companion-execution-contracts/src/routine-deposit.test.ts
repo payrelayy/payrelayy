@@ -396,4 +396,32 @@ describe('routine deposit protocol', () => {
       }),
     ).toBeUndefined();
   });
+
+  it('accepts a signed shared-ledger policy for bank and wallet evidence', () => {
+    const command = leaseCommand();
+    const ledgerPolicy = {
+      ...policy,
+      provider: 'verified_ledger',
+      amountSource: 'authoritative_payment_amount',
+    } as const;
+    const { publicKey, response } = signedLeaseResponse(command, ledgerPolicy);
+    expect(
+      verifySignedRoutineDepositResponse(
+        response,
+        response.signerKeyId,
+        publicKey,
+        command,
+        new Date('2026-10-05T12:00:30.000Z'),
+      ),
+    ).toEqual(response);
+    expect(
+      decodeRoutineDepositResponseBody({
+        ...response.body,
+        result: {
+          ...response.body.result,
+          policy: { ...ledgerPolicy, amountSource: 'receiver_sms_amount' },
+        },
+      }),
+    ).toBeUndefined();
+  });
 });

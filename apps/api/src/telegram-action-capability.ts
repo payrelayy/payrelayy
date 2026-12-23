@@ -29,6 +29,7 @@ export type TelegramActionSemanticConsumer =
   | 'capture_telegram_live_telebirr_proof'
   | 'capture_telegram_routine_telebirr_untrusted_proof'
   | 'capture_telegram_receiver_sms_candidate'
+  | 'capture_telegram_cbe_bank_candidate'
   | 'prepare_telegram_telebirr_destination'
   | 'prepare_telegram_live_telebirr_destination'
   | 'open_live_deposit_intent'
@@ -99,7 +100,8 @@ type DepositProofSemanticInput = {
     | 'capture_telegram_telebirr_shadow_proof'
     | 'capture_telegram_live_telebirr_proof'
     | 'capture_telegram_routine_telebirr_untrusted_proof'
-    | 'capture_telegram_receiver_sms_candidate';
+    | 'capture_telegram_receiver_sms_candidate'
+    | 'capture_telegram_cbe_bank_candidate';
   readonly originInboundEventId: string;
   readonly playerId: string;
   readonly providerCode: DepositProofProviderCode;
@@ -371,8 +373,15 @@ export function createTelegramActionSemanticHmac(input: TelegramActionSemanticHm
     case 'capture_telegram_live_telebirr_proof':
     case 'capture_telegram_routine_telebirr_untrusted_proof':
     case 'capture_telegram_receiver_sms_candidate':
+    case 'capture_telegram_cbe_bank_candidate':
       if (
-        (input.providerCode !== 'cbe_birr' && input.providerCode !== 'telebirr') ||
+        (input.providerCode !== 'cbe_birr' &&
+          input.providerCode !== 'telebirr' &&
+          input.providerCode !== 'cbe_bank') ||
+        (input.consumer === 'capture_telegram_cbe_bank_candidate' &&
+          input.providerCode !== 'cbe_bank') ||
+        (input.consumer !== 'capture_telegram_cbe_bank_candidate' &&
+          input.providerCode === 'cbe_bank') ||
         ((input.consumer === 'capture_telegram_telebirr_shadow_proof' ||
           input.consumer === 'capture_telegram_live_telebirr_proof' ||
           input.consumer === 'capture_telegram_routine_telebirr_untrusted_proof') &&
@@ -409,7 +418,9 @@ export function createTelegramActionSemanticHmac(input: TelegramActionSemanticHm
                 ? 'routine_candidate_no_money'
                 : input.consumer === 'capture_telegram_receiver_sms_candidate'
                   ? 'receiver_sms_candidate'
-                  : 'dry_run',
+                  : input.consumer === 'capture_telegram_cbe_bank_candidate'
+                    ? 'cbe_bank_candidate'
+                    : 'dry_run',
       });
       break;
     default:

@@ -21,6 +21,13 @@ export const OWNER_CONTROL_GROUPS = [
         section: 'receiver-sms-old-title',
       },
       {
+        label: 'CBE Bank manually credited',
+        description: 'Record a never-submitted FT after crediting the customer outside FetanAgent.',
+        effect: 'Reserves one FT',
+        view: 'submitted',
+        section: 'cbe-bank-manual-title',
+      },
+      {
         label: 'TeleBirr payment alerts',
         description: 'Inspect payments that need a closer look before making a decision.',
         effect: 'Review only',
@@ -90,7 +97,7 @@ export const OWNER_CONTROL_GROUPS = [
     controls: [
       {
         label: 'Payment methods',
-        description: 'Check TeleBirr and CBE Birr and turn either method on or off.',
+        description: 'Check TeleBirr, CBE Birr, and CBE Bank and control each method.',
         effect: 'Affects new deposits',
         view: 'methods',
         section: 'payment-methods-title',
@@ -454,6 +461,32 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
           <p class="request-meta" id="receiver-sms-old-status" role="status" aria-live="polite">Sign in to load submitted payments.</p>
           <div class="request-list" id="receiver-sms-old-list"></div>
           <button class="secondary transactions-more" id="manual-payment-more" type="button" hidden>Show older cases</button>
+          <div class="panel-heading">
+            <h3>CBE Bank receipts for Owner review</h3>
+            <button class="secondary" id="cbe-bank-review-refresh" type="button">Refresh</button>
+          </div>
+          <p class="receipt-label">These receipts remain uncredited by FetanAgent. Check the bank receipt and KemerBet history before any manual decision.</p>
+          <p class="request-meta" id="cbe-bank-review-status" role="status" aria-live="polite">Sign in to load CBE Bank reviews.</p>
+          <div class="request-list" id="cbe-bank-review-list"></div>
+        </section>
+        <section class="review-section" aria-labelledby="cbe-bank-manual-title">
+          <div class="panel-heading">
+            <div>
+              <p class="status-ok">Outside credit record</p>
+              <h2 id="cbe-bank-manual-title">CBE Bank · Manually credited</h2>
+            </div>
+            <button class="secondary" id="cbe-bank-manual-refresh" type="button">Refresh</button>
+          </div>
+          <p class="receipt-label">Enter only the FT after you have already completed the outside credit. The FT must never have been submitted to the bot. Recording it permanently blocks automatic reuse; no customer message is sent.</p>
+          <form id="cbe-bank-manual-form" autocomplete="off">
+            <label for="cbe-bank-manual-reference">CBE Bank transaction ID</label>
+            <input id="cbe-bank-manual-reference" name="reference" type="text"
+              pattern="[Ff][Tt][A-Za-z0-9]{10}" minlength="12" maxlength="12"
+              placeholder="FT…" autocomplete="off" required />
+            <button id="cbe-bank-manual-submit" type="submit">Mark manually credited</button>
+          </form>
+          <p class="request-meta" id="cbe-bank-manual-status" role="status" aria-live="polite">Sign in to load manual CBE Bank credits.</p>
+          <div class="request-list" id="cbe-bank-manual-list"></div>
         </section>
         <section class="review-section" aria-labelledby="receiver-sms-inbox-title">
           <div class="panel-heading">
@@ -692,11 +725,11 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
           <div class="panel-heading">
             <div>
               <p class="status-ok">Your payment methods</p>
-              <h2 id="payment-methods-title">TeleBirr and CBE Birr</h2>
+              <h2 id="payment-methods-title">Payment methods</h2>
             </div>
             <button class="secondary" id="payment-methods-refresh" type="button">Refresh</button>
           </div>
-          <p class="receipt-label">Pause new deposits for both methods here. Payments already submitted continue through normal processing. Turning on enables both methods when they are ready. Individual method controls below remain available.</p>
+          <p class="receipt-label">Pause new deposits here. Payments already submitted continue through normal processing. TeleBirr and CBE Birr can resume together when ready; CBE Bank has its own method control below.</p>
           <div class="request-card" id="deposit-availability-card">
             <h3>Accept deposits</h3>
             <p id="deposit-availability-status" role="status" aria-live="polite">Sign in to check.</p>
@@ -715,14 +748,15 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
           </div>
           <p class="receipt-label">Choose a method, enter its official receiving name and number, then save. Previous payment records stay intact. The full number remains visible to the signed-in Owner in receiving-account history.</p>
           <p class="receipt-label">
-            A receiver change pauses that method until its checks pass. The other method stays as it is.
-            Resolve any in-progress credit first; earlier payments and SMS remain available for review.
+            A receiver change pauses that method until its checks pass. Other methods stay as they are.
+            Resolve any in-progress credit first; earlier payment records remain available for review.
           </p>
           <form id="receiver-form" autocomplete="off">
             <label for="receiver-provider">Provider</label>
             <select id="receiver-provider" name="providerCode" required>
               <option value="telebirr">TeleBirr</option>
               <option value="cbe_birr">CBE Birr</option>
+              <option value="cbe_bank">CBE Bank</option>
             </select>
             <label for="receiver-holder-name">Official receiver full name</label>
             <input id="receiver-holder-name" name="accountHolderName" type="text"
@@ -740,9 +774,7 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             </select>
             <label class="confirmation-row" for="receiver-confirmation">
               <input id="receiver-confirmation" name="confirmation" type="checkbox" required />
-              I checked the official receiver name and complete number. If the number changed,
-              I confirmed the existing verifier phone now receives this account's payment SMS
-              and no longer receives payment SMS for the previous account.
+              <span id="receiver-confirmation-text">I checked the official receiver name and complete number. If the number changed, I confirmed the existing verifier phone now receives this account's payment SMS and no longer receives payment SMS for the previous account.</span>
             </label>
             <button id="receiver-submit-button" type="submit">Save receiving details</button>
           </form>
@@ -1445,11 +1477,11 @@ const ownerViews = {
   submitted: {
     title: 'Submitted payments',
     description: 'Review customer submissions, copy the Player ID, and see pending, approved, and rejected outcomes.',
-    sections: ['receiver-sms-old-title', 'telebirr-fast-alert-title'],
+    sections: ['receiver-sms-old-title', 'cbe-bank-manual-title', 'telebirr-fast-alert-title'],
   },
   methods: {
     title: 'Payment methods',
-    description: 'Check each receiver and turn TeleBirr or CBE Birr on or off.',
+    description: 'Check each receiver and control TeleBirr, CBE Birr, and CBE Bank deposits.',
     sections: ['payment-methods-title', 'receiver-title'],
   },
   players: {
@@ -1525,6 +1557,8 @@ function showOwnerView(view, focusHeading = false) {
   if (selectedView === 'home' && focusHeading && accessToken) void loadBusinessMetrics();
   if (selectedView === 'users' && accessToken) void loadOwnerUsers(true);
   if (selectedView === 'referrals' && accessToken) void loadOwnerReferrals();
+  if (selectedView === 'submitted' && focusHeading && accessToken)
+    void loadCbeBankManualCredits();
   if (selectedView === 'system' && accessToken) void loadKemerbetSignin();
 }
 for (const view of Object.keys(ownerViews)) {
@@ -1616,6 +1650,15 @@ const receiverSmsOldList = document.querySelector('#receiver-sms-old-list');
 const receiverSmsOldRefresh = document.querySelector('#receiver-sms-old-refresh');
 const manualPaymentStatusFilter = document.querySelector('#manual-payment-status-filter');
 const manualPaymentMore = document.querySelector('#manual-payment-more');
+const cbeBankReviewRefresh = document.querySelector('#cbe-bank-review-refresh');
+const cbeBankReviewStatus = document.querySelector('#cbe-bank-review-status');
+const cbeBankReviewList = document.querySelector('#cbe-bank-review-list');
+const cbeBankManualForm = document.querySelector('#cbe-bank-manual-form');
+const cbeBankManualSubmit = document.querySelector('#cbe-bank-manual-submit');
+const cbeBankManualRefresh = document.querySelector('#cbe-bank-manual-refresh');
+const cbeBankManualStatus = document.querySelector('#cbe-bank-manual-status');
+const cbeBankManualList = document.querySelector('#cbe-bank-manual-list');
+let cbeBankManualBusy = false;
 const receiverSmsInboxRefresh = document.querySelector('#receiver-sms-inbox-refresh');
 const receiverSmsInboxFilters = document.querySelector('#receiver-sms-inbox-filters');
 const receiverSmsInboxProviderFilter = document.querySelector('#receiver-sms-inbox-provider-filter');
@@ -1693,6 +1736,7 @@ const receiverRefreshButton = document.querySelector('#receiver-refresh-button')
 const receiverAccountReference = document.querySelector('#receiver-account-reference');
 const receiverAccountReferenceLabel = document.querySelector('#receiver-account-reference-label');
 const receiverConfirmation = document.querySelector('#receiver-confirmation');
+const receiverConfirmationText = document.querySelector('#receiver-confirmation-text');
 const cbeUpgradeForm = document.querySelector('#cbe-upgrade-form');
 const cbeUpgradePhone = document.querySelector('#cbe-upgrade-phone');
 const cbeUpgradeConfirmation = document.querySelector('#cbe-upgrade-confirmation');
@@ -4419,6 +4463,12 @@ function signOut(message = 'Signed out.') {
   systemOverviewStatus.textContent = 'Sign in to load system status.';
   manualPaymentMore.hidden = true;
   manualReceiverAccounts = [];
+  cbeBankManualBusy = false;
+  cbeBankManualSubmit.disabled = false;
+  cbeBankManualRefresh.disabled = false;
+  cbeBankManualForm.reset();
+  cbeBankManualList.replaceChildren();
+  cbeBankManualStatus.textContent = 'Sign in to load manual CBE Bank credits.';
   showOwnerView('home');
   ownerPanel.hidden = true;
   loginPanel.hidden = false;
@@ -4788,7 +4838,8 @@ function validReceiver(value) {
   if (!value || typeof value !== 'object') return undefined;
   const providerCode = value.providerCode;
   const expectedDisplay = providerCode === 'cbe_birr' ? 'CBE Birr' :
-    providerCode === 'telebirr' ? 'TeleBirr' : undefined;
+    providerCode === 'telebirr' ? 'TeleBirr' :
+    providerCode === 'cbe_bank' ? 'CBE Bank' : undefined;
   const currentMask = typeof value.accountReferenceMasked === 'string' &&
     /^\\*{3}[0-9]{4}$/.test(value.accountReferenceMasked);
   const retiredLegacyMask = typeof value.accountReferenceMasked === 'string' &&
@@ -4807,6 +4858,8 @@ function validReceiver(value) {
           !(providerCode === 'cbe_birr'
             ? /^251[0-9]{9}$/.test(value.accountReference) ||
               (value.receiverStatus === 'inactive' && /^[0-9]{9}$/.test(value.accountReference))
+            : providerCode === 'cbe_bank'
+              ? /^1000[0-9]{9}$/.test(value.accountReference)
             : /^[0-9]{9,24}$/.test(value.accountReference)) ||
           !value.accountReference.endsWith(value.accountReferenceMasked.slice(-4)))) ||
       (value.receiverStatus !== 'active' && value.receiverStatus !== 'inactive') ||
@@ -4900,7 +4953,7 @@ const paymentMethodReadinessText = Object.freeze({
 
 function validPaymentMethod(value) {
   if (!value || typeof value !== 'object' ||
-    !['telebirr','cbe_birr'].includes(value.providerCode) ||
+    !['telebirr','cbe_birr','cbe_bank'].includes(value.providerCode) ||
     typeof value.ownerEnabled !== 'boolean' ||
     !Object.hasOwn(paymentMethodReadinessText, value.readiness) ||
     (value.receiverName !== null && typeof value.receiverName !== 'string') ||
@@ -4910,6 +4963,8 @@ function validPaymentMethod(value) {
       (typeof value.receiverReference !== 'string' ||
         !(value.providerCode === 'cbe_birr'
           ? /^251[0-9]{9}$/.test(value.receiverReference)
+          : value.providerCode === 'cbe_bank'
+            ? /^1000[0-9]{9}$/.test(value.receiverReference)
           : /^[0-9]{9,24}$/.test(value.receiverReference)) ||
         !value.receiverReference.endsWith(value.receiverMasked?.slice(-4) || ''))) ||
     !Number.isSafeInteger(value.pendingJobs) || value.pendingJobs < 0 ||
@@ -4950,7 +5005,7 @@ function validPublicDepositCatalog(value) {
         typeof method.displayName !== 'string' || !method.displayName.trim() ||
         method.displayName.length > 80 || typeof method.accepting !== 'boolean' ||
         typeof method.implemented !== 'boolean' || seenMethods.has(method.code) ||
-        (!['telebirr', 'cbe_birr'].includes(method.code) &&
+        (!['telebirr', 'cbe_birr', 'cbe_bank'].includes(method.code) &&
           (method.implemented || method.accepting)) ||
         (method.accepting && (!method.implemented || !kemerbetAvailable)))
       return undefined;
@@ -4997,7 +5052,8 @@ function renderDepositAvailability(value, methods, catalog) {
     : unavailable.length === 0
       ? 'On — ' + methods.map((method) =>
           catalog?.methods.find((entry) => entry.code === method.providerCode)?.displayName ||
-          (method.providerCode === 'cbe_birr' ? 'CBE Birr' : 'TeleBirr')).join(' and ') +
+          (method.providerCode === 'cbe_birr' ? 'CBE Birr' :
+            method.providerCode === 'cbe_bank' ? 'CBE Bank' : 'TeleBirr')).join(' and ') +
           ' accept new deposits.'
       : 'On — ' + unavailable.length + ' method(s) unavailable. Check the details below.';
   depositAvailabilityToggle.textContent = value.enabled ? 'Pause all deposits' : 'Turn on deposits';
@@ -5011,7 +5067,8 @@ function renderPaymentMethods(methods, catalog) {
     card.className = 'request-card payment-method-card';
     const title = document.createElement('h3');
     const label = catalog?.methods.find((entry) => entry.code === method.providerCode)
-      ?.displayName || (method.providerCode === 'cbe_birr' ? 'CBE Birr' : 'TeleBirr');
+      ?.displayName || (method.providerCode === 'cbe_birr' ? 'CBE Birr' :
+        method.providerCode === 'cbe_bank' ? 'CBE Bank' : 'TeleBirr');
     title.textContent = label;
     const status = document.createElement('p');
     const registryReady = catalogMethodReady(catalog, method.providerCode);
@@ -5074,13 +5131,16 @@ async function loadPaymentMethods() {
     const [payload, availabilityPayload] = await Promise.all([
       response.json(), availabilityResponse.json(),
     ]);
-    if (!payload || !Array.isArray(payload.methods) || payload.methods.length !== 2)
+    if (!payload || !Array.isArray(payload.methods) ||
+        payload.methods.length < 2 || payload.methods.length > 3)
       throw new Error('payment_methods');
     if (!availabilityPayload || !validDepositAvailability(availabilityPayload.availability))
       throw new Error('deposit_availability');
     const methods = payload.methods.map(validPaymentMethod);
     if (methods.some((method) => !method) ||
-      new Set(methods.map((method) => method.providerCode)).size !== 2)
+      new Set(methods.map((method) => method.providerCode)).size !== methods.length ||
+      !methods.some((method) => method.providerCode === 'telebirr') ||
+      !methods.some((method) => method.providerCode === 'cbe_birr'))
       throw new Error('payment_methods');
     renderDepositAvailability(availabilityPayload.availability, methods, catalog);
     renderPaymentMethods(methods, catalog);
@@ -5134,7 +5194,8 @@ async function setDepositAvailability() {
 }
 
 async function setPaymentMethod(method, enabled) {
-  const label = method.providerCode === 'cbe_birr' ? 'CBE Birr' : 'TeleBirr';
+  const label = method.providerCode === 'cbe_birr' ? 'CBE Birr' :
+    method.providerCode === 'cbe_bank' ? 'CBE Bank' : 'TeleBirr';
   const message = enabled
     ? 'Turn on ' + label + '? The current receiver and payment checks must pass.'
     : 'Turn off ' + label + ' now? New deposits and automatic Player credits will stop. Already-finalized credit steps may still finish and need review.';
@@ -5157,9 +5218,10 @@ async function setPaymentMethod(method, enabled) {
     });
     if (!response.ok) throw new Error('payment_methods');
     const payload = await response.json();
-    if (!payload || !Array.isArray(payload.methods) || payload.methods.length !== 2 ||
+    if (!payload || !Array.isArray(payload.methods) ||
+      payload.methods.length < 2 || payload.methods.length > 3 ||
       payload.methods.map(validPaymentMethod).some((entry) => !entry) ||
-      new Set(payload.methods.map((entry) => entry.providerCode)).size !== 2)
+      new Set(payload.methods.map((entry) => entry.providerCode)).size !== payload.methods.length)
       throw new Error('payment_methods');
     renderPaymentMethods(payload.methods);
     paymentMethodsFeedback.textContent = label + (enabled ? ' is on.' : ' is off. Existing SMS and review cases remain visible.');
@@ -5222,15 +5284,21 @@ function receiverMutationHeaders(requestId) {
 
 function updateReceiverAccountReferenceFormat() {
   const cbeBirr = receiverForm.elements.providerCode.value === 'cbe_birr';
+  const cbeBank = receiverForm.elements.providerCode.value === 'cbe_bank';
   receiverForm.elements.rotationReason.value = loadedReceiverHistory.some((receiver) =>
     receiver.providerCode === receiverForm.elements.providerCode.value &&
     receiver.receiverStatus === 'active') ? 'account_rotation' : 'initial_configuration';
   receiverAccountReferenceLabel.textContent = cbeBirr
     ? 'CBE Birr receiving phone (251 + nine digits)'
-    : 'TeleBirr receiving number (digits only)';
-  receiverAccountReference.pattern = cbeBirr ? '251[0-9]{9}' : '[0-9]{9,24}';
-  receiverAccountReference.minLength = cbeBirr ? 12 : 9;
-  receiverAccountReference.maxLength = cbeBirr ? 12 : 24;
+    : cbeBank ? 'CBE Bank receiving account (13 digits beginning 1000)'
+      : 'TeleBirr receiving number (digits only)';
+  receiverConfirmationText.textContent = cbeBank
+    ? 'I checked the official CBE Bank receiver name and full account number. I understand that payments to the previous account will be held for Owner review.'
+    : 'I checked the official receiver name and complete number. If the number changed, I confirmed the existing verifier phone now receives this account’s payment SMS and no longer receives payment SMS for the previous account.';
+  receiverAccountReference.pattern = cbeBirr ? '251[0-9]{9}' :
+    cbeBank ? '1000[0-9]{9}' : '[0-9]{9,24}';
+  receiverAccountReference.minLength = cbeBirr || cbeBank ? (cbeBirr ? 12 : 13) : 9;
+  receiverAccountReference.maxLength = cbeBirr || cbeBank ? (cbeBirr ? 12 : 13) : 24;
   receiverAccountReference.value = '';
   receiverConfirmation.checked = false;
 }
@@ -5249,15 +5317,19 @@ async function rotateReceiver() {
     ? 'account_rotation' : 'initial_configuration';
   const validReference = providerCode === 'cbe_birr'
     ? /^251[0-9]{9}$/.test(accountReference)
-    : providerCode === 'telebirr' && /^[0-9]{9,24}$/.test(accountReference);
+    : providerCode === 'cbe_bank' ? /^1000[0-9]{9}$/.test(accountReference)
+      : providerCode === 'telebirr' && /^[0-9]{9,24}$/.test(accountReference);
   if (!receiverConfirmation.checked || !validReference) {
     setReceiverFeedback(providerCode === 'cbe_birr'
       ? 'Enter the full CBE Birr receiving phone: 251 followed by nine digits.'
+      : providerCode === 'cbe_bank'
+        ? 'Enter the full 13-digit CBE Bank receiving account beginning 1000.'
       : 'Check the TeleBirr receiving number and confirmation.');
     return;
   }
   if (!window.confirm(
-    'Create a new active ' + (providerCode === 'cbe_birr' ? 'CBE Birr' : 'TeleBirr') +
+    'Create a new active ' + (providerCode === 'cbe_birr' ? 'CBE Birr' :
+      providerCode === 'cbe_bank' ? 'CBE Bank' : 'TeleBirr') +
     ' receiver revision for ' + accountHolderName + ' ending ' + accountReference.slice(-4) +
     '? The previous active revision will be retired and cannot be reactivated.',
   )) return;
@@ -7698,6 +7770,145 @@ async function loadManualPaymentCases(reset) {
   }
 }
 
+async function loadCbeBankReviews() {
+  if (!accessToken) return;
+  const generation = ownerAuthGeneration;
+  cbeBankReviewRefresh.disabled = true;
+  cbeBankReviewStatus.textContent = 'Loading CBE Bank reviews…';
+  try {
+    const response = await ownerRequest('/v1/owner/cbe-bank-reviews?limit=25', {
+      method: 'GET', headers: {},
+    });
+    if (!response.ok) throw new Error('cbe_bank_reviews');
+    const payload = await response.json();
+    if (!payload || !Array.isArray(payload.reviews) || payload.reviews.length > 25 ||
+        !payload.reviews.every((item) => item && typeof item === 'object' &&
+          typeof item.candidateId === 'string' &&
+          typeof item.referenceMasked === 'string' &&
+          (item.reference === undefined || /^FT[A-Z0-9]{10}$/.test(item.reference)) &&
+          typeof item.playerId === 'string' &&
+          typeof item.reasonCode === 'string' &&
+          Number.isFinite(Date.parse(item.submittedAt)) &&
+          (item.amountMinor === null || /^[1-9][0-9]*$/.test(item.amountMinor)) &&
+          (item.paymentAt === null || Number.isFinite(Date.parse(item.paymentAt))) &&
+          (item.receiverMasked === null || /^[*]{3}[0-9]{4}$/.test(item.receiverMasked))))
+      throw new Error('cbe_bank_reviews');
+    if (generation !== ownerAuthGeneration || !accessToken) return;
+    cbeBankReviewList.replaceChildren();
+    for (const item of payload.reviews) {
+      const card = document.createElement('div');
+      card.className = 'request-card';
+      const title = document.createElement('h3');
+      title.textContent = 'CBE Bank · ' + (item.reference || item.referenceMasked);
+      const details = document.createElement('p');
+      details.className = 'request-meta';
+      details.textContent = 'Player ID: ' + item.playerId +
+        ' · Submitted: ' + new Date(item.submittedAt).toLocaleString() +
+        ' · Review reason: ' + item.reasonCode.replaceAll('_',' ') +
+        (item.amountMinor ? ' · Amount: ' + minorEtb(item.amountMinor) + ' ETB' : '') +
+        (item.paymentAt ? ' · Payment: ' + new Date(item.paymentAt).toLocaleString() : '') +
+        (item.receiverMasked ? ' · Receiver: ' + item.receiverMasked : '');
+      card.append(title,details);
+      cbeBankReviewList.append(card);
+    }
+    cbeBankReviewStatus.textContent = payload.reviews.length
+      ? 'Showing ' + payload.reviews.length + ' CBE Bank review(s).'
+      : 'No CBE Bank receipts need review.';
+  } catch (error) {
+    if (generation === ownerAuthGeneration && !isSignedOutError(error))
+      cbeBankReviewStatus.textContent = 'CBE Bank reviews are unavailable. Refresh to try again.';
+  } finally {
+    if (generation === ownerAuthGeneration) cbeBankReviewRefresh.disabled = false;
+  }
+}
+
+async function loadCbeBankManualCredits() {
+  if (!accessToken) return;
+  const generation = ownerAuthGeneration;
+  cbeBankManualRefresh.disabled = true;
+  cbeBankManualStatus.textContent = 'Loading manual CBE Bank credits…';
+  try {
+    const response = await ownerRequest('/v1/owner/cbe-bank-manual-credits?limit=25', {
+      method: 'GET', headers: {},
+    });
+    if (!response.ok) throw new Error('cbe_bank_manual_credits');
+    const payload = await response.json();
+    if (!payload || !Array.isArray(payload.credits) || payload.credits.length > 25 ||
+        !payload.credits.every((item) => item && typeof item === 'object' &&
+          typeof item.creditId === 'string' &&
+          /^\\*{3}[A-Z0-9]{4}$/.test(item.referenceMasked) &&
+          (item.reference === undefined || /^FT[A-Z0-9]{10}$/.test(item.reference)) &&
+          Number.isFinite(Date.parse(item.recordedAt))))
+      throw new Error('cbe_bank_manual_credits');
+    if (generation !== ownerAuthGeneration || !accessToken) return;
+    cbeBankManualList.replaceChildren();
+    for (const item of payload.credits) {
+      const card = document.createElement('div');
+      card.className = 'request-card';
+      const title = document.createElement('h3');
+      title.textContent = 'CBE Bank · ' + (item.reference || item.referenceMasked);
+      const details = document.createElement('p');
+      details.className = 'request-meta';
+      details.textContent = 'Manually credited outside FetanAgent · Recorded: ' +
+        new Date(item.recordedAt).toLocaleString();
+      card.append(title,details);
+      cbeBankManualList.append(card);
+    }
+    cbeBankManualStatus.textContent = payload.credits.length
+      ? 'Showing ' + payload.credits.length + ' manual CBE Bank credit(s).'
+      : 'No CBE Bank credits have been recorded manually.';
+  } catch (error) {
+    if (generation === ownerAuthGeneration && !isSignedOutError(error))
+      cbeBankManualStatus.textContent = 'Manual CBE Bank credits are unavailable. Refresh to try again.';
+  } finally {
+    if (generation === ownerAuthGeneration) cbeBankManualRefresh.disabled = false;
+  }
+}
+
+async function submitCbeBankManualCredit(event) {
+  event.preventDefault();
+  if (!accessToken || cbeBankManualBusy) return;
+  const reference = cbeBankManualForm.elements.reference.value.trim().toUpperCase();
+  if (!/^FT[A-Z0-9]{10}$/.test(reference)) {
+    setNotice('Enter a valid 12-character CBE Bank FT transaction ID.');
+    return;
+  }
+  const message = 'Confirm you have already credited the payment for FT ' + reference +
+    ' outside FetanAgent? Only a never-submitted FT can be marked. This permanently blocks automatic reuse. No bot message will be sent.';
+  if (!window.confirm(message)) return;
+  const generation = ownerAuthGeneration;
+  cbeBankManualBusy = true;
+  cbeBankManualSubmit.disabled = true;
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/cbe-bank-manual-credits', {
+      method: 'POST', headers: manualPaymentHeaders(requestId),
+      body: JSON.stringify({ requestId, reference, outsideCreditConfirmed: true }),
+    });
+    if (generation !== ownerAuthGeneration || !accessToken) return;
+    if (response.status === 409) {
+      setNotice('This FT was already submitted or recorded. Check its existing status before any action.');
+      return;
+    }
+    if (!response.ok) throw new Error('cbe_bank_manual_credit');
+    const payload = await response.json();
+    if (generation !== ownerAuthGeneration || !accessToken) return;
+    if (!payload?.recorded || payload.recorded.status !== 'manually_credited')
+      throw new Error('cbe_bank_manual_credit');
+    cbeBankManualForm.reset();
+    setNotice('CBE Bank manual credit recorded. This FT cannot be credited again.');
+  } catch (error) {
+    if (generation === ownerAuthGeneration && !isSignedOutError(error))
+      setNotice('The record could not be confirmed. Refresh the list before trying again.');
+  } finally {
+    if (generation === ownerAuthGeneration) {
+      cbeBankManualBusy = false;
+      if (accessToken) await loadCbeBankManualCredits();
+      if (generation === ownerAuthGeneration) cbeBankManualSubmit.disabled = false;
+    }
+  }
+}
+
 function validSmsInboxPayment(value) {
   return value && typeof value === 'object' &&
     typeof value.paymentEventId === 'string' && value.paymentEventId.length === 36 &&
@@ -8553,6 +8764,9 @@ async function loadReceiverSmsInbox(reset) {
 }
 
 receiverSmsOldRefresh.addEventListener('click', () => void loadManualPaymentCases(true));
+cbeBankReviewRefresh.addEventListener('click', () => void loadCbeBankReviews());
+cbeBankManualRefresh.addEventListener('click', () => void loadCbeBankManualCredits());
+cbeBankManualForm.addEventListener('submit', (event) => void submitCbeBankManualCredit(event));
 manualPaymentStatusFilter.addEventListener('change', () => void loadManualPaymentCases(true));
 manualPaymentMore.addEventListener('click', () => void loadManualPaymentCases(false));
 receiverSmsInboxRefresh.addEventListener('click', () => void loadReceiverSmsInbox(true));
@@ -9419,6 +9633,8 @@ async function loadOwnerPlayerQueues() {
       loadReceiverChangeReviews(),
       loadTelebirrFastAlerts(),
       loadManualPaymentCases(true),
+      loadCbeBankReviews(),
+      loadCbeBankManualCredits(),
       loadCurrentPilot(),
       loadExecutionReadiness(),
       loadExecutionApprovals(),

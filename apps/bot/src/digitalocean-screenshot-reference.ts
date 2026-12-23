@@ -1,9 +1,9 @@
-/** Extracts a candidate reference only. The signed receiver SMS remains payment authority. */
+/** Extracts a candidate reference only. The payment source remains authoritative. */
 export const DIGITALOCEAN_SCREENSHOT_MODEL = 'glm-5.3-flash';
 export const DIGITALOCEAN_BACKUP_SCREENSHOT_MODEL = 'nemotron-3.5-super-vl';
 const DIGITALOCEAN_INFERENCE_URL = 'https://inference.do-ai.run/v1/chat/completions';
 const MAX_RESPONSE_BYTES = 16 * 1024;
-const REFERENCE = /^(?=[A-Za-z0-9]{10,11}$)(?=.*[0-9])[A-Za-z0-9]+$/u;
+const REFERENCE = /^(?:(?=.*[0-9])[A-Z0-9]{10,11}|FT[A-Z0-9]{10})$/u;
 
 export type ScreenshotReferenceResult =
   | {
@@ -74,7 +74,7 @@ export async function readDigitalOceanScreenshotReference(
             content: [
               {
                 type: 'text',
-                text: 'Read the transaction reference in this TeleBirr or CBE Birr payment screenshot. Return only the exact 10 or 11 alphanumeric characters, with no punctuation or explanation. If any character is unclear, or there is more than one possible reference, return UNREADABLE. Do not guess or use amounts, phone numbers, dates, or account numbers.',
+                text: 'Read the transaction reference in this TeleBirr, CBE Birr, or CBE Bank payment screenshot. Return only the exact reference: 10 or 11 alphanumeric characters for the wallet methods, or a 12-character CBE Bank reference beginning FT. Use no punctuation or explanation. If any character is unclear, or there is more than one possible reference, return UNREADABLE. Do not guess or use amounts, phone numbers, dates, or account numbers.',
               },
               {
                 type: 'image_url',
@@ -103,9 +103,9 @@ export async function readDigitalOceanScreenshotReference(
     if (choice?.finish_reason !== 'stop') return { kind: 'unreadable', inputTokens, outputTokens };
     const content = choice.message?.content;
     if (typeof content !== 'string') return { kind: 'unreadable', inputTokens, outputTokens };
-    const candidate = content.trim();
+    const candidate = content.trim().toUpperCase();
     if (!REFERENCE.test(candidate)) return { kind: 'unreadable', inputTokens, outputTokens };
-    return { kind: 'candidate', reference: candidate.toUpperCase(), inputTokens, outputTokens };
+    return { kind: 'candidate', reference: candidate, inputTokens, outputTokens };
   } catch {
     // API error bodies and customer image contents must never enter application logs.
     return { kind: 'unavailable' };

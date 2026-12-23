@@ -13,6 +13,7 @@ import {
   protectDepositProofReference,
   fingerprintDepositProofReference,
   protectReceiverAccountReference,
+  unprotectDepositProofReference,
   unprotectReceiverAccountReference,
   type DepositProofReferenceProvider,
 } from './index.js';
@@ -161,6 +162,37 @@ function decryptProviderCiphertextForTest(
 }
 
 describe('provider-aware deposit proof-reference protection', () => {
+  it('opens a CBE Bank candidate only with its exact provider, mask, fingerprint and keys', () => {
+    const protectedReference = protectDepositProofReference({
+      provider: 'cbe_bank',
+      reference: 'FT26001ABCDEF',
+      secrets,
+    });
+    const input = {
+      ciphertext: protectedReference.ciphertext,
+      fingerprint: protectedReference.fingerprint,
+      masked: protectedReference.masked,
+      provider: protectedReference.provider,
+      secrets,
+    };
+    expect(unprotectDepositProofReference(input)).toBe('FT26001ABCDEF');
+    expect(() => unprotectDepositProofReference({ ...input, provider: 'cbe_birr' })).toThrow(
+      DepositReferenceProtectionError,
+    );
+    expect(() => unprotectDepositProofReference({ ...input, masked: '***9999' })).toThrow(
+      DepositReferenceProtectionError,
+    );
+    expect(() => unprotectDepositProofReference({ ...input, fingerprint: '0'.repeat(64) })).toThrow(
+      DepositReferenceProtectionError,
+    );
+    expect(() =>
+      unprotectDepositProofReference({
+        ...input,
+        secrets: { ...secrets, encryptionSecret: 'c'.repeat(64) },
+      }),
+    ).toThrow(DepositReferenceProtectionError);
+  });
+
   it('matches the existing blind index for both SMS providers without ciphertext', () => {
     for (const provider of ['telebirr', 'cbe_birr'] as const) {
       const expected = protectDepositProofReference({

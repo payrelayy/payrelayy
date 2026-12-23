@@ -1,0 +1,157 @@
+import type { ApiConfig } from '@fetanagent/config/api';
+import { describe, expect, it } from 'vitest';
+
+import {
+  CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL,
+  captureTelegramCbeBankCandidate,
+} from './telegram-cbe-bank-candidate-intake.js';
+
+const inboundId = '11111111-1111-4111-8111-111111111111';
+const candidateId = '22222222-2222-4222-8222-222222222222';
+const action = {
+  version: 1,
+  kind: 'deposit_proof_command',
+  updateId: '100',
+  telegramUserId: '200',
+  privateChatId: '200',
+  preferredLocale: 'en',
+  providerCode: 'cbe_bank',
+  playerId: 'PLAYER-DEMO-42',
+  transactionReference: 'FT26001ABCDE',
+} as const;
+const config = {
+  financialActionsMode: 'live',
+  telegramActionCapability: { enabled: true, semanticHmacSecret: '3'.repeat(64) },
+  telegramPlayerActionRuntime: {
+    enabled: true,
+    receiverSmsCandidateProductionEnabled: true,
+    cbeBankCandidateEnabled: true,
+    deploymentTarget: 'production',
+    depositProofReferenceProfileVersion: 2,
+    depositProofReferenceEncryptionMasterSecret: '1'.repeat(64),
+    depositProofReferenceFingerprintMasterSecret: '2'.repeat(64),
+  },
+} as unknown as ApiConfig;
+
+describe('Telegram CBE Bank candidate intake', () => {
+  it('stores a protected FT candidate without raw reference or payment facts', async () => {
+    const calls: Array<{ query: string; values: readonly unknown[] }> = [];
+    const result = await captureTelegramCbeBankCandidate(
+      {
+        async query(query, values) {
+          calls.push({ query, values });
+          return {
+            rows: [
+              {
+                candidate_id: candidateId,
+                proof_status: 'pending_lookup',
+                submitted_at: new Date(),
+                request_replayed: false,
+                duplicate_state: 'none',
+              },
+            ],
+          };
+        },
+      },
+      inboundId,
+      action,
+      config,
+    );
+    expect(result).toEqual({
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'pending_lookup',
+    });
+    expect(calls[0]?.query).toBe(CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL);
+    expect(JSON.stringify(calls)).not.toContain(action.transactionReference);
+    expect(calls[0]?.values).toHaveLength(8);
+  });
+
+  it('passes bounded duplicate states to the bot without exposing the FT', async () => {
+    for (const duplicateState of [
+      'credited',
+      'same_account_pending',
+      'other_account_pending',
+      'closed',
+      'recorded_elsewhere',
+    ] as const) {
+      const result = await captureTelegramCbeBankCandidate(
+        {
+          async query() {
+            return {
+              rows: [
+                {
+                  candidate_id: candidateId,
+                  proof_status: 'already_used',
+                  submitted_at: new Date(),
+                  request_replayed: false,
+                  duplicate_state: duplicateState,
+                },
+              ],
+            };
+          },
+        },
+        inboundId,
+        action,
+        config,
+      );
+      expect(result).toMatchObject({
+        outcome: 'cbe_bank_candidate_received',
+        duplicateState,
+      });
+      expect(JSON.stringify(result)).not.toContain(action.transactionReference);
+    }
+    await expect(
+      captureTelegramCbeBankCandidate(
+        {
+          async query() {
+            return {
+              rows: [
+                {
+                  candidate_id: candidateId,
+                  proof_status: 'already_used',
+                  submitted_at: new Date(),
+                  request_replayed: false,
+                  duplicate_state: 'unknown',
+                },
+              ],
+            };
+          },
+        },
+        inboundId,
+        action,
+        config,
+      ),
+    ).rejects.toThrow(/unavailable/u);
+  });
+
+  it('rejects a wrong-length FT or disabled bank route before storage', async () => {
+    let called = false;
+    const database = {
+      async query() {
+        called = true;
+        return { rows: [] };
+      },
+    };
+    await expect(
+      captureTelegramCbeBankCandidate(
+        database,
+        inboundId,
+        { ...action, transactionReference: 'FT26001ABCDEF' },
+        config,
+      ),
+    ).rejects.toThrow(/unavailable/u);
+    await expect(
+      captureTelegramCbeBankCandidate(database, inboundId, action, {
+        ...config,
+        telegramPlayerActionRuntime: {
+          ...config.telegramPlayerActionRuntime,
+          cbeBankCandidateEnabled: false,
+        },
+      } as ApiConfig),
+    ).rejects.toThrow(/unavailable/u);
+    expect(called).toBe(false);
+  });
+});

@@ -77,6 +77,7 @@ export interface BotConfig extends RuntimeConfig {
   readonly telegramActionChannel: BotTelegramActionChannelConfig;
   readonly playerValidationIntakeEnabled: boolean;
   readonly receiverSmsCandidateEnabled: boolean;
+  readonly cbeBankCandidateEnabled?: boolean;
   readonly depositMediaQueueEnabled: boolean;
   readonly depositMediaWorkerEnabled: boolean;
   readonly screenshotReferenceReader: BotScreenshotReferenceReaderConfig;
@@ -376,6 +377,11 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
     false,
     'BOT_RECEIVER_SMS_CANDIDATE_ENABLED',
   );
+  const cbeBankCandidateEnabled = booleanFromEnv(
+    environment.BOT_CBE_BANK_CANDIDATE_ENABLED,
+    false,
+    'BOT_CBE_BANK_CANDIDATE_ENABLED',
+  );
   const depositMediaQueueEnabled = booleanFromEnv(
     environment.BOT_DEPOSIT_MEDIA_QUEUE_ENABLED,
     false,
@@ -456,6 +462,16 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
       'The receiver SMS candidate route requires the private Telegram action channel.',
     );
   }
+  if (
+    cbeBankCandidateEnabled &&
+    (!enabled ||
+      !telegramActionChannel.enabled ||
+      !receiverSmsCandidateEnabled ||
+      !depositMediaQueueEnabled ||
+      !depositMediaWorkerEnabled)
+  ) {
+    throw new Error('CBE Bank proof recognition requires the private deposit and media routes.');
+  }
   if (playerValidationIntakeEnabled && (!enabled || !telegramActionChannel.enabled)) {
     throw new Error('Player validation intake requires the private Telegram action channel.');
   }
@@ -476,6 +492,7 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
       telegramActionChannel,
       playerValidationIntakeEnabled,
       receiverSmsCandidateEnabled,
+      cbeBankCandidateEnabled,
       depositMediaQueueEnabled,
       depositMediaWorkerEnabled,
       screenshotReferenceReader,
@@ -525,6 +542,7 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
     telegramActionChannel,
     playerValidationIntakeEnabled,
     receiverSmsCandidateEnabled,
+    cbeBankCandidateEnabled,
     depositMediaQueueEnabled,
     depositMediaWorkerEnabled,
     screenshotReferenceReader,

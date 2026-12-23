@@ -69,6 +69,13 @@ class FakeElement {
   replaceChildren(...children: unknown[]): void {
     this.children.splice(0, this.children.length, ...children);
   }
+
+  reset(): void {
+    for (const control of this.elements) {
+      control.value = '';
+      control.checked = false;
+    }
+  }
 }
 
 function response(status: number, body: unknown) {
@@ -275,6 +282,9 @@ function ownerBrowserHarness(
     accountReference: element('#receiver-account-reference'),
     providerCode: element('#receiver-provider'),
     rotationReason: element('#receiver-rotation-reason'),
+  });
+  element('#cbe-bank-manual-form').elements = namedElements({
+    reference: element('#cbe-bank-manual-reference'),
   });
   element('#cbe-upgrade-form').elements = namedElements({
     accountReference: element('#cbe-upgrade-phone'),
@@ -1242,6 +1252,123 @@ describe('read-only TeleBirr receiver-change review queue', () => {
 });
 
 describe('Owner manual payment review', () => {
+  it('shows an FT-only CBE Bank form and sends no amount, receiver, or Player ID', async () => {
+    const html = ownerDashboardHtml({
+      deploymentTarget: 'production',
+      enabled: true,
+      cbeBirrReceiverV2RotationEnabled: false,
+    } as Parameters<typeof ownerDashboardHtml>[0]);
+    const form = html.match(/<form id="cbe-bank-manual-form"[^>]*>([\s\S]*?)<\/form>/u)?.[1];
+    expect(form).toBeDefined();
+    expect(form?.match(/<input\b/gu)).toHaveLength(1);
+    expect(form).toContain('name="reference"');
+    expect(form).not.toMatch(/<select\b|name="(?:amountEtb|receiverAccountId|playerId)"/u);
+
+    const recorded: unknown[] = [];
+    const browser = ownerBrowserHarness(503, {
+      confirm: true,
+      fetchOverride: (url, init) => {
+        if (url.startsWith('/v1/owner/cbe-bank-manual-credits?'))
+          return response(200, { credits: [] });
+        if (url === '/v1/owner/cbe-bank-manual-credits') {
+          recorded.push(JSON.parse(String(init.body)));
+          return response(200, {
+            recorded: {
+              creditId: '33333333-3333-4333-8333-333333333333',
+              status: 'manually_credited',
+              alreadyRecorded: false,
+            },
+          });
+        }
+        return undefined;
+      },
+    });
+    await browser.signIn();
+    browser.element('#cbe-bank-manual-reference').value = 'ft26001abcde';
+    const submit = browser.element('#cbe-bank-manual-form').listeners.get('submit');
+    expect(submit).toBeDefined();
+    await submit!({ preventDefault() {} });
+    await vi.waitFor(() =>
+      expect(recorded).toEqual([
+        {
+          requestId: '11111111-1111-4111-8111-111111111111',
+          reference: 'FT26001ABCDE',
+          outsideCreditConfirmed: true,
+        },
+      ]),
+    );
+    await vi.waitFor(() => expect(browser.element('#cbe-bank-manual-reference').value).toBe(''));
+  });
+
+  it('ignores a CBE Bank manual-credit result after Owner sign-out', async () => {
+    const pending = deferred<ReturnType<typeof response>>();
+    const browser = ownerBrowserHarness(503, {
+      confirm: true,
+      fetchOverride: (url) => {
+        if (url.startsWith('/v1/owner/cbe-bank-manual-credits?'))
+          return response(200, { credits: [] });
+        if (url === '/v1/owner/cbe-bank-manual-credits') return pending.promise;
+        return undefined;
+      },
+    });
+    await browser.signIn();
+    browser.element('#cbe-bank-manual-reference').value = 'FT26001ABCDE';
+    await browser.element('#cbe-bank-manual-form').listeners.get('submit')!({
+      preventDefault() {},
+    });
+    await vi.waitFor(() =>
+      expect(
+        browser.fetchCalls.filter(({ url }) => url === '/v1/owner/cbe-bank-manual-credits'),
+      ).toHaveLength(1),
+    );
+    await browser.call('signOut');
+    const signedOutNotice = browser.element('#notice').textContent;
+    pending.resolve(
+      response(200, {
+        recorded: {
+          creditId: '33333333-3333-4333-8333-333333333333',
+          status: 'manually_credited',
+          alreadyRecorded: false,
+        },
+      }),
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(browser.element('#notice').textContent).toBe(signedOutNotice);
+    expect(browser.element('#cbe-bank-manual-list').children).toHaveLength(0);
+    expect(browser.element('#cbe-bank-manual-submit').disabled).toBe(false);
+  });
+
+  it('shows a retired CBE Bank receiver as read-only review work', async () => {
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url.startsWith('/v1/owner/cbe-bank-reviews?')
+          ? response(200, {
+              reviews: [
+                {
+                  candidateId: '22222222-2222-4222-8222-222222222222',
+                  referenceMasked: '***BCDE',
+                  reference: 'FT26001ABCDE',
+                  submittedAt: '2026-12-23T10:00:00Z',
+                  playerId: '12345678',
+                  reasonCode: 'old_receiver',
+                  amountMinor: '23000',
+                  paymentAt: '2026-12-23T09:59:00Z',
+                  receiverMasked: '***8468',
+                },
+              ],
+            })
+          : undefined,
+    });
+    await browser.signIn();
+    await browser.call('loadCbeBankReviews');
+    const list = browser.element('#cbe-bank-review-list');
+    expect(list.children).toHaveLength(1);
+    expect(JSON.stringify(list)).toContain('FT26001ABCDE');
+    expect(JSON.stringify(list)).toContain('old receiver');
+    expect(JSON.stringify(list)).toContain('12345678');
+    expect(JSON.stringify(list)).not.toContain('Approve');
+  });
+
   const pending = {
     caseId: null,
     candidateId: '22222222-2222-4222-8222-222222222222',

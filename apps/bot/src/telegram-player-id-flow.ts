@@ -187,6 +187,14 @@ export function presentTelegramPlayerIdFlowResult(
           receiverAccountReference: result.receiverAccountReference,
         }),
       };
+    case 'cbe_bank_deposit_destination':
+      return {
+        kind: 'prompt',
+        text: buildTelegramCombinedPaymentPrompt({
+          playerId: result.selectedPlayerId,
+          receivers: [result],
+        }),
+      };
     case 'deposit_instructions':
       return {
         kind: 'message',
@@ -276,6 +284,25 @@ export function presentTelegramPlayerIdFlowResult(
       // Interim Owner-review notices are silent. Acknowledge intake once so
       // these submissions are not left with no bot reply.
       return { kind: 'message', text: TELEGRAM_PAYMENT_RECEIVED_TEXT };
+    case 'cbe_bank_candidate_received':
+      if (result.duplicateState === 'credited') {
+        return depositReply(TELEGRAM_PAYMENT_ALREADY_CREDITED_TEXT);
+      }
+      if (result.duplicateState === 'same_account_pending') {
+        return depositReply(TELEGRAM_PAYMENT_ALREADY_SUBMITTED_WAIT_TEXT);
+      }
+      if (result.duplicateState === 'other_account_pending') {
+        return depositReply(TELEGRAM_PAYMENT_ALREADY_SUBMITTED_OTHER_TEXT);
+      }
+      if (result.duplicateState === 'closed') {
+        return depositReply(TELEGRAM_PAYMENT_ALREADY_CLOSED_TEXT);
+      }
+      if (result.duplicateState === 'recorded_elsewhere') {
+        return depositReply(TELEGRAM_PAYMENT_ALREADY_RECORDED_TEXT);
+      }
+      return result.matchStatus === 'already_used'
+        ? depositReply(TELEGRAM_PAYMENT_ALREADY_USED_TEXT)
+        : { kind: 'message', text: TELEGRAM_PAYMENT_RECEIVED_TEXT };
     case 'telebirr_routine_candidate_already_used':
       return depositReply(TELEGRAM_PAYMENT_ALREADY_USED_TEXT);
     case 'telebirr_live_verification_queued':

@@ -183,12 +183,15 @@ async function availableMenuButtons(
   const methods = await loadTelegramPaymentMethods(
     config.supportContactUrl,
     config.receiverSmsCandidateEnabled,
+    fetch,
+    Boolean(config.cbeBankCandidateEnabled),
   );
   return buttons.filter(
     (button) =>
       (button.callbackData !== TELEGRAM_GUIDED_COMBINED_CALLBACK_DATA ||
         methods.telebirr ||
-        methods.cbe_birr) &&
+        methods.cbe_birr ||
+        methods.cbe_bank) &&
       (button.callbackData !== TELEGRAM_GUIDED_TELEBIRR_CALLBACK_DATA || methods.telebirr) &&
       (button.callbackData !== TELEGRAM_GUIDED_CBE_CALLBACK_DATA || methods.cbe_birr),
   );
@@ -313,6 +316,7 @@ async function extractSelectedProofMedia(media: TelegramProofMedia, hasCaption: 
 }
 const unreadableReferenceText =
   'I couldn’t read the reference. Send a clearer receipt or type the reference.';
+const cbeBankFtRequiredText = 'Please send the 12-character CBE Bank transaction ID beginning FT.';
 
 function replyOptions(keyboard?: InlineKeyboard, text?: string) {
   if (keyboard) return { reply_markup: keyboard };
@@ -608,6 +612,8 @@ bot.on('message', async (context) => {
       const methods = await loadTelegramPaymentMethods(
         config.supportContactUrl,
         config.receiverSmsCandidateEnabled,
+        fetch,
+        Boolean(config.cbeBankCandidateEnabled),
       );
       const action = config.receiverSmsCandidateEnabled
         ? reduceTelegramSavedCombinedDestinationAction(metadata, methods)
@@ -768,7 +774,10 @@ bot.on('message', async (context) => {
         return;
       }
       const mediaSubmission = config.receiverSmsCandidateEnabled
-        ? reduceTelegramAutoReceiverSmsMediaSubmission({ ...mediaMetadata, replyToMessage })
+        ? reduceTelegramAutoReceiverSmsMediaSubmission(
+            { ...mediaMetadata, replyToMessage },
+            Boolean(config.cbeBankCandidateEnabled),
+          )
         : parseTelegramTelebirrPaymentPromptReply(replyToMessage)
           ? reduceTelegramGuidedDepositMediaSubmission({ ...mediaMetadata, replyToMessage })
           : reduceTelegramSavedTelebirrMediaSubmission(mediaMetadata);
@@ -784,14 +793,19 @@ bot.on('message', async (context) => {
         await context.reply(
           mediaSubmission?.kind === 'selection_required'
             ? TELEGRAM_MULTIPLE_PAYMENT_REFERENCES_TEXT
-            : unreadableReferenceText,
+            : mediaSubmission?.kind === 'ask_ft'
+              ? cbeBankFtRequiredText
+              : unreadableReferenceText,
           await depositActionOptions(),
         );
       }
       return;
     }
     const autoSmsSubmission = config.receiverSmsCandidateEnabled
-      ? reduceTelegramAutoReceiverSmsTextSubmission({ ...metadata, command: text, replyToMessage })
+      ? reduceTelegramAutoReceiverSmsTextSubmission(
+          { ...metadata, command: text, replyToMessage },
+          Boolean(config.cbeBankCandidateEnabled),
+        )
       : undefined;
     if (autoSmsSubmission) {
       if (autoSmsSubmission.kind === 'action') {
@@ -802,7 +816,9 @@ bot.on('message', async (context) => {
         await context.reply(
           autoSmsSubmission.kind === 'selection_required'
             ? TELEGRAM_MULTIPLE_PAYMENT_REFERENCES_TEXT
-            : TELEGRAM_INVALID_PAYMENT_REFERENCE_TEXT,
+            : autoSmsSubmission.kind === 'ask_ft'
+              ? cbeBankFtRequiredText
+              : TELEGRAM_INVALID_PAYMENT_REFERENCE_TEXT,
           await depositActionOptions(),
         );
       }
@@ -857,6 +873,7 @@ bot.on('message', async (context) => {
     const proofSubmission = reduceTelegramDepositProofSubmission(
       { ...metadata, command: text },
       config.receiverSmsCandidateEnabled,
+      Boolean(config.cbeBankCandidateEnabled),
     );
     if (proofSubmission) {
       if (proofSubmission.kind === 'action') {
@@ -1008,6 +1025,8 @@ if (playerActions.enabled) {
       const methods = await loadTelegramPaymentMethods(
         config.supportContactUrl,
         config.receiverSmsCandidateEnabled,
+        fetch,
+        Boolean(config.cbeBankCandidateEnabled),
       );
       const savedAction = config.receiverSmsCandidateEnabled
         ? reduceTelegramSavedCombinedDestinationAction(callbackMetadata, methods)
@@ -1085,9 +1104,15 @@ async function processQueuedDepositMedia(
     extractedText: extracted.text,
     sourceKind: delivery.fileKind === 'pdf' ? ('pdf_text' as const) : ('ocr_text' as const),
   };
-  const mediaSubmission = reduceTelegramAutoReceiverSmsMediaSubmission(metadata);
+  const mediaSubmission = reduceTelegramAutoReceiverSmsMediaSubmission(
+    metadata,
+    Boolean(config.cbeBankCandidateEnabled),
+  );
   if (mediaSubmission?.kind === 'action') {
-    if (mediaSubmission.action.kind !== 'saved_receiver_sms_proof_command')
+    if (
+      mediaSubmission.action.kind !== 'saved_receiver_sms_proof_command' &&
+      mediaSubmission.action.kind !== 'saved_cbe_bank_proof_command'
+    )
       throw new Error('Unexpected queued media action.');
     if (delivery.selectedPlayerId === null) {
       await reply(TELEGRAM_GUIDED_DEPOSIT_PROMPT_TEXT);
@@ -1097,6 +1122,10 @@ async function processQueuedDepositMedia(
       {
         ...mediaSubmission.action,
         kind: 'deposit_proof_command',
+        providerCode:
+          mediaSubmission.action.kind === 'saved_cbe_bank_proof_command'
+            ? 'cbe_bank'
+            : mediaSubmission.action.providerCode,
         playerId: delivery.selectedPlayerId,
       },
       reply,
@@ -1106,7 +1135,9 @@ async function processQueuedDepositMedia(
     await reply(
       mediaSubmission?.kind === 'selection_required'
         ? TELEGRAM_MULTIPLE_PAYMENT_REFERENCES_TEXT
-        : unreadableReferenceText,
+        : mediaSubmission?.kind === 'ask_ft'
+          ? cbeBankFtRequiredText
+          : unreadableReferenceText,
       (await depositActionOptions())?.reply_markup,
     );
   }

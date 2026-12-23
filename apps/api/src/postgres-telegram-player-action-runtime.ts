@@ -28,6 +28,7 @@ import { captureTelegramCbeBirrBoundProof } from './telegram-cbe-birr-bound-proo
 import { issueTelegramCbeBirrDryRunInstruction } from './telegram-cbe-birr-dry-run-instruction.js';
 import { captureTelegramRoutineTelebirrCandidate } from './telegram-routine-telebirr-candidate-intake.js';
 import { captureTelegramReceiverSmsCandidate } from './telegram-receiver-sms-candidate-intake.js';
+import { captureTelegramCbeBankCandidate } from './telegram-cbe-bank-candidate-intake.js';
 import { probeReceiverSmsScreenshotReference } from './telegram-receiver-sms-screenshot-reference-probe.js';
 import { captureTelegramLiveTelebirrProof } from './telegram-telebirr-live-proof-intake.js';
 import { captureTelegramTelebirrShadowProof } from './telegram-telebirr-shadow-proof-intake.js';
@@ -115,6 +116,12 @@ const PREPARE_LIVE_CBE_SMS_DESTINATION_SQL = `
          receiver_account_reference_ciphertext, receiver_account_reference_fingerprint,
          receiver_account_masked, payments_enabled
   from app.prepare_telegram_live_cbe_sms_destination($1::uuid, $2::text)
+`;
+const PREPARE_CBE_BANK_DESTINATION_SQL = `
+  select provider_code, receiver_revision_id, receiver_account_holder_name,
+         receiver_account_reference_ciphertext, receiver_account_reference_fingerprint,
+         receiver_account_masked, payments_enabled
+  from app.prepare_telegram_cbe_bank_destination($1::uuid, $2::text)
 `;
 const GET_SAVED_PLAYER_SELECTION_SQL = `
   select selected_player_id
@@ -1180,6 +1187,69 @@ async function handleSavedCbeSmsDestination(
   };
 }
 
+async function handleSavedCbeBankDestination(
+  database: TelegramPlayerActionDatabase,
+  originInboundEventId: string,
+  config: EnabledPlayerActionConfig,
+): Promise<TelegramPrivateActionResult> {
+  if (
+    !config.telegramPlayerActionRuntime.cbeBankCandidateEnabled ||
+    config.financialActionsMode !== 'live'
+  ) {
+    return { version: 1, outcome: 'deposit_unavailable' };
+  }
+  const selectedPlayerId = await getSavedPlayerSelection(database, originInboundEventId);
+  if (selectedPlayerId === null) return { version: 1, outcome: 'player_selection_missing' };
+  const row = oneRow(
+    (
+      await database.query(PREPARE_CBE_BANK_DESTINATION_SQL, [
+        originInboundEventId,
+        selectedPlayerId,
+      ])
+    ).rows,
+  );
+  if (
+    row.provider_code !== 'cbe_bank' ||
+    typeof row.receiver_revision_id !== 'string' ||
+    !UUID_PATTERN.test(row.receiver_revision_id) ||
+    typeof row.receiver_account_holder_name !== 'string' ||
+    row.receiver_account_holder_name !== row.receiver_account_holder_name.trim() ||
+    Array.from(row.receiver_account_holder_name).length < 3 ||
+    Array.from(row.receiver_account_holder_name).length > 160 ||
+    /[\u0000-\u001f\u007f]/u.test(row.receiver_account_holder_name) ||
+    typeof row.receiver_account_reference_ciphertext !== 'string' ||
+    typeof row.receiver_account_reference_fingerprint !== 'string' ||
+    typeof row.receiver_account_masked !== 'string' ||
+    !/^\*{3}[0-9]{4}$/u.test(row.receiver_account_masked) ||
+    row.payments_enabled !== true
+  ) {
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  }
+  const receiverAccountReference = unprotectReceiverAccountReference({
+    ciphertext: row.receiver_account_reference_ciphertext,
+    fingerprint: row.receiver_account_reference_fingerprint,
+    masked: row.receiver_account_masked,
+    provider: 'cbe_bank',
+    secrets: {
+      encryptionSecret:
+        config.telegramPlayerActionRuntime.depositProofReferenceEncryptionMasterSecret,
+      fingerprintSecret:
+        config.telegramPlayerActionRuntime.depositProofReferenceFingerprintMasterSecret,
+    },
+  });
+  return {
+    version: 1,
+    outcome: 'cbe_bank_deposit_destination',
+    providerCode: 'cbe_bank',
+    providerName: 'CBE Bank',
+    receiverAccountHolderName: row.receiver_account_holder_name,
+    receiverAccountReference,
+    receiverAccountMasked: row.receiver_account_masked,
+    acceptsPayments: true,
+    selectedPlayerId,
+  };
+}
+
 async function handleSavedCombinedDestination(
   database: TelegramPlayerActionDatabase,
   originInboundEventId: string,
@@ -1193,8 +1263,8 @@ async function handleSavedCombinedDestination(
   const selectedPlayerId = await getSavedPlayerSelection(database, originInboundEventId);
   if (selectedPlayerId === null) return { version: 1, outcome: 'player_selection_missing' };
   const receivers: Array<{
-    providerCode: 'telebirr' | 'cbe_birr';
-    providerName: 'TeleBirr' | 'CBE Birr';
+    providerCode: 'telebirr' | 'cbe_birr' | 'cbe_bank';
+    providerName: 'TeleBirr' | 'CBE Birr' | 'CBE Bank';
     receiverAccountHolderName: string;
     receiverAccountReference: string;
     receiverAccountMasked: string;
@@ -1216,10 +1286,25 @@ async function handleSavedCombinedDestination(
         receiverAccountReference: result.receiverAccountReference,
         receiverAccountMasked: result.receiverAccountMasked,
       });
-    } else {
+    } else if (providerCode === 'cbe_birr') {
       const result = await handleSavedCbeSmsDestination(database, originInboundEventId, config);
       if (
         result.outcome !== 'cbe_sms_deposit_destination' ||
+        result.selectedPlayerId !== selectedPlayerId ||
+        !result.acceptsPayments
+      )
+        return { version: 1, outcome: 'deposit_unavailable' };
+      receivers.push({
+        providerCode: result.providerCode,
+        providerName: result.providerName,
+        receiverAccountHolderName: result.receiverAccountHolderName,
+        receiverAccountReference: result.receiverAccountReference,
+        receiverAccountMasked: result.receiverAccountMasked,
+      });
+    } else {
+      const result = await handleSavedCbeBankDestination(database, originInboundEventId, config);
+      if (
+        result.outcome !== 'cbe_bank_deposit_destination' ||
         result.selectedPlayerId !== selectedPlayerId ||
         !result.acceptsPayments
       )
@@ -1283,6 +1368,30 @@ async function handleSavedReceiverSmsProof(
     {
       ...action,
       kind: 'deposit_proof_command',
+      playerId: selectedPlayerId,
+    },
+    config,
+  );
+}
+
+async function handleSavedCbeBankProof(
+  database: TelegramPlayerActionDatabase,
+  originInboundEventId: string,
+  action: Extract<TelegramPrivateActionEnvelope, { readonly kind: 'saved_cbe_bank_proof_command' }>,
+  config: EnabledPlayerActionConfig,
+): Promise<TelegramPrivateActionResult> {
+  if (!config.telegramPlayerActionRuntime.cbeBankCandidateEnabled) {
+    return { version: 1, outcome: 'deposit_unavailable' };
+  }
+  const selectedPlayerId = await getSavedPlayerSelection(database, originInboundEventId);
+  if (selectedPlayerId === null) return { version: 1, outcome: 'player_selection_missing' };
+  return handleDepositProof(
+    database,
+    originInboundEventId,
+    {
+      ...action,
+      kind: 'deposit_proof_command',
+      providerCode: 'cbe_bank',
       playerId: selectedPlayerId,
     },
     config,
@@ -1624,6 +1733,9 @@ async function handleDepositProof(
 ): Promise<TelegramPrivateActionResult> {
   if (config.telegramPlayerActionRuntime.telebirrReceiverReviewEnabled) {
     return { version: 1, outcome: 'deposit_unavailable' };
+  }
+  if (action.providerCode === 'cbe_bank') {
+    return captureTelegramCbeBankCandidate(database, originInboundEventId, action, config);
   }
   if (config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled) {
     return captureTelegramReceiverSmsCandidate(database, originInboundEventId, action, config);
@@ -2050,6 +2162,8 @@ export function createPostgresTelegramPlayerActionRuntime(
             return await handleSavedTelebirrProof(pool, inboundEventId, action, config);
           case 'saved_receiver_sms_proof_command':
             return await handleSavedReceiverSmsProof(pool, inboundEventId, action, config);
+          case 'saved_cbe_bank_proof_command':
+            return await handleSavedCbeBankProof(pool, inboundEventId, action, config);
           case 'player_registration_callback':
             return await handleCallback(pool, inboundEventId, action, config);
           case 'player_id_text':
@@ -2087,6 +2201,8 @@ export function createPostgresTelegramPlayerActionRuntime(
           config.telegramPlayerActionRuntime.cbeBirrBoundDryRunStagingEnabled ||
             config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled,
           config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled,
+          true,
+          Boolean(config.telegramPlayerActionRuntime.cbeBankCandidateEnabled),
           true,
         );
       } catch {

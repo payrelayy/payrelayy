@@ -234,6 +234,7 @@ services:
       FINANCIAL_ACTIONS_MODE: live
       TELEGRAM_TELEBIRR_RECEIVER_REVIEW_ENABLED: 'false'
       TELEGRAM_CBE_BIRR_BOUND_NO_MONEY_PRODUCTION_ENABLED: 'false'
+      TELEGRAM_CBE_BANK_CANDIDATE_ENABLED: 'false'
       API_HOST: 0.0.0.0
       API_PORT: '3000'
       NODE_EXTRA_CA_CERTS: /run/configs/supabase_ca_certificate
@@ -358,6 +359,7 @@ services:
       BOT_SCREENSHOT_REFERENCE_BACKUP_MODEL_ENABLED: 'true'
       BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: ${BOT_DEPOSIT_MEDIA_QUEUE_ENABLED:-false}
       BOT_DEPOSIT_MEDIA_WORKER_ENABLED: ${BOT_DEPOSIT_MEDIA_WORKER_ENABLED:-}
+      BOT_CBE_BANK_CANDIDATE_ENABLED: 'false'
       BOT_SCREENSHOT_REFERENCE_MODEL_ACCESS_KEY_FILE: /run/secrets/bot_screenshot_reference_model_access_key
       INTERNAL_TELEGRAM_BETA_ADMISSION_PREFLIGHT_ENABLED: 'false'
       INTERNAL_POSTGRES_RUNTIME_ENABLED: 'false'
@@ -396,6 +398,72 @@ services:
       interval: 15s
       timeout: 3s
       start_period: 45s
+      retries: 3
+
+  cbe-bank-lookup:
+    <<: *runtime-defaults
+    image: fetanagent-cbe-bank-worker:${FETANAGENT_IMAGE_TAG:?set the exact commit-derived image tag}
+    command: [node, apps/cbe-bank-worker/dist/production-main.js, lookup]
+    environment:
+      NODE_ENV: production
+      CBE_BANK_PRODUCTION_WORKER_ENABLED: 'true'
+    secrets:
+      - source: cbe_bank_lookup_database_url
+        target: cbe_bank_lookup_database_url
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+      - source: deposit_proof_reference_encryption_master
+        target: deposit_proof_reference_encryption_master
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+      - source: deposit_proof_reference_fingerprint_master
+        target: deposit_proof_reference_fingerprint_master
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+    configs:
+      - source: supabase_ca_certificate
+        target: /run/configs/supabase_ca_certificate
+        uid: '10001'
+        gid: '10001'
+        mode: 0444
+    networks:
+      - cbe_bank_lookup_egress
+    healthcheck:
+      test: [CMD, node, apps/cbe-bank-worker/dist/production-healthcheck.js]
+      interval: 15s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+
+  cbe-bank-settlement:
+    <<: *runtime-defaults
+    image: fetanagent-cbe-bank-worker:${FETANAGENT_IMAGE_TAG:?set the exact commit-derived image tag}
+    command: [node, apps/cbe-bank-worker/dist/production-main.js, settlement]
+    environment:
+      NODE_ENV: production
+      CBE_BANK_PRODUCTION_WORKER_ENABLED: 'true'
+    secrets:
+      - source: cbe_bank_settlement_database_url
+        target: cbe_bank_settlement_database_url
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+    configs:
+      - source: supabase_ca_certificate
+        target: /run/configs/supabase_ca_certificate
+        uid: '10001'
+        gid: '10001'
+        mode: 0444
+    networks:
+      - cbe_bank_settlement_egress
+    healthcheck:
+      test: [CMD, node, apps/cbe-bank-worker/dist/production-healthcheck.js]
+      interval: 15s
+      timeout: 3s
+      start_period: 20s
       retries: 3
 
   telebirr-assignment-broker:
@@ -695,6 +763,16 @@ services:
       retries: 4
 
 networks:
+  cbe_bank_lookup_egress:
+    driver: bridge
+    enable_ipv6: true
+    internal: false
+    attachable: false
+  cbe_bank_settlement_egress:
+    driver: bridge
+    enable_ipv6: true
+    internal: false
+    attachable: false
   public_application:
     driver: bridge
     enable_ipv6: true
@@ -744,6 +822,10 @@ configs:
     file: ${FETANAGENT_PRODUCTION_SECRET_DIR:?set the protected production secret directory}/companion-bridge-runtime-manifest.v2.json
 
 secrets:
+  cbe_bank_lookup_database_url:
+    file: ${FETANAGENT_PRODUCTION_SECRET_DIR:?set the protected production secret directory}/cbe-bank-lookup-database-url
+  cbe_bank_settlement_database_url:
+    file: ${FETANAGENT_PRODUCTION_SECRET_DIR:?set the protected production secret directory}/cbe-bank-settlement-database-url
   owner_control_database_url:
     file: ${FETANAGENT_PRODUCTION_SECRET_DIR:?set the protected production secret directory}/owner-database-url
   owner_routine_enrollment_signer:

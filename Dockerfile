@@ -79,6 +79,12 @@ RUN pnpm --filter @fetanagent/trusted-telebirr-verifier... run build \
   && pnpm --filter @fetanagent/trusted-telebirr-verifier deploy --prod /deploy/workspace/apps/trusted-telebirr-verifier \
   && mv /deploy/workspace/apps/trusted-telebirr-verifier/node_modules /deploy/workspace/node_modules
 
+FROM build-base AS cbe-bank-worker-build
+
+RUN pnpm --filter @fetanagent/cbe-bank-worker... run build \
+  && pnpm --filter @fetanagent/cbe-bank-worker deploy --prod /deploy/workspace/apps/cbe-bank-worker \
+  && mv /deploy/workspace/apps/cbe-bank-worker/node_modules /deploy/workspace/node_modules
+
 FROM --platform=linux/amd64 docker.io/library/node:22-bookworm-slim@sha256:a17d50af28002a160548bd4225b3cfcb12c5efcb171f79e68758f2885fb1b066 AS runtime-base
 
 RUN groupadd --gid 10001 fetanagent \
@@ -306,6 +312,27 @@ LABEL org.opencontainers.image.title="fetanagent-telebirr-shadow-verifier" \
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD ["node", "-e", "fetch('http://127.0.0.1:8092/readyz').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 CMD ["node", "apps/trusted-telebirr-verifier/dist/telebirr-shadow-verifier-main.js"]
+
+FROM runtime-base AS cbe-bank-worker
+
+ARG VCS_REF=unknown
+
+LABEL org.opencontainers.image.title="fetanagent-cbe-bank-worker" \
+      org.opencontainers.image.revision="${VCS_REF}"
+
+ENV HOME=/tmp \
+    HTTP_PROXY= \
+    http_proxy= \
+    HTTPS_PROXY= \
+    https_proxy= \
+    NO_PROXY= \
+    no_proxy= \
+    ALL_PROXY= \
+    all_proxy=
+
+COPY --from=cbe-bank-worker-build --chown=10001:10001 /deploy/workspace ./
+
+CMD ["node", "apps/cbe-bank-worker/dist/production-main.js"]
 
 # The executor uses the distribution-provided Chromium at the production-pinned
 # /usr/bin/chromium path. playwright-core does not download or bundle another browser.

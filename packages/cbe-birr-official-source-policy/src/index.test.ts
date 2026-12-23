@@ -146,14 +146,14 @@ describe('CBE Birr official source policy v2', () => {
 });
 
 describe('dependency and runtime boundary', () => {
-  it('pins only parse5 8.0.1 as the static parser dependency', () => {
+  it('pins only parse5 8.1.1 as the static parser dependency', () => {
     const manifests = import.meta.glob('../package.json', {
       eager: true,
       import: 'default',
       query: '?raw',
     }) as Record<string, string>;
     const manifest = JSON.parse(Object.values(manifests)[0]!) as Record<string, unknown>;
-    expect(manifest.dependencies).toEqual({ parse5: '8.0.1' });
+    expect(manifest.dependencies).toEqual({ parse5: '8.1.1' });
     expect(manifest.devDependencies).toBeUndefined();
     expect(manifest.optionalDependencies).toBeUndefined();
   });

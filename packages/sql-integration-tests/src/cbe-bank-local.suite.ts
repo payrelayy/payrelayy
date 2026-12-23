@@ -136,6 +136,51 @@ export function registerCbeBankLocalSqlTests(
       ]);
     });
 
+    it('grants only the four CBE Bank Owner operations after runtime handoff', async () => {
+      const client = getClient();
+      const migration = (
+        await readFile(
+          join(getMigrationsDirectory(), '20261223171500_cbe_bank_owner_grants_after_runtime.sql'),
+          'utf8',
+        )
+      )
+        .replace(/(^|\n)begin;\s*/u, '$1')
+        .replace(/commit;\s*$/u, '');
+      await client.query('begin');
+      try {
+        await client.query(migration);
+        const grants = await client.query<{
+          owner_count: number;
+          player_can_record: boolean;
+          route_enabled: boolean;
+        }>(`
+          select (select count(*)::integer from pg_proc routine
+            join pg_namespace namespace on namespace.oid = routine.pronamespace
+            where namespace.nspname = 'app'
+              and routine.oid in (
+                'app.list_owner_cbe_bank_review_cases(uuid,integer)'::regprocedure,
+                'app.list_owner_cbe_bank_manual_credits(uuid,integer)'::regprocedure,
+                'app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)'::regprocedure,
+                'app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)'::regprocedure)
+              and has_function_privilege('fetanagent_owner_control_runtime',
+                routine.oid, 'EXECUTE')) as owner_count,
+            has_function_privilege('fetanagent_player_actions_runtime',
+              'app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)',
+              'EXECUTE') as player_can_record,
+            (select enabled from app.cbe_bank_route_control where singleton) as route_enabled`);
+        expect(grants.rows).toEqual([
+          { owner_count: 4, player_can_record: false, route_enabled: false },
+        ]);
+      } finally {
+        await client.query('rollback');
+      }
+      const afterRollback = await client.query<{ allowed: boolean }>(`
+        select has_function_privilege('fetanagent_owner_control_runtime',
+          'app.list_owner_cbe_bank_review_cases(uuid,integer)',
+          'EXECUTE') as allowed`);
+      expect(afterRollback.rows).toEqual([{ allowed: false }]);
+    });
+
     it('records only a new outside credit and rejects its later bot submission as already credited', async () => {
       const client = getClient();
       await client.query('begin');

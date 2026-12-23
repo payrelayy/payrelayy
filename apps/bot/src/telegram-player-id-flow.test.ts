@@ -2,6 +2,10 @@ import { formatTelegramPlayerRegistrationCapabilityCallback } from '@fetanagent/
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildTelegramCombinedPaymentPrompt,
+  isTelegramCombinedPaymentPromptReply,
+} from './telegram-guided-deposit.js';
+import {
   TELEGRAM_DEPOSIT_STATUS_UNAVAILABLE_TEXT,
   presentTelegramPlayerIdFlowResult,
   telegramDepositHelpText,
@@ -321,6 +325,75 @@ describe('Telegram Player-ID flow presentation', () => {
       expect(presentation.text).not.toContain('251900000042');
       expect(presentation.text).toContain('send your receipt or reference here.');
       expect(presentation.text).not.toContain('identifies CBE Birr automatically');
+    }
+  });
+
+  it('shows the shorter CBE Bank name while accepting both new and earlier payment cards', () => {
+    const bankReceiver = {
+      providerCode: 'cbe_bank' as const,
+      providerName: 'CBE Bank' as const,
+      receiverAccountHolderName: 'Bizuayehu Alemayehu Asefa',
+      receiverAccountReference: '1000000006789',
+      receiverAccountMasked: '***6789',
+    };
+    const combined = presentTelegramPlayerIdFlowResult({
+      version: 1,
+      outcome: 'combined_deposit_destination',
+      selectedPlayerId: 'PLAYER-DEMO-42',
+      acceptsPayments: true,
+      receivers: [
+        {
+          providerCode: 'telebirr',
+          providerName: 'TeleBirr',
+          receiverAccountHolderName: 'Bizuayehu Alemayehu Asefa',
+          receiverAccountReference: '251900000042',
+          receiverAccountMasked: '***0042',
+        },
+        bankReceiver,
+      ],
+    });
+    expect(combined.kind).toBe('prompt');
+    if (combined.kind !== 'prompt') return;
+    expect(combined.text).toContain('TeleBirr\nName: Bizuayehu Alemayehu Asefa');
+    expect(combined.text).toContain('CBE Bank\nName: Bizuayehu Alemayehu\nNumber: 1000000006789');
+    expect(
+      isTelegramCombinedPaymentPromptReply({ from: { is_bot: true }, text: combined.text }),
+    ).toBe(true);
+
+    const bankOnly = presentTelegramPlayerIdFlowResult({
+      version: 1,
+      outcome: 'cbe_bank_deposit_destination',
+      selectedPlayerId: 'PLAYER-DEMO-42',
+      acceptsPayments: true,
+      ...bankReceiver,
+    });
+    expect(bankOnly.kind).toBe('prompt');
+    if (bankOnly.kind !== 'prompt') return;
+    expect(bankOnly.text).toContain('CBE Bank\nName: Bizuayehu Alemayehu\n');
+    expect(
+      isTelegramCombinedPaymentPromptReply({ from: { is_bot: true }, text: bankOnly.text }),
+    ).toBe(true);
+
+    const earlierCard = buildTelegramCombinedPaymentPrompt({
+      playerId: 'PLAYER-DEMO-42',
+      receivers: [bankReceiver],
+    });
+    expect(earlierCard).toContain('CBE Bank\nName: Bizuayehu Alemayehu Asefa\n');
+    expect(
+      isTelegramCombinedPaymentPromptReply({ from: { is_bot: true }, text: earlierCard }),
+    ).toBe(true);
+
+    const differentHolder = presentTelegramPlayerIdFlowResult({
+      version: 1,
+      outcome: 'cbe_bank_deposit_destination',
+      selectedPlayerId: 'PLAYER-DEMO-42',
+      acceptsPayments: true,
+      ...bankReceiver,
+      receiverAccountHolderName: 'Different Bank Receiver',
+    });
+    expect(differentHolder.kind).toBe('prompt');
+    if (differentHolder.kind === 'prompt') {
+      expect(differentHolder.text).toContain('CBE Bank\nName: Different Bank Receiver\n');
     }
   });
 

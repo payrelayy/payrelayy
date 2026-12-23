@@ -48,6 +48,12 @@ export interface TelegramPlayerIdFlowContext {
 export const TELEGRAM_DEPOSIT_STATUS_UNAVAILABLE_TEXT =
   '⚠️ Deposit status is unavailable. Please try again shortly.';
 
+function customerReceiverName(providerCode: string, officialName: string): string {
+  return providerCode === 'cbe_bank' && officialName === 'Bizuayehu Alemayehu Asefa'
+    ? 'Bizuayehu Alemayehu'
+    : officialName;
+}
+
 function formatTelegramDepositStatus(status: CustomerDepositStatusProjection): string {
   const icon =
     status.tone === 'success'
@@ -149,7 +155,13 @@ export function presentTelegramPlayerIdFlowResult(
         kind: 'prompt',
         text: buildTelegramCombinedPaymentPrompt({
           playerId: result.selectedPlayerId,
-          receivers: result.receivers,
+          receivers: result.receivers.map((receiver) => ({
+            ...receiver,
+            receiverAccountHolderName: customerReceiverName(
+              receiver.providerCode,
+              receiver.receiverAccountHolderName,
+            ),
+          })),
         }),
       };
     case 'telebirr_deposit_destination_review': {
@@ -192,7 +204,15 @@ export function presentTelegramPlayerIdFlowResult(
         kind: 'prompt',
         text: buildTelegramCombinedPaymentPrompt({
           playerId: result.selectedPlayerId,
-          receivers: [result],
+          receivers: [
+            {
+              ...result,
+              receiverAccountHolderName: customerReceiverName(
+                result.providerCode,
+                result.receiverAccountHolderName,
+              ),
+            },
+          ],
         }),
       };
     case 'deposit_instructions':

@@ -83,6 +83,10 @@ export type RoutineDepositProtocolPolicy = RoutineDepositProtocolPolicyBase &
         readonly provider: 'receiver_sms';
         readonly amountSource: 'receiver_sms_amount';
       }
+    | {
+        readonly provider: 'verified_ledger';
+        readonly amountSource: 'authoritative_payment_amount';
+      }
   );
 
 export interface RoutineDepositProtocolLease extends RoutineDepositProtocolBinding {
@@ -332,7 +336,9 @@ function decodePolicy(candidate: unknown): RoutineDepositProtocolPolicy | undefi
     !(
       (candidate.provider === 'telebirr' &&
         candidate.amountSource === 'official_receipt_settled_amount') ||
-      (candidate.provider === 'receiver_sms' && candidate.amountSource === 'receiver_sms_amount')
+      (candidate.provider === 'receiver_sms' && candidate.amountSource === 'receiver_sms_amount') ||
+      (candidate.provider === 'verified_ledger' &&
+        candidate.amountSource === 'authoritative_payment_amount')
     ) ||
     candidate.platformCode !== 'kemerbet' ||
     candidate.currencyCode !== 'ETB' ||

@@ -1,13 +1,14 @@
 import {
   TELEGRAM_PRIVATE_ACTION_PROOF_REFERENCE_MAX_CODE_POINTS,
   TELEGRAM_PRIVATE_ACTION_PROOF_REFERENCE_MIN_CODE_POINTS,
-  type DepositProofProviderCode,
+  type ReceiverSmsProofProviderCode,
 } from '@fetanagent/contracts';
 import {
   TELEBIRR_CANDIDATE_EXTRACTION_MAX_INPUT_BYTES,
   extractTelebirrReferenceCandidates,
   type TelebirrCandidateSourceKind,
 } from '@fetanagent/telebirr-verification-foundation/candidate-extraction';
+import { extractCbeBankCandidate } from '@fetanagent/cbe-bank-receipt';
 
 export const TELEGRAM_DEPOSIT_PROOF_COMMAND_MAX_BYTES =
   TELEBIRR_CANDIDATE_EXTRACTION_MAX_INPUT_BYTES;
@@ -20,11 +21,20 @@ export type TelegramDepositProofInput =
 export type TelegramAutoReceiverSmsProofInput =
   | {
       readonly kind: 'candidate';
-      readonly providerCode: DepositProofProviderCode;
+      readonly providerCode: ReceiverSmsProofProviderCode;
       readonly transactionReference: string;
     }
   | { readonly kind: 'selection_required' }
   | { readonly kind: 'invalid_input' };
+
+export type TelegramAutoDepositProofInput =
+  | TelegramAutoReceiverSmsProofInput
+  | {
+      readonly kind: 'candidate';
+      readonly providerCode: 'cbe_bank';
+      readonly transactionReference: string;
+    }
+  | { readonly kind: 'ask_ft' };
 
 const DIRECT_REFERENCE_PATTERN = /^[A-Za-z0-9]+$/u;
 const FORBIDDEN_TEXT_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
@@ -111,7 +121,7 @@ function extractCbeBirrReferenceCandidates(
  * Failed/ambiguous results deliberately contain no submitted text or candidate references.
  */
 export function reduceTelegramDepositProofInput(
-  providerCode: DepositProofProviderCode,
+  providerCode: ReceiverSmsProofProviderCode,
   text: string,
   sourceKind: TelebirrCandidateSourceKind = 'sms',
 ): TelegramDepositProofInput {
@@ -184,6 +194,25 @@ export function reduceTelegramAutoReceiverSmsProofInput(
   if (candidates.size > 1) return { kind: 'selection_required' };
   if (candidates.size === 0) return { kind: 'invalid_input' };
   return classifyReceiverSmsReference([...candidates][0]!);
+}
+
+/** Automatic provider selection is based on reference shape, never on a claimed amount or image branding. */
+export function reduceTelegramAutoDepositProofInput(
+  text: string,
+  sourceKind: TelebirrCandidateSourceKind = 'sms',
+  cbeBankEnabled = false,
+): TelegramAutoDepositProofInput {
+  const existing = reduceTelegramAutoReceiverSmsProofInput(text, sourceKind);
+  if (!cbeBankEnabled || !isBoundedTelegramDepositProofText(text)) return existing;
+  const bank = extractCbeBankCandidate(text);
+  if (bank.kind === 'ambiguous') return { kind: 'selection_required' };
+  if (bank.kind === 'reference') {
+    return existing.kind === 'candidate' && existing.transactionReference !== bank.reference
+      ? { kind: 'selection_required' }
+      : { kind: 'candidate', providerCode: 'cbe_bank', transactionReference: bank.reference };
+  }
+  if (bank.kind === 'ask_ft') return { kind: 'ask_ft' };
+  return existing;
 }
 
 function classifyReceiverSmsReference(reference: string): TelegramAutoReceiverSmsProofInput {

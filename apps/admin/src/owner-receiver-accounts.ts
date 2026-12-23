@@ -93,7 +93,8 @@ const LEGACY_MASK_PATTERN = /^\*\*\*\*[0-9]{4}$/u;
 const LEGACY_SYNTHETIC_MASK = '****TEST';
 const TELEBIRR_REFERENCE_PATTERN = /^[0-9]{9,24}$/u;
 const CBE_BIRR_RECEIVER_PHONE_PATTERN = /^251[0-9]{9}$/u;
-const PROVIDERS = new Set<OwnerReceiverProvider>(['cbe_birr', 'telebirr']);
+const CBE_BANK_ACCOUNT_PATTERN = /^1000[0-9]{9}$/u;
+const PROVIDERS = new Set<OwnerReceiverProvider>(['cbe_birr', 'telebirr', 'cbe_bank']);
 const ROTATION_REASONS = new Set<OwnerReceiverRotationReason>([
   'account_rotation',
   'initial_configuration',
@@ -116,7 +117,9 @@ export function validOwnerReceiverAccountReference(
     ? CBE_BIRR_RECEIVER_PHONE_PATTERN.test(accountReference)
     : providerCode === 'telebirr'
       ? TELEBIRR_REFERENCE_PATTERN.test(accountReference)
-      : false;
+      : providerCode === 'cbe_bank'
+        ? CBE_BANK_ACCOUNT_PATTERN.test(accountReference)
+        : false;
 }
 
 const LIST_SQL = `
@@ -166,6 +169,13 @@ const ROTATE_CBE_BIRR_V2_SQL = `
     )
 `;
 
+const ROTATE_CBE_BANK_SQL = `
+  select receiver_revision_id, revision, account_holder_name,
+    account_reference_masked, receiver_status, active_from, retired_at
+  from app.rotate_owner_cbe_bank_receiver(
+    $1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::text,$7::text)
+`;
+
 const CBE_BIRR_PROVISIONING_SNAPSHOT_SQL = `
   select receiver_revision_id, receiver_version, protection_profile_version,
          encryption_key_version, fingerprint_key_version
@@ -202,11 +212,19 @@ function receiverFromRow(
   const row = rowObject(rowValue);
   if (row.receiver_revision_id === null) return undefined;
   const providerCode: OwnerReceiverProvider | undefined =
-    row.provider_code === 'cbe_birr' || row.provider_code === 'telebirr'
+    row.provider_code === 'cbe_birr' ||
+    row.provider_code === 'telebirr' ||
+    row.provider_code === 'cbe_bank'
       ? row.provider_code
       : undefined;
   const expectedProviderDisplayName =
-    providerCode === 'cbe_birr' ? 'CBE Birr' : providerCode === 'telebirr' ? 'TeleBirr' : undefined;
+    providerCode === 'cbe_birr'
+      ? 'CBE Birr'
+      : providerCode === 'telebirr'
+        ? 'TeleBirr'
+        : providerCode === 'cbe_bank'
+          ? 'CBE Bank'
+          : undefined;
   if (
     providerCode === undefined ||
     expectedProviderDisplayName === undefined ||
@@ -382,6 +400,42 @@ export class PostgresOwnerReceiverAccounts {
   ): Promise<OwnerReceiverAccount> {
     validateRotation(authUserId, request);
     try {
+      if (request.providerCode === 'cbe_bank') {
+        const protectedReference = protectReceiverAccountReference({
+          provider: 'cbe_bank',
+          reference: request.accountReference,
+          secrets: this.secrets,
+        });
+        const result = await this.database.query(ROTATE_CBE_BANK_SQL, [
+          authUserId,
+          request.requestId,
+          request.accountHolderName,
+          protectedReference.ciphertext,
+          protectedReference.fingerprint,
+          protectedReference.masked,
+          request.rotationReason,
+        ]);
+        const row = result.rows.length === 1 ? rowObject(result.rows[0]) : undefined;
+        if (
+          !row ||
+          typeof row.receiver_revision_id !== 'string' ||
+          !UUID_PATTERN.test(row.receiver_revision_id)
+        )
+          throw new OwnerReceiverAccountUnavailableError();
+        const saved = (await this.list(authUserId)).find(
+          (receiver) => receiver.receiverRevisionId === row.receiver_revision_id,
+        );
+        if (
+          !saved ||
+          saved.providerCode !== 'cbe_bank' ||
+          saved.accountHolderName !== request.accountHolderName ||
+          saved.accountReferenceMasked !== protectedReference.masked ||
+          saved.rotationReason !== request.rotationReason ||
+          !saved.protectedReference
+        )
+          throw new OwnerReceiverAccountUnavailableError();
+        return Object.freeze(saved);
+      }
       if (request.providerCode === 'cbe_birr') {
         if (!this.cbeBirrLookupSecrets) throw new OwnerReceiverAccountUnavailableError();
         const history = await this.list(authUserId);

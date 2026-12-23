@@ -131,7 +131,7 @@ export interface TelegramTelebirrPaymentPromptInput {
 }
 
 export interface TelegramCombinedPaymentReceiver {
-  readonly providerCode: 'telebirr' | 'cbe_birr';
+  readonly providerCode: 'telebirr' | 'cbe_birr' | 'cbe_bank';
   readonly receiverAccountHolderName: string;
   readonly receiverAccountReference: string;
 }
@@ -178,7 +178,7 @@ export function telegramDepositInstructionEntities(
     { type: 'bold', offset: title.length + 1, length: amount.length },
     ...numberEntities,
   ];
-  for (const match of text.matchAll(/(?:^|\n)(TeleBirr|CBE Birr)(?=\n)/gu)) {
+  for (const match of text.matchAll(/(?:^|\n)(TeleBirr|CBE Birr|CBE Bank)(?=\n)/gu)) {
     entities.push({
       type: 'bold',
       offset: match.index + match[0].length - match[1]!.length,
@@ -210,13 +210,20 @@ function renderTelegramCombinedPaymentPrompt(
   if (
     !validPlayerId(input.playerId) ||
     input.receivers.length < 1 ||
-    input.receivers.length > 2 ||
-    (input.receivers.length === 2 &&
-      (input.receivers[0]?.providerCode !== 'telebirr' ||
-        input.receivers[1]?.providerCode !== 'cbe_birr')) ||
+    input.receivers.length > 3 ||
+    new Set(input.receivers.map((receiver) => receiver.providerCode)).size !==
+      input.receivers.length ||
+    input.receivers.some(
+      (receiver, index) =>
+        index > 0 &&
+        ['telebirr', 'cbe_birr', 'cbe_bank'].indexOf(receiver.providerCode) <=
+          ['telebirr', 'cbe_birr', 'cbe_bank'].indexOf(input.receivers[index - 1]!.providerCode),
+    ) ||
     input.receivers.some(
       (receiver) =>
-        (receiver.providerCode !== 'telebirr' && receiver.providerCode !== 'cbe_birr') ||
+        (receiver.providerCode !== 'telebirr' &&
+          receiver.providerCode !== 'cbe_birr' &&
+          receiver.providerCode !== 'cbe_bank') ||
         receiver.receiverAccountHolderName !== receiver.receiverAccountHolderName.trim() ||
         Array.from(receiver.receiverAccountHolderName).length < 2 ||
         Array.from(receiver.receiverAccountHolderName).length > 160 ||
@@ -234,7 +241,11 @@ function renderTelegramCombinedPaymentPrompt(
         : 'Send 25–25,000 ETB.',
     ...input.receivers.flatMap((receiver) => [
       '',
-      receiver.providerCode === 'telebirr' ? 'TeleBirr' : 'CBE Birr',
+      receiver.providerCode === 'telebirr'
+        ? 'TeleBirr'
+        : receiver.providerCode === 'cbe_birr'
+          ? 'CBE Birr'
+          : 'CBE Bank',
       `Name: ${receiver.receiverAccountHolderName}`,
       `Number: ${localNumbers ? toTelegramLocalReceiverNumber(receiver.receiverAccountReference) : receiver.receiverAccountReference}`,
     ]),
@@ -267,10 +278,15 @@ export function parseTelegramCombinedPaymentPromptReply(value: unknown): string 
   const playerId = /(?:^|\n)Saved Player ID: ([^\s]+)(?:\n|$)/u.exec(message.text)?.[1];
   const receivers = [
     ...message.text.matchAll(
-      /(?:^|\n)(TeleBirr|CBE Birr)\nName: ([^\r\n]+)\nNumber: ([0-9]{9,24})(?=\n|$)/gu,
+      /(?:^|\n)(TeleBirr|CBE Birr|CBE Bank)\nName: ([^\r\n]+)\nNumber: ([0-9]{9,24})(?=\n|$)/gu,
     ),
   ].map((match) => ({
-    providerCode: match[1] === 'TeleBirr' ? ('telebirr' as const) : ('cbe_birr' as const),
+    providerCode:
+      match[1] === 'TeleBirr'
+        ? ('telebirr' as const)
+        : match[1] === 'CBE Birr'
+          ? ('cbe_birr' as const)
+          : ('cbe_bank' as const),
     receiverAccountHolderName: match[2]!,
     receiverAccountReference: match[3]!,
   }));

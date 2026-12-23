@@ -51,6 +51,7 @@ export async function captureTelegramReceiverSmsCandidate(
     config.financialActionsMode !== 'live' ||
     !config.telegramActionCapability.enabled ||
     runtime.depositProofReferenceProfileVersion !== 2 ||
+    action.providerCode === 'cbe_bank' ||
     !UUID.test(originInboundEventId) ||
     !REFERENCE.test(action.transactionReference)
   ) {

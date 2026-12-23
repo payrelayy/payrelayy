@@ -3,7 +3,7 @@ import {
   type DepositReferenceProtectionSecrets,
 } from '@fetanagent/deposit-reference-protection';
 
-export type PaymentMethodCode = 'telebirr' | 'cbe_birr';
+export type PaymentMethodCode = 'telebirr' | 'cbe_birr' | 'cbe_bank';
 
 export interface OwnerPaymentMethod {
   readonly providerCode: PaymentMethodCode;
@@ -112,7 +112,9 @@ function decodeMethod(
     throw new OwnerPaymentMethodsUnavailableError();
   const row = value as Record<string, unknown>;
   if (
-    (row.provider_code !== 'telebirr' && row.provider_code !== 'cbe_birr') ||
+    (row.provider_code !== 'telebirr' &&
+      row.provider_code !== 'cbe_birr' &&
+      row.provider_code !== 'cbe_bank') ||
     typeof row.owner_enabled !== 'boolean' ||
     typeof row.readiness !== 'string' ||
     !READINESS.has(row.readiness) ||
@@ -179,7 +181,13 @@ export class PostgresOwnerPaymentMethods {
         [authUserId],
       );
       const methods = result.rows.map((row) => decodeMethod(row, this.revealSecrets));
-      if (methods.length !== 2 || new Set(methods.map((method) => method.providerCode)).size !== 2)
+      if (
+        methods.length < 2 ||
+        methods.length > 3 ||
+        !methods.some((method) => method.providerCode === 'telebirr') ||
+        !methods.some((method) => method.providerCode === 'cbe_birr') ||
+        new Set(methods.map((method) => method.providerCode)).size !== methods.length
+      )
         throw new OwnerPaymentMethodsUnavailableError();
       return Object.freeze(methods);
     } catch {
@@ -196,7 +204,7 @@ export class PostgresOwnerPaymentMethods {
     if (
       !UUID.test(authUserId) ||
       !UUID_V4.test(requestId) ||
-      !['telebirr', 'cbe_birr'].includes(providerCode) ||
+      !['telebirr', 'cbe_birr', 'cbe_bank'].includes(providerCode) ||
       typeof enabled !== 'boolean'
     )
       throw new OwnerPaymentMethodsRejectedError();
@@ -259,20 +267,23 @@ export class PostgresOwnerPaymentMethods {
     return this.availability(authUserId);
   }
 
-  async publicStatus(): Promise<Readonly<Record<PaymentMethodCode, boolean>>> {
+  async publicStatus(): Promise<Readonly<Record<'telebirr' | 'cbe_birr', boolean>>> {
     try {
       const result = await this.database.query(
         'select provider_code, accepting from app.public_provider_deposit_controls()',
         [],
       );
-      if (result.rows.length !== 2) throw new OwnerPaymentMethodsUnavailableError();
+      if (result.rows.length < 2 || result.rows.length > 3)
+        throw new OwnerPaymentMethodsUnavailableError();
       const values: Partial<Record<PaymentMethodCode, boolean>> = {};
       for (const row of result.rows) {
         if (!row || typeof row !== 'object' || Array.isArray(row))
           throw new OwnerPaymentMethodsUnavailableError();
         const item = row as Record<string, unknown>;
         if (
-          (item.provider_code !== 'telebirr' && item.provider_code !== 'cbe_birr') ||
+          (item.provider_code !== 'telebirr' &&
+            item.provider_code !== 'cbe_birr' &&
+            item.provider_code !== 'cbe_bank') ||
           typeof item.accepting !== 'boolean' ||
           item.provider_code in values
         )
@@ -326,7 +337,11 @@ export class PostgresOwnerPaymentMethods {
         methods: Object.freeze(
           methods.map((row) => {
             const implemented =
-              (row.code === 'telebirr' || row.code === 'cbe_birr') && row.adapter_key === row.code;
+              ((row.code === 'telebirr' || row.code === 'cbe_birr') &&
+                row.adapter_key === row.code) ||
+              (row.code === 'cbe_bank' &&
+                row.display_name === 'CBE Bank' &&
+                row.adapter_key === 'cbe-bank-vat-receipt-v1');
             return Object.freeze({
               code: row.code as string,
               displayName: row.display_name as string,

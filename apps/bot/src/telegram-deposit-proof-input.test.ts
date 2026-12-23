@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   TELEGRAM_DEPOSIT_PROOF_COMMAND_MAX_BYTES,
+  reduceTelegramAutoDepositProofInput,
   reduceTelegramAutoReceiverSmsProofInput,
   reduceTelegramDepositProofInput,
 } from './telegram-deposit-proof-input.js';
 import {
   reduceTelegramAutoReceiverSmsMediaSubmission,
+  reduceTelegramAutoReceiverSmsTextSubmission,
   reduceTelegramDepositProofCommand,
   reduceTelegramDepositProofSubmission,
   reduceTelegramGuidedDepositMediaSubmission,
@@ -33,6 +35,113 @@ const paymentPrompt = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Telegram amount-free payment proof input', () => {
+  it('automatically identifies a CBE Bank FT in text, screenshot text and PDF text', () => {
+    const reference = 'FT26001ABCDE';
+    for (const [proof, source] of [
+      [reference, 'sms'],
+      [`Reference No. (VAT Invoice No) ${reference}`, 'ocr_text'],
+      [`Commercial Bank of Ethiopia\nReference No. (VAT Invoice No) ${reference}`, 'pdf_text'],
+      [`https://apps.cbe.com.et:100/?id=${reference}12345678`, 'sms'],
+    ] as const) {
+      expect(reduceTelegramAutoDepositProofInput(proof, source, true)).toEqual({
+        kind: 'candidate',
+        providerCode: 'cbe_bank',
+        transactionReference: reference,
+      });
+    }
+    expect(
+      reduceTelegramAutoDepositProofInput('https://mbreciept.cbe.com.et/v2-example', 'sms', true),
+    ).toEqual({ kind: 'ask_ft' });
+    expect(reduceTelegramAutoDepositProofInput(reference, 'sms', false)).toEqual({
+      kind: 'invalid_input',
+    });
+  });
+
+  it('routes an identified bank FT through the saved Player action without treating a link as proof', () => {
+    expect(
+      reduceTelegramAutoReceiverSmsTextSubmission(
+        {
+          ...metadata,
+          command: 'FT26001ABCDE',
+          replyToMessage: undefined,
+        },
+        true,
+      ),
+    ).toMatchObject({
+      kind: 'action',
+      action: { kind: 'saved_cbe_bank_proof_command', transactionReference: 'FT26001ABCDE' },
+    });
+    expect(
+      reduceTelegramAutoReceiverSmsTextSubmission(
+        {
+          ...metadata,
+          command: 'FTABCDEFGHIJ',
+          replyToMessage: undefined,
+        },
+        true,
+      ),
+    ).toMatchObject({
+      kind: 'action',
+      action: { kind: 'saved_cbe_bank_proof_command', transactionReference: 'FTABCDEFGHIJ' },
+    });
+    expect(
+      reduceTelegramAutoReceiverSmsMediaSubmission(
+        {
+          ...metadata,
+          caption: undefined,
+          extractedText: 'Reference No. (VAT Invoice No) FT26001ABCDE',
+          sourceKind: 'pdf_text',
+          replyToMessage: undefined,
+        },
+        true,
+      ),
+    ).toMatchObject({
+      kind: 'action',
+      action: { kind: 'saved_cbe_bank_proof_command', transactionReference: 'FT26001ABCDE' },
+    });
+    expect(
+      reduceTelegramAutoReceiverSmsTextSubmission(
+        {
+          ...metadata,
+          command: 'https://mbreciept.cbe.com.et/v2-example',
+          replyToMessage: undefined,
+        },
+        true,
+      ),
+    ).toEqual({ kind: 'ask_ft' });
+  });
+
+  it('accepts an explicit bank command when enabled and still identifies the reference itself', () => {
+    expect(
+      reduceTelegramDepositProofSubmission(
+        {
+          ...metadata,
+          command: '/deposit cbe_bank PLAYER-DEMO-42 Reference No. FT26001ABCDE',
+        },
+        true,
+        true,
+      ),
+    ).toMatchObject({
+      kind: 'action',
+      action: {
+        kind: 'deposit_proof_command',
+        providerCode: 'cbe_bank',
+        playerId: 'PLAYER-DEMO-42',
+        transactionReference: 'FT26001ABCDE',
+      },
+    });
+    expect(
+      reduceTelegramDepositProofSubmission(
+        {
+          ...metadata,
+          command: '/deposit cbe_bank PLAYER-DEMO-42 FT26001ABCDE',
+        },
+        true,
+        false,
+      ),
+    ).toEqual({ kind: 'invalid_input' });
+  });
+
   it('chooses the incoming SMS ledger from an exact 10 or 11 character reference', () => {
     expect(reduceTelegramAutoReceiverSmsProofInput(' tb12345678 ')).toEqual({
       kind: 'candidate',

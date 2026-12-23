@@ -82,6 +82,7 @@ import {
   registerReceiverSmsPaymentLedgerSqlTests,
   registerReceiverSmsSettlementRetrySqlTests,
 } from './receiver-sms-payment-ledger.suite.js';
+import { registerCbeBankLocalSqlTests } from './cbe-bank-local.suite.js';
 
 type RoleRow = {
   readonly rolbypassrls: boolean;
@@ -293,6 +294,16 @@ const referralNotificationsHistoryMigrationName =
 const telegramMediaJobsMigrationName = '20261217201500_telegram_media_jobs.sql';
 const ownerFencedOutsideCreditMigrationName =
   '20261221140843_owner_reviewed_fenced_outside_credit.sql';
+const cbeBankReceiptFoundationMigrationName = '20261223124000_cbe_bank_receipt_foundation.sql';
+const cbeBankSourceQueueMigrationName = '20261223130000_cbe_bank_source_queue.sql';
+const cbeBankOwnerReceiverMigrationName = '20261223131000_cbe_bank_owner_receiver.sql';
+const cbeBankTelegramCandidateMigrationName = '20261223132000_cbe_bank_telegram_candidate.sql';
+const cbeBankAtomicSettlementMigrationName = '20261223133000_cbe_bank_atomic_settlement.sql';
+const cbeBankExecutionAdmissionMigrationName = '20261223134000_cbe_bank_execution_admission.sql';
+const cbeBankOwnerDestinationMigrationName = '20261223135000_cbe_bank_owner_and_destination.sql';
+const cbeBankCustomerGrantsMigrationName = '20261223136000_cbe_bank_customer_grants.sql';
+const cbeBankTelegramOutcomesMigrationName = '20261223137000_cbe_bank_telegram_outcomes.sql';
+const cbeBankOwnerReviewMigrationName = '20261223138000_cbe_bank_owner_review.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -768,6 +779,16 @@ describe('disposable SQL migration baseline', () => {
         name !== depositRangeMigrationName &&
         name !== telegramMediaJobsMigrationName &&
         name !== ownerFencedOutsideCreditMigrationName &&
+        name !== cbeBankReceiptFoundationMigrationName &&
+        name !== cbeBankSourceQueueMigrationName &&
+        name !== cbeBankOwnerReceiverMigrationName &&
+        name !== cbeBankTelegramCandidateMigrationName &&
+        name !== cbeBankAtomicSettlementMigrationName &&
+        name !== cbeBankExecutionAdmissionMigrationName &&
+        name !== cbeBankOwnerDestinationMigrationName &&
+        name !== cbeBankCustomerGrantsMigrationName &&
+        name !== cbeBankTelegramOutcomesMigrationName &&
+        name !== cbeBankOwnerReviewMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11484,7 +11505,19 @@ describe('production deposit policy cutovers', () => {
     expect(currentAuthorization.rows).toEqual([
       { minimum_amount_minor: '2500', event_kind: 'authorize' },
     ]);
-    const expected = await listMigrationsLexically(environment.migrationsDirectory);
+    const expected = (await listMigrationsLexically(environment.migrationsDirectory)).filter(
+      (name) =>
+        name !== cbeBankReceiptFoundationMigrationName &&
+        name !== cbeBankSourceQueueMigrationName &&
+        name !== cbeBankOwnerReceiverMigrationName &&
+        name !== cbeBankTelegramCandidateMigrationName &&
+        name !== cbeBankAtomicSettlementMigrationName &&
+        name !== cbeBankExecutionAdmissionMigrationName &&
+        name !== cbeBankOwnerDestinationMigrationName &&
+        name !== cbeBankCustomerGrantsMigrationName &&
+        name !== cbeBankTelegramOutcomesMigrationName &&
+        name !== cbeBankOwnerReviewMigrationName,
+    );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',
     );
@@ -12042,5 +12075,11 @@ describe('production deposit policy cutovers', () => {
   registerReferralRewardsSqlTests(
     () => postCutoverClient,
     () => ownerAuthUserId,
+  );
+  registerCbeBankLocalSqlTests(
+    () => postCutoverClient,
+    () => postCutoverOwnerAdminId,
+    () => ownerAuthUserId,
+    () => environment.migrationsDirectory,
   );
 });

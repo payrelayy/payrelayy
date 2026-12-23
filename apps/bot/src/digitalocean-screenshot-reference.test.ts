@@ -56,6 +56,16 @@ describe('DigitalOcean screenshot reference candidate reader', () => {
     }
   });
 
+  it('recognizes an exact 12-character CBE Bank FT from a screenshot', async () => {
+    for (const reference of ['ft26001abcde', 'ftabcdefghij']) {
+      const result = await readDigitalOceanScreenshotReference(image, 'image/png', {
+        ...dependencies,
+        fetch: async () => completion(reference),
+      });
+      expect(result).toMatchObject({ kind: 'candidate', reference: reference.toUpperCase() });
+    }
+  });
+
   it('withholds a reference from a truncated model response', async () => {
     for (const content of ['CBE12345678', null]) {
       const result = await readDigitalOceanScreenshotReference(image, 'image/png', {

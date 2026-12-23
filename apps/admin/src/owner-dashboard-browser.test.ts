@@ -1242,6 +1242,37 @@ describe('read-only TeleBirr receiver-change review queue', () => {
 });
 
 describe('Owner manual payment review', () => {
+  it('shows a retired CBE Bank receiver as read-only review work', async () => {
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url.startsWith('/v1/owner/cbe-bank-reviews?')
+          ? response(200, {
+              reviews: [
+                {
+                  candidateId: '22222222-2222-4222-8222-222222222222',
+                  referenceMasked: '***BCDE',
+                  reference: 'FT26001ABCDE',
+                  submittedAt: '2026-12-23T10:00:00Z',
+                  playerId: '12345678',
+                  reasonCode: 'old_receiver',
+                  amountMinor: '23000',
+                  paymentAt: '2026-12-23T09:59:00Z',
+                  receiverMasked: '***8468',
+                },
+              ],
+            })
+          : undefined,
+    });
+    await browser.signIn();
+    await browser.call('loadCbeBankReviews');
+    const list = browser.element('#cbe-bank-review-list');
+    expect(list.children).toHaveLength(1);
+    expect(JSON.stringify(list)).toContain('FT26001ABCDE');
+    expect(JSON.stringify(list)).toContain('old receiver');
+    expect(JSON.stringify(list)).toContain('12345678');
+    expect(JSON.stringify(list)).not.toContain('Approve');
+  });
+
   const pending = {
     caseId: null,
     candidateId: '22222222-2222-4222-8222-222222222222',

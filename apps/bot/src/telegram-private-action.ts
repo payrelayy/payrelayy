@@ -15,6 +15,7 @@ import type { TelebirrCandidateSourceKind } from '@fetanagent/telebirr-verificat
 import {
   isBoundedTelegramDepositProofText,
   reduceTelegramAutoReceiverSmsProofInput,
+  reduceTelegramAutoDepositProofInput,
   reduceTelegramDepositProofInput,
 } from './telegram-deposit-proof-input.js';
 import {
@@ -222,18 +223,16 @@ export function reduceTelegramSavedCbeSmsDestinationAction(
 
 export function reduceTelegramSavedCombinedDestinationAction(
   metadata: TelegramPrivateActionMetadata,
-  methods: { readonly telebirr: boolean; readonly cbe_birr: boolean },
+  methods: { readonly telebirr: boolean; readonly cbe_birr: boolean; readonly cbe_bank?: boolean },
 ): TelegramPrivateActionEnvelope | undefined {
   const identity = toTelegramPrivateActionIdentity(metadata);
   if (!identity) return undefined;
-  const providerCodes = methods.telebirr
-    ? methods.cbe_birr
-      ? (['telebirr', 'cbe_birr'] as const)
-      : (['telebirr'] as const)
-    : methods.cbe_birr
-      ? (['cbe_birr'] as const)
-      : undefined;
-  return providerCodes
+  const providerCodes = [
+    ...(methods.telebirr ? ['telebirr' as const] : []),
+    ...(methods.cbe_birr ? ['cbe_birr' as const] : []),
+    ...(methods.cbe_bank ? ['cbe_bank' as const] : []),
+  ];
+  return providerCodes.length > 0
     ? { ...identity, kind: 'saved_combined_destination_command', providerCodes }
     : undefined;
 }
@@ -610,16 +609,19 @@ export type TelegramDepositProofSubmission =
           kind:
             | 'deposit_proof_command'
             | 'saved_telebirr_proof_command'
-            | 'saved_receiver_sms_proof_command';
+            | 'saved_receiver_sms_proof_command'
+            | 'saved_cbe_bank_proof_command';
         }
       >;
     }
   | { readonly kind: 'selection_required' }
-  | { readonly kind: 'invalid_input' };
+  | { readonly kind: 'invalid_input' }
+  | { readonly kind: 'ask_ft' };
 
 /** Choose the SMS ledger from one extracted reference, regardless of the instruction replied to. */
 export function reduceTelegramAutoReceiverSmsTextSubmission(
   metadata: TelegramDepositCommandMetadata & { readonly replyToMessage: unknown },
+  cbeBankEnabled = false,
 ): TelegramDepositProofSubmission | undefined {
   const identity = toTelegramPrivateActionIdentity(metadata);
   const command = metadata.command;
@@ -633,12 +635,13 @@ export function reduceTelegramAutoReceiverSmsTextSubmission(
   const playerId = paymentPlayerId ?? combinedPlayerId ?? legacyInput?.playerId;
   const proofText = legacyReply ? legacyInput?.proofText : command;
   const looksLikeProof =
+    (cbeBankEnabled && /\bFT[A-Za-z0-9]{10}\b/iu.test(command)) ||
     /^(?=[A-Za-z0-9]{8,32}$)(?=.*[0-9])[A-Za-z0-9]+$/u.test(command.trim()) ||
     /(?:https:\/\/|transaction|receipt|reference|txn\s*id|order\s*id|invoice)/iu.test(command);
   if (!paymentPlayerId && !legacyReply && !cbeReply && !combinedPlayerId && !looksLikeProof)
     return undefined;
   if (typeof proofText !== 'string') return { kind: 'invalid_input' };
-  const input = reduceTelegramAutoReceiverSmsProofInput(proofText);
+  const input = reduceTelegramAutoDepositProofInput(proofText, 'sms', cbeBankEnabled);
   if (input.kind !== 'candidate') return input;
   return playerId
     ? {
@@ -651,19 +654,29 @@ export function reduceTelegramAutoReceiverSmsTextSubmission(
           transactionReference: input.transactionReference,
         },
       }
-    : {
-        kind: 'action',
-        action: {
-          ...identity,
-          kind: 'saved_receiver_sms_proof_command',
-          providerCode: input.providerCode,
-          transactionReference: input.transactionReference,
-        },
-      };
+    : input.providerCode === 'cbe_bank'
+      ? {
+          kind: 'action',
+          action: {
+            ...identity,
+            kind: 'saved_cbe_bank_proof_command',
+            transactionReference: input.transactionReference,
+          },
+        }
+      : {
+          kind: 'action',
+          action: {
+            ...identity,
+            kind: 'saved_receiver_sms_proof_command',
+            providerCode: input.providerCode,
+            transactionReference: input.transactionReference,
+          },
+        };
 }
 
 export function reduceTelegramAutoReceiverSmsMediaSubmission(
   metadata: TelegramGuidedDepositMediaMetadata,
+  cbeBankEnabled = false,
 ): TelegramDepositProofSubmission | undefined {
   const identity = toTelegramPrivateActionIdentity(metadata);
   if (!identity) return undefined;
@@ -674,9 +687,10 @@ export function reduceTelegramAutoReceiverSmsMediaSubmission(
     /^[A-Za-z0-9]{8,32}$/u.test(value.trim()) ? `Transaction ID: ${value.trim()}` : value;
   const caption = labelBareReference(metadata.caption ?? '');
   const recognized = labelBareReference(metadata.extractedText);
-  const input = reduceTelegramAutoReceiverSmsProofInput(
+  const input = reduceTelegramAutoDepositProofInput(
     caption ? `${caption}\n${recognized}` : recognized,
     metadata.sourceKind,
+    cbeBankEnabled,
   );
   if (input.kind !== 'candidate') return input;
   const playerId = parseTelegramTelebirrPaymentPromptReply(metadata.replyToMessage);
@@ -691,15 +705,24 @@ export function reduceTelegramAutoReceiverSmsMediaSubmission(
           transactionReference: input.transactionReference,
         },
       }
-    : {
-        kind: 'action',
-        action: {
-          ...identity,
-          kind: 'saved_receiver_sms_proof_command',
-          providerCode: input.providerCode,
-          transactionReference: input.transactionReference,
-        },
-      };
+    : input.providerCode === 'cbe_bank'
+      ? {
+          kind: 'action',
+          action: {
+            ...identity,
+            kind: 'saved_cbe_bank_proof_command',
+            transactionReference: input.transactionReference,
+          },
+        }
+      : {
+          kind: 'action',
+          action: {
+            ...identity,
+            kind: 'saved_receiver_sms_proof_command',
+            providerCode: input.providerCode,
+            transactionReference: input.transactionReference,
+          },
+        };
 }
 
 /**
@@ -780,6 +803,7 @@ export function reduceTelegramGuidedDepositMediaSubmission(
 export function reduceTelegramDepositProofSubmission(
   metadata: TelegramDepositCommandMetadata,
   autoDetectProvider = false,
+  cbeBankEnabled = false,
 ): TelegramDepositProofSubmission | undefined {
   const identity = toTelegramPrivateActionIdentity(metadata);
   if (
@@ -790,19 +814,26 @@ export function reduceTelegramDepositProofSubmission(
     return undefined;
   }
   if (!isBoundedTelegramDepositProofText(metadata.command)) return { kind: 'invalid_input' };
-  const match = /^\/deposit (cbe_birr|telebirr) ([^\s]+) ([\s\S]+)$/u.exec(metadata.command);
+  const match = /^\/deposit (cbe_birr|telebirr|cbe_bank) ([^\s]+) ([\s\S]+)$/u.exec(
+    metadata.command,
+  );
   if (!match) return { kind: 'invalid_input' };
   const [, providerCode, playerId, proofText] = match;
   if (
-    (providerCode !== 'cbe_birr' && providerCode !== 'telebirr') ||
+    (providerCode !== 'cbe_birr' && providerCode !== 'telebirr' && providerCode !== 'cbe_bank') ||
     !validPlayerIdText(playerId) ||
     !proofText
   ) {
     return { kind: 'invalid_input' };
   }
-  const input = autoDetectProvider
-    ? reduceTelegramAutoReceiverSmsProofInput(proofText)
-    : reduceTelegramDepositProofInput(providerCode, proofText);
+  const input =
+    providerCode === 'cbe_bank'
+      ? cbeBankEnabled
+        ? reduceTelegramAutoDepositProofInput(proofText, 'sms', true)
+        : { kind: 'invalid_input' as const }
+      : autoDetectProvider
+        ? reduceTelegramAutoDepositProofInput(proofText, 'sms', cbeBankEnabled)
+        : reduceTelegramDepositProofInput(providerCode, proofText);
   if (input.kind !== 'candidate') return input;
   return {
     kind: 'action',
@@ -811,7 +842,9 @@ export function reduceTelegramDepositProofSubmission(
       kind: 'deposit_proof_command',
       providerCode:
         'providerCode' in input &&
-        (input.providerCode === 'telebirr' || input.providerCode === 'cbe_birr')
+        (input.providerCode === 'telebirr' ||
+          input.providerCode === 'cbe_birr' ||
+          input.providerCode === 'cbe_bank')
           ? input.providerCode
           : providerCode,
       playerId,

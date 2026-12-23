@@ -1305,7 +1305,7 @@ export function buildCustomerWebApp(options: CustomerWebAppOptions) {
         masked: protectedReference.masked,
         playerId,
         profileVersion: dryRunDepositProof.protectionProfileVersion,
-        provider: protectedReference.provider,
+        provider,
         requestKey,
       });
       return captured.ok && captured.provider === provider && captured.status === 'proof_received'

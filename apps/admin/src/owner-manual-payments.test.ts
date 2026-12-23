@@ -25,6 +25,48 @@ const displaySecrets = {
 };
 
 describe('Owner manual payment boundary', () => {
+  it('opens one held bank reference only for the Owner review projection', async () => {
+    const proof = protectDepositProofReference({
+      provider: 'cbe_bank',
+      reference: 'FT26001ABCDE',
+      secrets: displaySecrets.proofSecrets,
+    });
+    const service = new PostgresOwnerManualPayments(
+      {
+        query: async (sql, values) => {
+          expect(sql).toContain('app.list_owner_cbe_bank_review_cases');
+          expect(values).toEqual([actor, 25]);
+          return {
+            rows: [
+              {
+                candidate_id: candidate,
+                reference_ciphertext: proof.ciphertext,
+                reference_fingerprint: proof.fingerprint,
+                reference_masked: proof.masked,
+                submitted_at: new Date('2026-12-23T10:00:00Z'),
+                player_id: '12345678',
+                reason_code: 'old_receiver',
+                amount_minor: '23000',
+                payment_at: new Date('2026-12-23T09:59:00Z'),
+                receiver_masked: '***8468',
+              },
+            ],
+          };
+        },
+      },
+      displaySecrets,
+    );
+    await expect(service.listCbeBankReviewCases(actor)).resolves.toMatchObject([
+      {
+        candidateId: candidate,
+        reference: 'FT26001ABCDE',
+        playerId: '12345678',
+        reasonCode: 'old_receiver',
+        amountMinor: '23000',
+      },
+    ]);
+  });
+
   it.each(['pending', 'approved', 'rejected'] as const)(
     'opens the full CBE reference and receiver in a %s submission',
     async (status) => {

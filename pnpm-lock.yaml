@@ -101,6 +101,9 @@ importers:
 
   apps/bot:
     dependencies:
+      '@fetanagent/cbe-bank-receipt':
+        specifier: workspace:*
+        version: link:../../packages/cbe-bank-receipt
       '@fetanagent/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -122,6 +125,19 @@ importers:
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@24.13.3)
+
+  apps/cbe-bank-worker:
+    dependencies:
+      '@fetanagent/cbe-bank-receipt':
+        specifier: workspace:*
+        version: link:../../packages/cbe-bank-receipt
+      pg:
+        specifier: 8.22.0
+        version: 8.22.0
+    devDependencies:
+      '@types/pg':
+        specifier: 8.21.0
+        version: 8.21.0
 
   apps/companion-device-bridge:
     dependencies:
@@ -334,6 +350,21 @@ importers:
       '@fetanagent/agent-platform-contracts':
         specifier: workspace:*
         version: link:../agent-platform-contracts
+
+  packages/cbe-bank-receipt:
+    dependencies:
+      '@fetanagent/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@fetanagent/deposit-reference-protection':
+        specifier: workspace:*
+        version: link:../deposit-reference-protection
+      '@fetanagent/domain':
+        specifier: workspace:*
+        version: link:../domain
+      pdfjs-dist:
+        specifier: 6.2.108
+        version: 6.2.108
 
   packages/cbe-birr-authoritative-fixtures:
     dependencies:

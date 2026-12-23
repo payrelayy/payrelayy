@@ -3,6 +3,7 @@ import { BOT_PUBLIC_SUPPORT_CONTACT_URL } from '@fetanagent/config/bot';
 export interface TelegramPaymentMethods {
   readonly telebirr: boolean;
   readonly cbe_birr: boolean;
+  readonly cbe_bank?: boolean;
 }
 
 const CATALOG_URL = 'https://owner.fetanagent.com/v1/public/deposit-catalog';
@@ -109,6 +110,7 @@ function catalogFlags(value: unknown): TelegramPaymentMethods | undefined {
       methodCodes.has(method.code) ||
       (method.code !== 'telebirr' &&
         method.code !== 'cbe_birr' &&
+        method.code !== 'cbe_bank' &&
         (method.implemented || method.accepting)) ||
       (method.accepting && (!method.implemented || !kemerbetAvailable))
     )
@@ -117,7 +119,11 @@ function catalogFlags(value: unknown): TelegramPaymentMethods | undefined {
     flags.set(method.code, method.accepting);
   }
   if (!methodCodes.has('telebirr') || !methodCodes.has('cbe_birr')) return undefined;
-  return { telebirr: flags.get('telebirr')!, cbe_birr: flags.get('cbe_birr')! };
+  return {
+    telebirr: flags.get('telebirr')!,
+    cbe_birr: flags.get('cbe_birr')!,
+    ...(flags.get('cbe_bank') === true ? { cbe_bank: true } : {}),
+  };
 }
 
 /** A malformed or unavailable catalog falls back to the existing validated endpoint. */
@@ -125,10 +131,15 @@ export async function loadTelegramPaymentMethods(
   supportContactUrl: string | undefined,
   receiverSmsCandidateEnabled: boolean,
   fetchMethods: typeof fetch = fetch,
+  cbeBankCandidateEnabled = false,
 ): Promise<TelegramPaymentMethods> {
   // Local development without an Owner public URL keeps its existing test menu.
   if (supportContactUrl === undefined)
-    return { telebirr: true, cbe_birr: receiverSmsCandidateEnabled };
+    return {
+      telebirr: true,
+      cbe_birr: receiverSmsCandidateEnabled,
+      ...(cbeBankCandidateEnabled ? { cbe_bank: true } : {}),
+    };
   if (supportContactUrl !== BOT_PUBLIC_SUPPORT_CONTACT_URL) return OFF;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 2500);
@@ -149,6 +160,7 @@ export async function loadTelegramPaymentMethods(
         return Object.freeze({
           telebirr: catalog.telebirr,
           cbe_birr: receiverSmsCandidateEnabled && catalog.cbe_birr,
+          ...(cbeBankCandidateEnabled && catalog.cbe_bank ? { cbe_bank: true } : {}),
         });
     } catch {
       // The old endpoint stays authoritative while the catalog is rolled out.

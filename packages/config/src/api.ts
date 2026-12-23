@@ -93,6 +93,7 @@ export type ApiTelegramPlayerActionRuntimeConfig =
       readonly routineTelebirrCandidateStagingEnabled: false;
       readonly routineTelebirrCandidateProductionEnabled: false;
       readonly receiverSmsCandidateProductionEnabled: false;
+      readonly cbeBankCandidateEnabled?: false;
       readonly cbeBirrBoundDryRunStagingEnabled: false;
       readonly cbeBirrBoundNoMoneyProductionEnabled: false;
       readonly tlsMode: undefined;
@@ -125,6 +126,7 @@ export type ApiTelegramPlayerActionRuntimeConfig =
       /** Production-only real-reference, amount-free candidate routing; default off. */
       readonly routineTelebirrCandidateProductionEnabled: boolean;
       readonly receiverSmsCandidateProductionEnabled: boolean;
+      readonly cbeBankCandidateEnabled?: boolean;
       readonly cbeBirrBoundDryRunStagingEnabled: boolean;
       readonly cbeBirrBoundNoMoneyProductionEnabled: boolean;
       readonly tlsMode: 'verify-full';
@@ -524,6 +526,11 @@ function loadApiTelegramPlayerActionRuntimeConfig(
     false,
     'TELEGRAM_RECEIVER_SMS_CANDIDATE_PRODUCTION_ENABLED',
   );
+  const cbeBankCandidateEnabled = booleanFromEnv(
+    environment.TELEGRAM_CBE_BANK_CANDIDATE_ENABLED,
+    false,
+    'TELEGRAM_CBE_BANK_CANDIDATE_ENABLED',
+  );
   const cbeBirrBoundDryRunStagingEnabled = booleanFromEnv(
     environment.TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED,
     false,
@@ -560,6 +567,9 @@ function loadApiTelegramPlayerActionRuntimeConfig(
         'TELEGRAM_RECEIVER_SMS_CANDIDATE_PRODUCTION_ENABLED requires the Player-action runtime.',
       );
     }
+    if (cbeBankCandidateEnabled) {
+      throw new Error('TELEGRAM_CBE_BANK_CANDIDATE_ENABLED requires the Player-action runtime.');
+    }
     return {
       enabled: false,
       deploymentTarget: undefined,
@@ -576,6 +586,7 @@ function loadApiTelegramPlayerActionRuntimeConfig(
       routineTelebirrCandidateStagingEnabled: false,
       routineTelebirrCandidateProductionEnabled: false,
       receiverSmsCandidateProductionEnabled: false,
+      cbeBankCandidateEnabled: false,
       cbeBirrBoundDryRunStagingEnabled: false,
       cbeBirrBoundNoMoneyProductionEnabled: false,
       tlsMode: undefined,
@@ -613,6 +624,12 @@ function loadApiTelegramPlayerActionRuntimeConfig(
     throw new Error(
       'TELEGRAM_RECEIVER_SMS_CANDIDATE_PRODUCTION_ENABLED is restricted to production.',
     );
+  }
+  if (
+    cbeBankCandidateEnabled &&
+    (!receiverSmsCandidateProductionEnabled || deploymentTarget !== 'production')
+  ) {
+    throw new Error('CBE Bank candidate intake requires the production SMS candidate route.');
   }
   if (receiverSmsCandidateProductionEnabled && routineTelebirrCandidateProductionEnabled) {
     throw new Error('The SMS and receipt candidate routes cannot run together.');
@@ -776,6 +793,7 @@ function loadApiTelegramPlayerActionRuntimeConfig(
     routineTelebirrCandidateStagingEnabled,
     routineTelebirrCandidateProductionEnabled,
     receiverSmsCandidateProductionEnabled,
+    cbeBankCandidateEnabled,
     cbeBirrBoundDryRunStagingEnabled,
     cbeBirrBoundNoMoneyProductionEnabled,
     tlsMode: 'verify-full',

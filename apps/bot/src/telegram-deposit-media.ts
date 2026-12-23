@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { TELEBIRR_CANDIDATE_EXTRACTION_MAX_INPUT_BYTES } from '@fetanagent/telebirr-verification-foundation/candidate-extraction';
+import { extractCbeBankCandidate } from '@fetanagent/cbe-bank-receipt';
 
 import { reduceTelegramAutoReceiverSmsProofInput } from './telegram-deposit-proof-input.js';
 
@@ -291,7 +292,8 @@ export async function recognizeTelegramProofMedia(
     // Text PDFs are common. An image-only PDF uses the bounded raster/OCR fallback below.
     if (
       embeddedText.trim().length > 0 &&
-      reduceTelegramAutoReceiverSmsProofInput(embeddedText, 'pdf_text').kind !== 'invalid_input'
+      (reduceTelegramAutoReceiverSmsProofInput(embeddedText, 'pdf_text').kind !== 'invalid_input' ||
+        extractCbeBankCandidate(embeddedText).kind !== 'invalid')
     ) {
       return boundedExtractedText(embeddedText);
     }

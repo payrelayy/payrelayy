@@ -40,11 +40,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function validReceiverPresentation(
   value: Record<string, unknown>,
-  provider: 'telebirr' | 'cbe_birr' = 'telebirr',
+  provider: 'telebirr' | 'cbe_birr' | 'cbe_bank' = 'telebirr',
 ): boolean {
   return (
     value.providerCode === provider &&
-    value.providerName === (provider === 'telebirr' ? 'TeleBirr' : 'CBE Birr') &&
+    value.providerName ===
+      (provider === 'telebirr' ? 'TeleBirr' : provider === 'cbe_birr' ? 'CBE Birr' : 'CBE Bank') &&
     typeof value.receiverAccountHolderName === 'string' &&
     value.receiverAccountHolderName === value.receiverAccountHolderName.trim() &&
     Array.from(value.receiverAccountHolderName).length >= 2 &&
@@ -70,13 +71,19 @@ function validOptionalSelectedPlayerId(value: Record<string, unknown>): boolean 
 }
 
 function validCombinedReceivers(value: unknown): boolean {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 2) return false;
+  if (!Array.isArray(value) || value.length < 1 || value.length > 3) return false;
+  const order = ['telebirr', 'cbe_birr', 'cbe_bank'];
+  if (
+    new Set(value.map((receiver: unknown) => (isRecord(receiver) ? receiver.providerCode : null)))
+      .size !== value.length
+  )
+    return false;
   return value.every((receiver: unknown, index: number) => {
     if (!isRecord(receiver)) return false;
     const provider = receiver.providerCode;
     return (
-      (provider === 'telebirr' || provider === 'cbe_birr') &&
-      (value.length === 1 || (index === 0 ? provider === 'telebirr' : provider === 'cbe_birr')) &&
+      (provider === 'telebirr' || provider === 'cbe_birr' || provider === 'cbe_bank') &&
+      (index === 0 || order.indexOf(provider) > order.indexOf(value[index - 1]?.providerCode)) &&
       Object.keys(receiver).sort().join(',') ===
         'providerCode,providerName,receiverAccountHolderName,receiverAccountMasked,receiverAccountReference' &&
       validReceiverPresentation(receiver, provider) &&
@@ -532,6 +539,15 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
         'closed',
         'recorded_elsewhere',
       ].includes(value.duplicateState as string))
+  ) {
+    return value as unknown as TelegramPrivateActionResult;
+  }
+  if (
+    value.outcome === 'cbe_bank_candidate_received' &&
+    keys.length === 5 &&
+    value.providerCode === 'cbe_bank' &&
+    value.providerName === 'CBE Bank' &&
+    (value.matchStatus === 'pending_lookup' || value.matchStatus === 'already_used')
   ) {
     return value as unknown as TelegramPrivateActionResult;
   }

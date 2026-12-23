@@ -5,6 +5,7 @@
   "type": "module",
   "dependencies": {
     "@fetanagent/config": "workspace:*",
+    "@fetanagent/cbe-bank-receipt": "workspace:*",
     "@fetanagent/contracts": "workspace:*",
     "@fetanagent/i18n": "workspace:*",
     "@fetanagent/telebirr-verification-foundation": "workspace:*",

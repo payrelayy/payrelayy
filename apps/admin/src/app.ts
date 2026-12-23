@@ -302,7 +302,11 @@ function exactOwnerKemerbetSessionQuarantine(value: unknown): boolean {
     quarantine.recoveryRequired === true
   );
 }
-const OWNER_RECEIVER_PROVIDERS = new Set<OwnerReceiverProvider>(['cbe_birr', 'telebirr']);
+const OWNER_RECEIVER_PROVIDERS = new Set<OwnerReceiverProvider>([
+  'cbe_birr',
+  'telebirr',
+  'cbe_bank',
+]);
 const OWNER_RECEIVER_ROTATION_REASONS = new Set<OwnerReceiverRotationReason>([
   'account_rotation',
   'initial_configuration',
@@ -1511,7 +1515,9 @@ export function buildOwnerControlApp(
     ]);
     if (
       body?.confirmation !== 'owner_confirmed_payment_method_control' ||
-      (body.providerCode !== 'telebirr' && body.providerCode !== 'cbe_birr') ||
+      (body.providerCode !== 'telebirr' &&
+        body.providerCode !== 'cbe_birr' &&
+        body.providerCode !== 'cbe_bank') ||
       typeof body.enabled !== 'boolean' ||
       !validPaymentMethodsMutationHeaders(request.raw.rawHeaders, body.requestId)
     )
@@ -3284,6 +3290,34 @@ export function buildOwnerControlApp(
         if (error instanceof OwnerAuthenticationRejectedError)
           return reply.code(403).send({ error: 'forbidden' });
         request.log.warn('Owner submitted payments are unavailable.');
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      }
+    },
+  );
+
+  app.get<{ Querystring: { limit?: string } }>(
+    '/v1/owner/cbe-bank-reviews',
+    async (request, reply) => {
+      try {
+        if (Object.keys(request.query).some((key) => key !== 'limit'))
+          return reply.code(400).send({ error: 'invalid_request' });
+        const limit = request.query.limit === undefined ? 25 : Number(request.query.limit);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)
+          return reply.code(400).send({ error: 'invalid_request' });
+        const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.manualPayments?.listCbeBankReviewCases)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const reviews = await dependencies.runtime.manualPayments.listCbeBankReviewCases(
+          actor,
+          limit,
+        );
+        return reply.header('Cache-Control', 'no-store').code(200).send({ reviews });
+      } catch (error) {
+        if (error instanceof OwnerManualPaymentRejectedError)
+          return reply.code(400).send({ error: 'invalid_request' });
+        if (error instanceof OwnerAuthenticationRejectedError)
+          return reply.code(403).send({ error: 'forbidden' });
+        request.log.warn('Owner CBE Bank reviews are unavailable.');
         return reply.code(503).send({ error: 'owner_control_unavailable' });
       }
     },

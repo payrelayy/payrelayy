@@ -592,25 +592,23 @@ export function parseTelegramPrivateActionEnvelope(
       const identity = parseActionIdentity(parsed);
       if (!identity || !Array.isArray(parsed.providerCodes)) return undefined;
       const codes = parsed.providerCodes;
-      if (codes.length === 1 && codes[0] === 'telebirr')
-        return {
-          ...identity,
-          kind: 'saved_combined_destination_command',
-          providerCodes: ['telebirr'],
-        };
-      if (codes.length === 1 && codes[0] === 'cbe_birr')
-        return {
-          ...identity,
-          kind: 'saved_combined_destination_command',
-          providerCodes: ['cbe_birr'],
-        };
-      if (codes.length === 2 && codes[0] === 'telebirr' && codes[1] === 'cbe_birr')
-        return {
-          ...identity,
-          kind: 'saved_combined_destination_command',
-          providerCodes: ['telebirr', 'cbe_birr'],
-        };
-      return undefined;
+      const ordered = ['telebirr', 'cbe_birr', 'cbe_bank'];
+      if (
+        codes.length < 1 ||
+        codes.length > 3 ||
+        codes.some(
+          (code, index) =>
+            typeof code !== 'string' ||
+            !ordered.includes(code) ||
+            (index > 0 && ordered.indexOf(code) <= ordered.indexOf(codes[index - 1])),
+        )
+      )
+        return undefined;
+      return {
+        ...identity,
+        kind: 'saved_combined_destination_command',
+        providerCodes: codes as Array<'telebirr' | 'cbe_birr' | 'cbe_bank'>,
+      };
     }
     case 'save_player_selection_command': {
       if (!hasOnlyKeys(parsed, PLAYER_ID_TEXT_KEYS)) return undefined;
@@ -649,6 +647,19 @@ export function parseTelegramPrivateActionEnvelope(
             ...identity,
             kind: 'saved_receiver_sms_proof_command',
             providerCode: parsed.providerCode,
+            transactionReference: parsed.transactionReference,
+          }
+        : undefined;
+    }
+    case 'saved_cbe_bank_proof_command': {
+      if (!hasOnlyKeys(parsed, SAVED_PROOF_KEYS)) return undefined;
+      const identity = parseActionIdentity(parsed);
+      return identity &&
+        typeof parsed.transactionReference === 'string' &&
+        /^FT[A-Z0-9]{10}$/u.test(parsed.transactionReference)
+        ? {
+            ...identity,
+            kind: 'saved_cbe_bank_proof_command',
             transactionReference: parsed.transactionReference,
           }
         : undefined;
@@ -730,9 +741,13 @@ export function parseTelegramPrivateActionEnvelope(
       const identity = parseActionIdentity(parsed);
       if (
         !identity ||
-        (parsed.providerCode !== 'cbe_birr' && parsed.providerCode !== 'telebirr') ||
+        (parsed.providerCode !== 'cbe_birr' &&
+          parsed.providerCode !== 'telebirr' &&
+          parsed.providerCode !== 'cbe_bank') ||
         !validPlayerIdText(parsed.playerId) ||
-        !validDepositProofReference(parsed.transactionReference)
+        !validDepositProofReference(parsed.transactionReference) ||
+        (parsed.providerCode === 'cbe_bank' &&
+          !/^FT[A-Z0-9]{10}$/u.test(parsed.transactionReference))
       ) {
         return undefined;
       }

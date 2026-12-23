@@ -1425,6 +1425,10 @@ describe('Postgres Telegram Player-ID action runtime', () => {
       { provider: 'cbe_birr', reference: '0000000043', secrets },
       { nonce: () => Buffer.alloc(12, 8) },
     );
+    const bank = protectReceiverAccountReference(
+      { provider: 'cbe_bank', reference: '1000000006789', secrets },
+      { nonce: () => Buffer.alloc(12, 9) },
+    );
     const calls: string[] = [];
     const database: TelegramPlayerActionDatabase = {
       async query(query) {
@@ -1470,6 +1474,20 @@ describe('Postgres Telegram Player-ID action runtime', () => {
               },
             ],
           };
+        if (query.includes('prepare_telegram_cbe_bank_destination'))
+          return {
+            rows: [
+              {
+                provider_code: 'cbe_bank',
+                receiver_revision_id: '58eeef22-21eb-4fe6-9f64-8637daed6874',
+                receiver_account_holder_name: 'CBE Bank Owner Name',
+                receiver_account_reference_ciphertext: bank.ciphertext,
+                receiver_account_reference_fingerprint: bank.fingerprint,
+                receiver_account_masked: bank.masked,
+                payments_enabled: true,
+              },
+            ],
+          };
         throw new Error('unexpected statement');
       },
       async end() {},
@@ -1482,6 +1500,7 @@ describe('Postgres Telegram Player-ID action runtime', () => {
         deploymentTarget: 'production' as const,
         routineTelebirrCandidateProductionEnabled: true,
         receiverSmsCandidateProductionEnabled: true,
+        cbeBankCandidateEnabled: true,
       },
     };
     const both: TelegramPrivateActionEnvelope = {
@@ -1519,6 +1538,24 @@ describe('Postgres Telegram Player-ID action runtime', () => {
     expect(
       calls.some((query) => query.includes('prepare_telegram_live_telebirr_destination')),
     ).toBe(true);
+    const three: TelegramPrivateActionEnvelope = {
+      ...rootAction,
+      kind: 'saved_combined_destination_command',
+      providerCodes: ['telebirr', 'cbe_birr', 'cbe_bank'],
+    };
+    await expect(
+      createPostgresTelegramPlayerActionRuntime(config, database).handle(
+        three,
+        Buffer.from(JSON.stringify(three), 'utf8'),
+      ),
+    ).resolves.toMatchObject({
+      outcome: 'combined_deposit_destination',
+      receivers: [
+        { providerCode: 'telebirr' },
+        { providerCode: 'cbe_birr' },
+        { providerCode: 'cbe_bank', receiverAccountReference: '1000000006789' },
+      ],
+    });
     calls.length = 0;
     const cbeOnly: TelegramPrivateActionEnvelope = {
       ...rootAction,
@@ -2231,13 +2268,15 @@ describe('Postgres Telegram Player-ID action runtime', () => {
     await expect(
       createPostgresTelegramPlayerActionRuntime(productionCandidateConfig, database).ready(),
     ).resolves.toBe(false);
-    expect(queries).toHaveLength(4);
+    expect(queries).toHaveLength(8);
     expect(queries[0]).toContain('app.capture_telegram_routine_telebirr_untrusted_proof');
     expect(queries[0]).toContain('select count(*) = 36');
     expect(queries[1]).toContain('app.capture_telegram_cbe_birr_bound_dry_run_proof');
     expect(queries[1]).toContain('select count(*) = 38');
     expect(queries[2]).toContain('app.capture_telegram_receiver_sms_candidate');
     expect(queries[3]).toContain('app.capture_telegram_receiver_sms_candidate');
+    expect(queries[4]).toContain('app.capture_telegram_cbe_bank_candidate');
+    expect(queries[4]).toContain('app.prepare_telegram_cbe_bank_destination');
   });
 
   it('keeps an inactive candidate route ready across only the exact grant handoff', async () => {
@@ -2328,13 +2367,15 @@ describe('Postgres Telegram Player-ID action runtime', () => {
     await expect(
       createPostgresTelegramPlayerActionRuntime(stagingCandidateConfig, database).ready(),
     ).resolves.toBe(false);
-    expect(queries).toHaveLength(4);
+    expect(queries).toHaveLength(8);
     expect(queries[0]).toContain('app.capture_telegram_routine_telebirr_untrusted_proof');
     expect(queries[0]).toContain('select count(*) = 36');
     expect(queries[1]).toContain('app.capture_telegram_cbe_birr_bound_dry_run_proof');
     expect(queries[1]).toContain('select count(*) = 38');
     expect(queries[2]).toContain('app.capture_telegram_receiver_sms_candidate');
     expect(queries[3]).toContain('app.capture_telegram_receiver_sms_candidate');
+    expect(queries[4]).toContain('app.capture_telegram_cbe_bank_candidate');
+    expect(queries[4]).toContain('app.prepare_telegram_cbe_bank_destination');
   });
 
   it('disables payment-proof submission while receiver review is enabled', async () => {

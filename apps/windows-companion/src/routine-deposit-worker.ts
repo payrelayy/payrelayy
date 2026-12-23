@@ -28,7 +28,7 @@ export interface RoutineDepositPolicy {
   readonly mode: 'routine_production';
   readonly status: 'active';
   readonly version: 1;
-  readonly provider: 'telebirr' | 'receiver_sms';
+  readonly provider: 'telebirr' | 'receiver_sms' | 'verified_ledger';
   readonly platformCode: 'kemerbet';
   readonly currencyCode: 'ETB';
   readonly minimumAmountMinor: 2500 | 10000;
@@ -38,7 +38,8 @@ export interface RoutineDepositPolicy {
   readonly dailyQuotaMinor: null;
   readonly successfulDepositQuota: null;
   readonly maxConcurrentDeposits: 1;
-  readonly amountSource: 'official_receipt_settled_amount' | 'receiver_sms_amount';
+  readonly amountSource:
+    'official_receipt_settled_amount' | 'receiver_sms_amount' | 'authoritative_payment_amount';
 }
 
 export interface RoutineDepositBinding {

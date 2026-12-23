@@ -18,8 +18,9 @@ export const TELEGRAM_PRIVATE_ACTION_REFERENCE_MAX_CODE_POINTS = 128;
 export const TELEGRAM_PRIVATE_ACTION_PROOF_REFERENCE_MIN_CODE_POINTS = 8;
 export const TELEGRAM_PRIVATE_ACTION_PROOF_REFERENCE_MAX_CODE_POINTS = 32;
 
-export const DEPOSIT_PROOF_PROVIDER_CODES = ['cbe_birr', 'telebirr'] as const;
+export const DEPOSIT_PROOF_PROVIDER_CODES = ['cbe_birr', 'telebirr', 'cbe_bank'] as const;
 export type DepositProofProviderCode = (typeof DEPOSIT_PROOF_PROVIDER_CODES)[number];
+export type ReceiverSmsProofProviderCode = Exclude<DepositProofProviderCode, 'cbe_bank'>;
 
 export const TELEGRAM_PRIVATE_ACTION_HEADERS = {
   keyId: 'x-fetanagent-action-key-id',
@@ -185,8 +186,7 @@ export type TelegramPrivateActionEnvelope =
   | (TelegramPrivateActionIdentity & {
       /** Fresh public availability is advisory; each requested receiver is rechecked by SQL. */
       readonly kind: 'saved_combined_destination_command';
-      readonly providerCodes:
-        readonly ['telebirr'] | readonly ['cbe_birr'] | readonly ['telebirr', 'cbe_birr'];
+      readonly providerCodes: readonly DepositProofProviderCode[];
     })
   | (TelegramPrivateActionIdentity & {
       readonly kind: 'saved_telebirr_proof_command';
@@ -195,7 +195,11 @@ export type TelegramPrivateActionEnvelope =
   | (TelegramPrivateActionIdentity & {
       /** A saved Player ID with an explicit SMS payment provider. */
       readonly kind: 'saved_receiver_sms_proof_command';
-      readonly providerCode: DepositProofProviderCode;
+      readonly providerCode: ReceiverSmsProofProviderCode;
+      readonly transactionReference: string;
+    })
+  | (TelegramPrivateActionIdentity & {
+      readonly kind: 'saved_cbe_bank_proof_command';
       readonly transactionReference: string;
     })
   | (TelegramPrivateActionIdentity & {
@@ -516,12 +520,23 @@ export type TelegramPrivateActionResult =
     }
   | {
       readonly version: 1;
+      readonly outcome: 'cbe_bank_deposit_destination';
+      readonly providerCode: 'cbe_bank';
+      readonly providerName: 'CBE Bank';
+      readonly receiverAccountHolderName: string;
+      readonly receiverAccountReference: string;
+      readonly receiverAccountMasked: string;
+      readonly acceptsPayments: true;
+      readonly selectedPlayerId: string;
+    }
+  | {
+      readonly version: 1;
       readonly outcome: 'combined_deposit_destination';
       readonly selectedPlayerId: string;
       readonly acceptsPayments: true;
       readonly receivers: readonly {
         readonly providerCode: DepositProofProviderCode;
-        readonly providerName: 'TeleBirr' | 'CBE Birr';
+        readonly providerName: 'TeleBirr' | 'CBE Birr' | 'CBE Bank';
         readonly receiverAccountHolderName: string;
         readonly receiverAccountReference: string;
         readonly receiverAccountMasked: string;
@@ -618,7 +633,7 @@ export type TelegramPrivateActionResult =
   | {
       readonly version: 1;
       readonly outcome: 'receiver_sms_candidate_received';
-      readonly providerCode: DepositProofProviderCode;
+      readonly providerCode: ReceiverSmsProofProviderCode;
       readonly providerName: 'CBE Birr' | 'TeleBirr';
       readonly matchStatus:
         'pending_sms' | 'ready' | 'older_review' | 'held_review' | 'already_used';
@@ -630,6 +645,13 @@ export type TelegramPrivateActionResult =
         | 'other_account_pending'
         | 'closed'
         | 'recorded_elsewhere';
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'cbe_bank_candidate_received';
+      readonly providerCode: 'cbe_bank';
+      readonly providerName: 'CBE Bank';
+      readonly matchStatus: 'pending_lookup' | 'already_used';
     }
   | {
       readonly version: 1;

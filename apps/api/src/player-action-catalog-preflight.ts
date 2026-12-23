@@ -57,6 +57,9 @@ const ROUTINE_CANDIDATE_FUNCTION =
   'app.capture_telegram_routine_telebirr_untrusted_proof(uuid,text,text,text,text,text,smallint,smallint,text)';
 const RECEIVER_SMS_CANDIDATE_FUNCTION =
   'app.capture_telegram_receiver_sms_candidate(uuid,text,text,text,text,text,smallint,smallint,text)';
+const CBE_BANK_CANDIDATE_FUNCTION =
+  'app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text)';
+const CBE_BANK_DESTINATION_FUNCTION = 'app.prepare_telegram_cbe_bank_destination(uuid,text)';
 // The runtime grant is added after the replacement API is healthy. During the
 // handoff this one function may exist with or without that direct grant.
 const DUPLICATE_DISPOSITION_FUNCTION = 'app.telegram_receiver_sms_duplicate_state(uuid,uuid)';
@@ -73,6 +76,7 @@ function buildPlayerActionCatalogPreflightSql(
   routineCandidateEnabled: boolean,
   cbeBirrCandidateEnabled = false,
   receiverSmsCandidateEnabled = false,
+  cbeBankCandidateEnabled = false,
 ): string {
   const allowedFunctions = [
     ...ALLOWED_FUNCTIONS,
@@ -81,6 +85,9 @@ function buildPlayerActionCatalogPreflightSql(
     ...(routineCandidateEnabled ? [ROUTINE_CANDIDATE_FUNCTION] : []),
     ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
     ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
+    ...(cbeBankCandidateEnabled
+      ? [CBE_BANK_CANDIDATE_FUNCTION, CBE_BANK_DESTINATION_FUNCTION]
+      : []),
   ];
   const allowedFunctionSql = allowedFunctions
     .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)
@@ -281,6 +288,9 @@ function buildPlayerActionCatalogPreflightSql(
               'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
               ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
               ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
+              ...(cbeBankCandidateEnabled
+                ? [CBE_BANK_CANDIDATE_FUNCTION, CBE_BANK_DESTINATION_FUNCTION]
+                : []),
             ]
               .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)
               .join(',\n            ')}
@@ -403,18 +413,41 @@ export async function playerActionCatalogPreflightPassed(
   cbeBirrCandidateEnabled = false,
   receiverSmsCandidateEnabled = false,
   allowInactiveReceiverSmsGrant = false,
+  cbeBankCandidateEnabled = false,
+  allowInactiveCbeBankGrant = false,
 ): Promise<boolean> {
-  const variants = [false, true].flatMap((sms) => [
-    {
-      routine: false,
-      cbe: false,
-      sms,
-      sql: buildPlayerActionCatalogPreflightSql(false, false, sms),
-    },
-    { routine: true, cbe: false, sms, sql: buildPlayerActionCatalogPreflightSql(true, false, sms) },
-    { routine: false, cbe: true, sms, sql: buildPlayerActionCatalogPreflightSql(false, true, sms) },
-    { routine: true, cbe: true, sms, sql: buildPlayerActionCatalogPreflightSql(true, true, sms) },
-  ]);
+  const variants = [false, true].flatMap((bank) =>
+    [false, true].flatMap((sms) => [
+      {
+        routine: false,
+        cbe: false,
+        sms,
+        bank,
+        sql: buildPlayerActionCatalogPreflightSql(false, false, sms, bank),
+      },
+      {
+        routine: true,
+        cbe: false,
+        sms,
+        bank,
+        sql: buildPlayerActionCatalogPreflightSql(true, false, sms, bank),
+      },
+      {
+        routine: false,
+        cbe: true,
+        sms,
+        bank,
+        sql: buildPlayerActionCatalogPreflightSql(false, true, sms, bank),
+      },
+      {
+        routine: true,
+        cbe: true,
+        sms,
+        bank,
+        sql: buildPlayerActionCatalogPreflightSql(true, true, sms, bank),
+      },
+    ]),
+  );
   for (const variant of variants) {
     if (
       variant.routine !== routineCandidateEnabled &&
@@ -429,6 +462,11 @@ export async function playerActionCatalogPreflightPassed(
     if (
       variant.sms !== receiverSmsCandidateEnabled &&
       (receiverSmsCandidateEnabled || !allowInactiveReceiverSmsGrant)
+    )
+      continue;
+    if (
+      variant.bank !== cbeBankCandidateEnabled &&
+      (cbeBankCandidateEnabled || !allowInactiveCbeBankGrant)
     )
       continue;
     const result = await database.query(variant.sql, []);

@@ -199,6 +199,10 @@ export function registerOwnerSupportContactSqlTests(
               ![
                 'cbe_birr_receiver_v2_rotate_allowed',
                 'payment_display_functions_allowed',
+                'cbe_bank_review_list_allowed',
+                'cbe_bank_manual_list_allowed',
+                'cbe_bank_manual_record_allowed',
+                'cbe_bank_receiver_rotate_allowed',
               ].includes(check) && value !== true,
           ),
         ).toEqual([]);

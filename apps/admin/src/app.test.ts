@@ -1312,6 +1312,10 @@ describe('Owner-control HTTP boundary', () => {
             calls.push(['list', actor, status]);
             return [];
           },
+          listCbeBankSubmittedPayments: async (actor, status, limit, offset) => {
+            calls.push(['bank-list', actor, status, limit, offset]);
+            return [];
+          },
           approveForImmediateCredit: async (actor, candidate, details) => {
             calls.push(['approve', actor, candidate, details]);
             return { caseId: candidateId, status: 'manually_credited' as const };
@@ -1330,6 +1334,17 @@ describe('Owner-control HTTP boundary', () => {
       expect(listed.statusCode).toBe(200);
       expect(listed.headers['cache-control']).toContain('no-store');
       expect(listed.json()).toEqual({ payments: [] });
+      const bankUrl = '/v1/owner/cbe-bank-submitted-payments?status=approved&limit=25&offset=0';
+      expect((await app.inject({ method: 'GET', url: bankUrl })).statusCode).toBe(403);
+      const bankListed = await app.inject({
+        method: 'GET',
+        url: bankUrl,
+        headers: { authorization: `Bearer ${bearer}` },
+      });
+      expect(bankListed.statusCode).toBe(200);
+      expect(bankListed.headers['cache-control']).toContain('no-store');
+      expect(bankListed.json()).toEqual({ payments: [] });
+      expect(calls).toContainEqual(['bank-list', authUserId, 'approved', 25, 0]);
       const approvalUrl = `/v1/owner/submitted-payments/${candidateId}/approve`;
       const payload = {
         amountMinor: '3300',
@@ -1362,6 +1377,7 @@ describe('Owner-control HTTP boundary', () => {
       });
       expect(calls).toEqual([
         ['list', authUserId, 'pending'],
+        ['bank-list', authUserId, 'approved', 25, 0],
         [
           'approve',
           authUserId,

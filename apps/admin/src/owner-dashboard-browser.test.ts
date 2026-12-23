@@ -1369,6 +1369,51 @@ describe('Owner manual payment review', () => {
     expect(JSON.stringify(list)).not.toContain('Approve');
   });
 
+  it.each(['pending', 'approved', 'rejected'] as const)(
+    'shows a %s CBE Bank payment in Submitted payments without wallet controls',
+    async (status) => {
+      const browser = ownerBrowserHarness(503, {
+        fetchOverride: (url) =>
+          url.startsWith('/v1/owner/cbe-bank-submitted-payments?')
+            ? response(200, {
+                payments: [
+                  {
+                    candidateId: '22222222-2222-4222-8222-222222222222',
+                    referenceMasked: '***BCDE',
+                    reference: 'FT26001ABCDE',
+                    submittedAt: '2026-12-23T10:00:00Z',
+                    playerId: '12345678',
+                    paymentAt: '2026-12-23T09:59:00Z',
+                    amountMinor: '23000',
+                    receiverAccountId: '55555555-5555-4555-8555-555555555555',
+                    receiverAccountMasked: '***8468',
+                    receiverAccount: '1000804108468',
+                    status,
+                    statusDetail:
+                      status === 'pending'
+                        ? 'Receipt lookup retrying'
+                        : status === 'approved'
+                          ? 'Automatic credit confirmed'
+                          : 'Payment not credited',
+                    reviewReason: null,
+                    completedAt: status === 'pending' ? null : '2026-12-23T10:01:00Z',
+                  },
+                ],
+              })
+            : undefined,
+      });
+      await browser.signIn();
+      browser.element('#manual-payment-status-filter').value = status;
+      await browser.call('loadCbeBankSubmittedPayments', true);
+      const list = browser.element('#cbe-bank-submitted-list');
+      expect(list.children).toHaveLength(1);
+      expect(JSON.stringify(list)).toContain('FT26001ABCDE');
+      expect(JSON.stringify(list)).toContain('1000804108468');
+      expect(JSON.stringify(list)).toContain('12345678');
+      expect((list.children[0] as FakeElement).children).toHaveLength(3);
+    },
+  );
+
   const pending = {
     caseId: null,
     candidateId: '22222222-2222-4222-8222-222222222222',

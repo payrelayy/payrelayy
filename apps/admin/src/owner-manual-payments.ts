@@ -101,6 +101,23 @@ export interface OwnerCbeBankReviewCase {
   readonly receiverMasked: string | null;
 }
 
+export interface OwnerCbeBankSubmittedPayment {
+  readonly candidateId: string;
+  readonly referenceMasked: string;
+  readonly reference?: string;
+  readonly submittedAt: string;
+  readonly playerId: string;
+  readonly paymentAt: string | null;
+  readonly amountMinor: string | null;
+  readonly receiverAccountId: string | null;
+  readonly receiverAccountMasked: string | null;
+  readonly receiverAccount?: string | null;
+  readonly status: 'pending' | 'approved' | 'rejected';
+  readonly statusDetail: string;
+  readonly reviewReason: string | null;
+  readonly completedAt: string | null;
+}
+
 export interface OwnerCbeBankManualCredit {
   readonly creditId: string;
   readonly referenceMasked: string;
@@ -426,6 +443,101 @@ export class PostgresOwnerManualPayments {
           amountMinor: amount(row.amount_minor, true),
           paymentAt: date(row.payment_at, true),
           receiverMasked: masked(row.receiver_masked, MASKED_RECEIVER, true),
+        };
+      });
+    } catch (error) {
+      translate(error);
+    }
+  }
+
+  async listCbeBankSubmittedPayments(
+    actor: string,
+    status: OwnerCbeBankSubmittedPayment['status'],
+    limit = 25,
+    offset = 0,
+  ): Promise<readonly OwnerCbeBankSubmittedPayment[]> {
+    if (
+      !UUID.test(actor) ||
+      !['pending', 'approved', 'rejected'].includes(status) ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 50 ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      offset > 10000
+    )
+      throw new OwnerManualPaymentRejectedError();
+    try {
+      const result = await this.database.query(
+        `select candidate_id, reference_ciphertext, reference_fingerprint,
+          reference_masked, submitted_at, player_id, payment_at,
+          amount_minor::text as amount_minor, receiver_account_id,
+          receiver_account_masked, receiver_ciphertext, receiver_fingerprint,
+          payment_status, status_detail, review_reason, completed_at
+        from app.list_owner_cbe_bank_submitted_payments(
+          $1::uuid,$2::text,$3::integer,$4::integer)`,
+        [actor, status, limit, offset],
+      );
+      if (result.rows.length > limit) throw new OwnerManualPaymentUnavailableError();
+      return result.rows.map((raw) => {
+        const row = object(raw);
+        const referenceMasked = masked(row.reference_masked, MASKED_REFERENCE)!;
+        const receiverAccountMasked = masked(row.receiver_account_masked, MASKED_RECEIVER, true);
+        if (
+          row.payment_status !== status ||
+          typeof row.player_id !== 'string' ||
+          !PLAYER_ID.test(row.player_id) ||
+          typeof row.status_detail !== 'string' ||
+          row.status_detail.length < 1 ||
+          row.status_detail.length > 160 ||
+          (row.review_reason !== null &&
+            (typeof row.review_reason !== 'string' ||
+              !/^[a-z_]{3,40}$/u.test(row.review_reason))) ||
+          (row.amount_minor !== null &&
+            (typeof row.amount_minor !== 'string' ||
+              !/^[1-9][0-9]*$/u.test(row.amount_minor) ||
+              BigInt(row.amount_minor) > 1000000000000n)) ||
+          (status === 'pending' && row.completed_at !== null)
+        )
+          throw new OwnerManualPaymentUnavailableError();
+        return {
+          candidateId: uuid(row.candidate_id)!,
+          referenceMasked,
+          ...(this.displaySecrets
+            ? {
+                reference: unprotectDepositProofReference({
+                  provider: 'cbe_bank',
+                  ciphertext: String(row.reference_ciphertext),
+                  fingerprint: String(row.reference_fingerprint),
+                  masked: referenceMasked,
+                  secrets: this.displaySecrets.proofSecrets,
+                }),
+              }
+            : {}),
+          submittedAt: date(row.submitted_at)!,
+          playerId: row.player_id,
+          paymentAt: date(row.payment_at, true),
+          amountMinor: row.amount_minor as string | null,
+          receiverAccountId: uuid(row.receiver_account_id, true),
+          receiverAccountMasked,
+          ...(this.displaySecrets
+            ? {
+                receiverAccount:
+                  receiverAccountMasked === null
+                    ? null
+                    : unprotectReceiverAccountReference({
+                        provider: 'cbe_bank',
+                        ciphertext: String(row.receiver_ciphertext),
+                        fingerprint: String(row.receiver_fingerprint),
+                        masked: receiverAccountMasked,
+                        secrets: this.displaySecrets.receiverSecrets,
+                      }),
+              }
+            : {}),
+          status,
+          statusDetail: row.status_detail,
+          reviewReason: row.review_reason as string | null,
+          completedAt: date(row.completed_at, true),
         };
       });
     } catch (error) {

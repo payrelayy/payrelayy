@@ -3295,6 +3295,46 @@ export function buildOwnerControlApp(
     },
   );
 
+  app.get<{ Querystring: { status?: string; limit?: string; offset?: string } }>(
+    '/v1/owner/cbe-bank-submitted-payments',
+    async (request, reply) => {
+      try {
+        if (Object.keys(request.query).some((key) => !['status', 'limit', 'offset'].includes(key)))
+          return reply.code(400).send({ error: 'invalid_request' });
+        const status = request.query.status ?? 'pending';
+        const limit = request.query.limit === undefined ? 25 : Number(request.query.limit);
+        const offset = request.query.offset === undefined ? 0 : Number(request.query.offset);
+        if (
+          !['pending', 'approved', 'rejected'].includes(status) ||
+          !Number.isSafeInteger(limit) ||
+          limit < 1 ||
+          limit > 50 ||
+          !Number.isSafeInteger(offset) ||
+          offset < 0 ||
+          offset > 10000
+        )
+          return reply.code(400).send({ error: 'invalid_request' });
+        const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.manualPayments?.listCbeBankSubmittedPayments)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const payments = await dependencies.runtime.manualPayments.listCbeBankSubmittedPayments(
+          actor,
+          status as 'pending' | 'approved' | 'rejected',
+          limit,
+          offset,
+        );
+        return reply.header('Cache-Control', 'no-store').code(200).send({ payments });
+      } catch (error) {
+        if (error instanceof OwnerManualPaymentRejectedError)
+          return reply.code(400).send({ error: 'invalid_request' });
+        if (error instanceof OwnerAuthenticationRejectedError)
+          return reply.code(403).send({ error: 'forbidden' });
+        request.log.warn('Owner CBE Bank submitted payments are unavailable.');
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      }
+    },
+  );
+
   app.get<{ Querystring: { limit?: string } }>(
     '/v1/owner/cbe-bank-reviews',
     async (request, reply) => {

@@ -252,6 +252,8 @@ assert.deepEqual(serviceNames, [
   'customer-web',
   'api',
   'bot',
+  'cbe-bank-lookup',
+  'cbe-bank-settlement',
   'telebirr-assignment-broker',
   'telebirr-device-state-broker',
   'telebirr-device-bridge',
@@ -263,6 +265,31 @@ const applicationServices = serviceNames
   .slice(0, 4)
   .map((name) => [name, childBlock(services, name)]);
 const gateway = childBlock(services, 'gateway');
+const bankLookup = childBlock(services, 'cbe-bank-lookup');
+const bankSettlement = childBlock(services, 'cbe-bank-settlement');
+assert.match(
+  bankLookup,
+  /command: \[node, apps\/cbe-bank-worker\/dist\/production-main\.js, lookup\]/u,
+);
+assert.match(
+  bankSettlement,
+  /command: \[node, apps\/cbe-bank-worker\/dist\/production-main\.js, settlement\]/u,
+);
+assert.match(bankLookup, /source: cbe_bank_lookup_database_url/u);
+assert.doesNotMatch(bankLookup, /cbe_bank_settlement_database_url/u);
+assert.match(bankLookup, /source: deposit_proof_reference_encryption_master/u);
+assert.match(bankLookup, /source: deposit_proof_reference_fingerprint_master/u);
+assert.match(bankSettlement, /source: cbe_bank_settlement_database_url/u);
+assert.doesNotMatch(
+  bankSettlement,
+  /cbe_bank_lookup_database_url|deposit_proof_reference_(?:encryption|fingerprint)_master/u,
+);
+for (const service of [bankLookup, bankSettlement]) {
+  assert.match(service, /CBE_BANK_PRODUCTION_WORKER_ENABLED: 'true'/u);
+  assert.match(service, /source: supabase_ca_certificate/u);
+  assert.match(service, /production-healthcheck\.js/u);
+  assert.doesNotMatch(service, /ports:|KEMERBET_|bot-token/u);
+}
 for (const [name, service] of applicationServices) {
   assert.match(service, /image: fetanagent-[a-z-]+:\$\{FETANAGENT_IMAGE_TAG:\?/u, name);
   assert.match(service, /<<: \*runtime-defaults/u, name);
@@ -593,8 +620,8 @@ const configs = topLevelSection(compose, 'configs');
 assert.equal(count(configs, /^  [a-z][a-z0-9_]*:\s*$/gmu), 7);
 assert.equal(count(configs, /\$\{FETANAGENT_PRODUCTION_SECRET_DIR:\?/gu), 7);
 const secrets = topLevelSection(compose, 'secrets');
-assert.equal(count(secrets, /^  [a-z][a-z0-9_]*:\s*$/gmu), 33);
-assert.equal(count(secrets, /\$\{FETANAGENT_PRODUCTION_SECRET_DIR:\?/gu), 33);
+assert.equal(count(secrets, /^  [a-z][a-z0-9_]*:\s*$/gmu), 35);
+assert.equal(count(secrets, /\$\{FETANAGENT_PRODUCTION_SECRET_DIR:\?/gu), 35);
 assert.match(
   secrets,
   /owner_routine_enrollment_signer:\s+file: \$\{FETANAGENT_PRODUCTION_SECRET_DIR:\?[^\n]+\}\/owner-routine-enrollment-signer-pkcs8/u,
@@ -634,7 +661,7 @@ assert.match(
 );
 assert.equal(
   count(workflow, /PGPORT: \$\{\{ env\.PRODUCTION_DATABASE_ADMIN_POOLER_PORT \}\}/gu),
-  21,
+  24,
   'all deployment preflight, manifest, activation, rollback, and stop steps must share the reviewed administrative pooler route',
 );
 assert.doesNotMatch(

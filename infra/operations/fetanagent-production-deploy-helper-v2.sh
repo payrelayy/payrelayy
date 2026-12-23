@@ -424,6 +424,9 @@ verify_images() {
   local -a images=(owner-control customer-web api bot gateway)
   require_sha "$sha"
   require_tag "$tag"
+  if [[ -n "$release" ]] && grep -Fq '  cbe-bank-lookup:' "$release/compose.production.yaml"; then
+    images+=(cbe-bank-worker)
+  fi
   if [[ -n "$release" ]] && grep -Fq '  beta-admission:' "$release/compose.production.yaml"; then
     images+=(beta-admission)
   fi
@@ -466,6 +469,9 @@ verify_release_files() {
     telebirr-bridge-server-signer.pkcs8.der
     telebirr-device-state-database-url
   )
+  if grep -Fq '  cbe-bank-lookup:' "$release/compose.production.yaml"; then
+    required+=(cbe-bank-lookup-database-url cbe-bank-settlement-database-url)
+  fi
   if grep -Fq '  beta-admission:' "$release/compose.production.yaml"; then
     required+=(beta-database-url beta-payload-hmac beta-transport-hmac bot-transport-hmac)
   fi
@@ -848,7 +854,7 @@ case "${1:-}" in
     elif [[ -e "$CURRENT_LINK" ]]; then
       die 'the current production release marker is unsafe'
     else
-      for service in owner-control customer-web api beta-admission bot telebirr-assignment-broker telebirr-device-state-broker telebirr-device-bridge production-companion-device-bridge gateway; do
+      for service in owner-control customer-web api beta-admission bot cbe-bank-lookup cbe-bank-settlement telebirr-assignment-broker telebirr-device-state-broker telebirr-device-bridge production-companion-device-bridge gateway; do
         [[ -z "$(container_for "$PROJECT_NAME" "$service")" ]] ||
           die 'production containers exist without a current release marker'
       done
@@ -957,7 +963,7 @@ case "${1:-}" in
       exit 0
     fi
     local_count="$(find -P "$incoming" -mindepth 1 -maxdepth 1 -type f | wc -l)"
-    expected_count=33
+    expected_count=35
     if grep -Fq "INTERNAL_OWNER_FULL_PAYMENT_IDENTIFIERS_ENABLED: 'true'" \
       "$incoming/compose.production.yaml"; then
       expected_count=$((expected_count + 1))
@@ -1155,6 +1161,9 @@ case "${1:-}" in
     fi
     compose_release "$release" config --quiet
     core_services=(owner-control customer-web api telebirr-assignment-broker telebirr-device-state-broker)
+    if grep -Fq '  cbe-bank-lookup:' "$release/compose.production.yaml"; then
+      core_services+=(cbe-bank-lookup cbe-bank-settlement)
+    fi
     if grep -Fq '  beta-admission:' "$release/compose.production.yaml"; then
       core_services+=(beta-admission)
     fi
@@ -1200,8 +1209,14 @@ case "${1:-}" in
     tag="$(<"$release/.image-tag")"
     verify_images "$sha" "$tag" "$release"
     services=(owner-control customer-web api gateway)
+    if grep -Fq '  cbe-bank-lookup:' "$release/compose.production.yaml"; then
+      services+=(cbe-bank-lookup cbe-bank-settlement)
+    fi
     if grep -Fq '  telebirr-assignment-broker:' "$release/compose.production.yaml"; then
       services=(owner-control customer-web api telebirr-assignment-broker telebirr-device-state-broker telebirr-device-bridge gateway)
+      if grep -Fq '  cbe-bank-lookup:' "$release/compose.production.yaml"; then
+        services+=(cbe-bank-lookup cbe-bank-settlement)
+      fi
     fi
     if grep -Fq '  beta-admission:' "$release/compose.production.yaml"; then
       services+=(beta-admission)

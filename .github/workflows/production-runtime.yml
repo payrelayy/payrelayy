@@ -335,7 +335,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_SHA:0:12}"
-          for target in admin customer-web api bot telebirr-assignment-broker telebirr-device-state-broker telebirr-device-bridge companion-device-bridge gateway; do
+          for target in admin customer-web api bot cbe-bank-worker telebirr-assignment-broker telebirr-device-state-broker telebirr-device-bridge companion-device-bridge gateway; do
             case "$target" in
               admin) image='owner-control' ;;
               *) image="$target" ;;
@@ -357,6 +357,7 @@ jobs:
             "fetanagent-customer-web:$tag" \
             "fetanagent-api:$tag" \
             "fetanagent-bot:$tag" \
+            "fetanagent-cbe-bank-worker:$tag" \
             "fetanagent-telebirr-assignment-broker:$tag" \
             "fetanagent-telebirr-device-state-broker:$tag" \
             "fetanagent-telebirr-device-bridge:$tag" \
@@ -463,6 +464,8 @@ jobs:
           BOT_TO_API_ACTION_HMAC_SECRET: ${{ secrets.BOT_TO_API_ACTION_HMAC_SECRET }}
           CBE_DEPOSIT_REFERENCE_ENCRYPTION_SECRET: ${{ secrets.CBE_DEPOSIT_REFERENCE_ENCRYPTION_SECRET }}
           CBE_DEPOSIT_REFERENCE_FINGERPRINT_SECRET: ${{ secrets.CBE_DEPOSIT_REFERENCE_FINGERPRINT_SECRET }}
+          CBE_BANK_LOOKUP_RUNTIME_PASSWORD: ${{ secrets.CBE_BANK_LOOKUP_RUNTIME_PASSWORD }}
+          CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD: ${{ secrets.CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD }}
           CBE_DEPOSIT_REFERENCE_KEY_PROFILE_V1_JSON: ${{ vars.CBE_DEPOSIT_REFERENCE_KEY_PROFILE_V1_JSON }}
           COMPANION_DEVICE_BRIDGE_RUNTIME_PASSWORD: ${{ secrets.COMPANION_DEVICE_BRIDGE_RUNTIME_PASSWORD }}
           COMPANION_SIGNER_VERSION: ${{ vars.PRODUCTION_COMPANION_SIGNER_VERSION || 'v1' }}
@@ -540,6 +543,10 @@ jobs:
             [[ "$(grep -Fxc "$queue_off" "$compose")" -eq 1 ]]
             sed -i 's/BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: ${BOT_DEPOSIT_MEDIA_QUEUE_ENABLED:-false}/BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: "true"/' "$compose"
             grep -Fxq '      BOT_DEPOSIT_MEDIA_QUEUE_ENABLED: "true"' "$compose"
+            sed -i "s/TELEGRAM_CBE_BANK_CANDIDATE_ENABLED: 'false'/TELEGRAM_CBE_BANK_CANDIDATE_ENABLED: 'true'/" "$compose"
+            sed -i "s/BOT_CBE_BANK_CANDIDATE_ENABLED: 'false'/BOT_CBE_BANK_CANDIDATE_ENABLED: 'true'/" "$compose"
+            grep -Fxq "      TELEGRAM_CBE_BANK_CANDIDATE_ENABLED: 'true'" "$compose"
+            grep -Fxq "      BOT_CBE_BANK_CANDIDATE_ENABLED: 'true'" "$compose"
           fi
           secret_dir="$RUNNER_TEMP/production-protected"
           install -d -m 0700 "$secret_dir"
@@ -618,6 +625,8 @@ jobs:
             "$BOT_TO_API_ACTION_HMAC_SECRET"
             "$CBE_DEPOSIT_REFERENCE_ENCRYPTION_SECRET"
             "$CBE_DEPOSIT_REFERENCE_FINGERPRINT_SECRET"
+            "$CBE_BANK_LOOKUP_RUNTIME_PASSWORD"
+            "$CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD"
             "$COMPANION_DEVICE_BRIDGE_RUNTIME_PASSWORD"
             "$CUSTOMER_WEB_RATE_LIMIT_HMAC_SECRET"
             "$CUSTOMER_WEB_RUNTIME_PASSWORD"
@@ -732,6 +741,10 @@ jobs:
             "$CUSTOMER_WEB_RUNTIME_ROLE$runtime_role_suffix" "$CUSTOMER_WEB_RUNTIME_PASSWORD" "$runtime_database_host" >"$secret_dir/customer-web-database-url"
           printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full\n' \
             "$PLAYER_ACTION_RUNTIME_ROLE$runtime_role_suffix" "$PLAYER_ACTION_RUNTIME_PASSWORD" "$runtime_database_host" >"$secret_dir/player-action-database-url"
+          printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full\n' \
+            "fetanagent_cbe_bank_lookup_runtime$runtime_role_suffix" "$CBE_BANK_LOOKUP_RUNTIME_PASSWORD" "$runtime_database_host" >"$secret_dir/cbe-bank-lookup-database-url"
+          printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full\n' \
+            "fetanagent_cbe_bank_settlement_runtime$runtime_role_suffix" "$CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD" "$runtime_database_host" >"$secret_dir/cbe-bank-settlement-database-url"
           printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full' \
             "$ASSIGNMENT_RUNTIME_ROLE$runtime_role_suffix" "$TELEBIRR_ASSIGNMENT_BROKER_RUNTIME_PASSWORD" "$runtime_database_host" >"$secret_dir/telebirr-assignment-database-url"
           printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full' \
@@ -1148,6 +1161,60 @@ jobs:
             -v settlement_password="$RECEIVER_SMS_SETTLEMENT_RUNTIME_PASSWORD" \
             --file=infra/sql/production-receiver-sms-runtimes-activate.sql >/dev/null
 
+      - name: Record dedicated CBE Bank worker login state
+        if: inputs.mode == 'deploy-inert'
+        id: cbe_bank_previous
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.protected.outputs.secret_dir }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          state="$(psql -X -q -A -t -v ON_ERROR_STOP=1 -c "
+            select string_agg(role.rolcanlogin::text, ',' order by role.rolname)
+              from pg_catalog.pg_roles role
+              where role.rolname in (
+                'fetanagent_cbe_bank_lookup_runtime',
+                'fetanagent_cbe_bank_settlement_runtime')")"
+          case "$state" in
+            false,false) echo 'state=disabled' >>"$GITHUB_OUTPUT" ;;
+            true,true) echo 'state=enabled' >>"$GITHUB_OUTPUT" ;;
+            *) echo '::error::The CBE Bank worker login state is incomplete.'; exit 1 ;;
+          esac
+
+      - name: Enable separate CBE Bank worker logins with bank route unchanged
+        if: inputs.mode == 'deploy-inert'
+        id: cbe_bank_activation
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.protected.outputs.secret_dir }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+          CBE_BANK_LOOKUP_RUNTIME_PASSWORD: ${{ secrets.CBE_BANK_LOOKUP_RUNTIME_PASSWORD }}
+          CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD: ${{ secrets.CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo 'attempted=true' >>"$GITHUB_OUTPUT"
+          psql -X \
+            -v lookup_password="$CBE_BANK_LOOKUP_RUNTIME_PASSWORD" \
+            -v settlement_password="$CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD" \
+            --file=infra/sql/production-cbe-bank-worker-enable.sql >/dev/null
+
       - name: Build the exact active production TeleBirr assignment manifest
         if: inputs.mode == 'deploy'
         shell: bash
@@ -1451,7 +1518,7 @@ jobs:
             "$RUNNER_TEMP/release/compose.production.shadow-review.yaml" \
             "$RUNNER_TEMP/release/compose.production.inert-maintenance.yaml" \
             "$SECRET_DIR"/{companion-device-database-url,companion-bridge-server-signer.pkcs8.der,companion-bridge-runtime-manifest.v2.json,companion-bridge-runtime-manifest.v3.json} \
-            "$SECRET_DIR"/{api-action-capability-hmac,api-action-payload-hmac,api-action-semantic-hmac,api-action-transport-hmac,bot-action-transport-hmac,bot-token,cbe-deposit-reference-encryption-key,cbe-deposit-reference-fingerprint-key,cbe-deposit-reference-key-profile.v1.json,customer-web-database-url,customer-web-rate-limit-hmac,deposit-proof-reference-encryption-master,deposit-proof-reference-fingerprint-master,deposit-proof-reference-profile.v2.json,owner-cbe-birr-lookup-encryption-master,owner-cbe-birr-lookup-fingerprint-master,owner-cbe-birr-receiver-lookup-profile.v2.json,owner-database-url,owner-routine-enrollment-signer-pkcs8,player-action-database-url,publishable-key,receiver-sms-owner-display-encryption-master,supabase-ca.crt,telebirr-assignment-signer-key-id,telebirr-assignment.spki.der,telebirr-bridge-runtime-manifest.v1.json,telebirr-bridge-server-signer.pkcs8.der,telebirr-device-state-database-url}
+            "$SECRET_DIR"/{api-action-capability-hmac,api-action-payload-hmac,api-action-semantic-hmac,api-action-transport-hmac,bot-action-transport-hmac,bot-token,cbe-bank-lookup-database-url,cbe-bank-settlement-database-url,cbe-deposit-reference-encryption-key,cbe-deposit-reference-fingerprint-key,cbe-deposit-reference-key-profile.v1.json,customer-web-database-url,customer-web-rate-limit-hmac,deposit-proof-reference-encryption-master,deposit-proof-reference-fingerprint-master,deposit-proof-reference-profile.v2.json,owner-cbe-birr-lookup-encryption-master,owner-cbe-birr-lookup-fingerprint-master,owner-cbe-birr-receiver-lookup-profile.v2.json,owner-database-url,owner-routine-enrollment-signer-pkcs8,player-action-database-url,publishable-key,receiver-sms-owner-display-encryption-master,supabase-ca.crt,telebirr-assignment-signer-key-id,telebirr-assignment.spki.der,telebirr-bridge-runtime-manifest.v1.json,telebirr-bridge-server-signer.pkcs8.der,telebirr-device-state-database-url}
             "$SECRET_DIR"/bot-screenshot-reference-model-access-key
           )
           case "$REQUESTED_MODE" in
@@ -1818,6 +1885,22 @@ jobs:
           PGSERVICEFILE: /dev/null
           PGPASSFILE: /dev/null
         run: psql -X --file=infra/sql/production-receiver-sms-runtimes-disable.sql >/dev/null
+
+      - name: Disable CBE Bank worker logins after failed first deployment
+        if: always() && (failure() || cancelled()) && steps.cbe_bank_activation.outputs.attempted == 'true' && steps.cbe_bank_previous.outputs.state == 'disabled'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.protected.outputs.secret_dir }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: psql -X --file=infra/sql/production-cbe-bank-worker-disable.sql >/dev/null
 
       - name: Release routine credit drain after activation or rollback
         if: always() && steps.routine_drain.outputs.armed == 'true'

@@ -111,7 +111,9 @@ assert.match(routeWorkflow, /production-cbe-bank-route-stop\.sql/u);
 assert.match(activateSql, /receiver\.account_reference_masked = :'expected_receiver_mask'/u);
 assert.match(activateSql, /role\.rolcanlogin and role\.rolvaliduntil = 'infinity'::timestamptz/u);
 assert.match(activateSql, /update app\.cbe_bank_route_control/u);
+assert.match(activateSql, /grant execute on function[\s\S]*?to fetanagent_player_actions;/u);
 assert.match(stopSql, /update app\.cbe_bank_route_control/u);
+assert.match(stopSql, /revoke execute on function[\s\S]*?from fetanagent_player_actions;/u);
 assert.doesNotMatch(
   `${activateSql}\n${stopSql}`,
   /update app\.(feature_switches|owner_provider_deposit_controls|receiver_sms_route_control)/u,

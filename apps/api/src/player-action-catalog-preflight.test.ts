@@ -324,4 +324,58 @@ describe('Player-ID action catalog preflight', () => {
       "then array['search_path=pg_catalog, pg_temp']::text[]",
     );
   });
+
+  it('accepts the exact ungranted CBE Bank surface during the guarded runtime handoff', async () => {
+    const queries: string[] = [];
+    const database = {
+      async query(query: string) {
+        queries.push(query);
+        return {
+          rows: [
+            query === PLAYER_ACTION_CATALOG_PREFLIGHT_SQL
+              ? passingRow
+              : { ...passingRow, exact_function_surface_allowed: false },
+          ],
+        };
+      },
+    };
+    await expect(
+      playerActionCatalogPreflightPassed(database, false, false, false, false, false, true, true),
+    ).resolves.toBe(true);
+    expect(queries).toEqual([PLAYER_ACTION_CATALOG_PREFLIGHT_SQL]);
+    queries.length = 0;
+    await expect(
+      playerActionCatalogPreflightPassed(database, false, false, false, false, false, true, false),
+    ).resolves.toBe(false);
+    expect(queries.length).toBeGreaterThan(0);
+    expect(queries).not.toContain(PLAYER_ACTION_CATALOG_PREFLIGHT_SQL);
+
+    queries.length = 0;
+    await expect(
+      playerActionCatalogPreflightPassed(
+        {
+          async query(query) {
+            queries.push(query);
+            return {
+              rows: [
+                query.includes(
+                  'app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text)',
+                )
+                  ? passingRow
+                  : { ...passingRow, exact_function_surface_allowed: false },
+              ],
+            };
+          },
+        },
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+      ),
+    ).resolves.toBe(true);
+    expect(queries).toHaveLength(2);
+  });
 });

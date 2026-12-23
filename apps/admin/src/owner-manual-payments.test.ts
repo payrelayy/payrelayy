@@ -25,6 +25,65 @@ const displaySecrets = {
 };
 
 describe('Owner manual payment boundary', () => {
+  it('protects a new CBE Bank FT before recording an outside credit and opens it only for Owner history', async () => {
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    let protectedValues: readonly (string | number | boolean | null)[] = [];
+    const service = new PostgresOwnerManualPayments(
+      {
+        query: async (sql, values) => {
+          if (sql.includes('app.record_owner_cbe_bank_manual_credit')) {
+            protectedValues = values;
+            expect(values[2]).toMatch(/^v2\.cbe_bank\./u);
+            expect(values[3]).toMatch(/^[0-9a-f]{64}$/u);
+            expect(values[4]).toBe('***BCDE');
+            expect(JSON.stringify(values)).not.toContain('FT26001ABCDE');
+            return {
+              rows: [
+                {
+                  recorded: {
+                    creditId: ownerCase,
+                    status: 'manually_credited',
+                    alreadyRecorded: false,
+                  },
+                },
+              ],
+            };
+          }
+          expect(sql).toContain('app.list_owner_cbe_bank_manual_credits');
+          return {
+            rows: [
+              {
+                credit_id: ownerCase,
+                reference_ciphertext: protectedValues[2],
+                reference_fingerprint: protectedValues[3],
+                reference_masked: protectedValues[4],
+                recorded_at: new Date('2026-12-23T10:00:00Z'),
+              },
+            ],
+          };
+        },
+      },
+      displaySecrets,
+    );
+    await expect(
+      service.recordCbeBankManualCredit(actor, {
+        requestId,
+        reference: 'ft26001abcde',
+        outsideCreditConfirmed: true,
+      }),
+    ).resolves.toEqual({
+      creditId: ownerCase,
+      status: 'manually_credited',
+      alreadyRecorded: false,
+    });
+    await expect(service.listCbeBankManualCredits(actor)).resolves.toMatchObject([
+      {
+        creditId: ownerCase,
+        reference: 'FT26001ABCDE',
+      },
+    ]);
+  });
+
   it('opens one held bank reference only for the Owner review projection', async () => {
     const proof = protectDepositProofReference({
       provider: 'cbe_bank',

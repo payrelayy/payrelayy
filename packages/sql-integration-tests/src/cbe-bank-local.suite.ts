@@ -71,6 +71,7 @@ export function registerCbeBankLocalSqlTests(
         '20261223136000_cbe_bank_customer_grants.sql',
         '20261223137000_cbe_bank_telegram_outcomes.sql',
         '20261223138000_cbe_bank_owner_review.sql',
+        '20261223139000_cbe_bank_owner_manual_credit.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -91,6 +92,8 @@ export function registerCbeBankLocalSqlTests(
         settlement_can_lookup: boolean;
         player_can_capture: boolean;
         player_can_classify_any_bank_candidate: boolean;
+        player_can_record_manual_bank_credit: boolean;
+        owner_can_record_manual_bank_credit: boolean;
       }>(`
         select has_function_privilege('fetanagent_cbe_bank_lookup',
             'app.settle_next_cbe_bank_verified()', 'EXECUTE') as lookup_can_settle,
@@ -101,15 +104,135 @@ export function registerCbeBankLocalSqlTests(
             'EXECUTE') as player_can_capture,
           has_function_privilege('fetanagent_player_actions_runtime',
             'app.cbe_bank_duplicate_state(uuid)',
-            'EXECUTE') as player_can_classify_any_bank_candidate`);
+            'EXECUTE') as player_can_classify_any_bank_candidate,
+          has_function_privilege('fetanagent_player_actions_runtime',
+            'app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)',
+            'EXECUTE') as player_can_record_manual_bank_credit,
+          has_function_privilege('fetanagent_owner_control',
+            'app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)',
+            'EXECUTE') as owner_can_record_manual_bank_credit`);
       expect(grants.rows).toEqual([
         {
           lookup_can_settle: false,
           settlement_can_lookup: false,
           player_can_capture: true,
           player_can_classify_any_bank_candidate: false,
+          player_can_record_manual_bank_credit: false,
+          owner_can_record_manual_bank_credit: true,
         },
       ]);
+    });
+
+    it('records only a new outside credit and rejects its later bot submission as already credited', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await receiver(client, getOwnerAuthUserId());
+        const fingerprint = digest();
+        const requestId = randomUUID();
+        const arguments_ = [
+          getOwnerAuthUserId(),
+          requestId,
+          referenceCiphertext,
+          fingerprint,
+          '***BCDE',
+        ];
+        const recordSql = `select app.record_owner_cbe_bank_manual_credit(
+          $1::uuid,$2::uuid,$3::text,$4::text,$5::text,true) as recorded`;
+        const recorded = await client.query<{
+          recorded: {
+            creditId: string;
+            status: string;
+            alreadyRecorded: boolean;
+          };
+        }>(recordSql, arguments_);
+        expect(recorded.rows[0]!.recorded).toMatchObject({
+          status: 'manually_credited',
+          alreadyRecorded: false,
+        });
+        const replay = await client.query<{ recorded: { alreadyRecorded: boolean } }>(
+          recordSql,
+          arguments_,
+        );
+        expect(replay.rows[0]!.recorded.alreadyRecorded).toBe(true);
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled = true, receiver_rotation_pending = false
+          where provider_code = 'cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled = true,
+          cutover_at = clock_timestamp() - interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode = 'live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await persistentPolicyFixture(client, getOwnerAuthUserId());
+        const later = await candidate(client, getOwnerAdminId(), fingerprint);
+        expect(later).toMatchObject({
+          proof_status: 'already_used',
+          duplicate_state: 'credited',
+        });
+        const state = await client.query<{
+          status: string;
+          claims: string;
+          execution_jobs: string;
+        }>(
+          `select job.status,
+          (select count(*)::text from app.deposit_payment_claims claim
+            join app.provider_payment_evidence evidence
+              on evidence.id = claim.provider_payment_evidence_id
+            where evidence.canonical_reference_fingerprint = $2::text) as claims,
+          (select count(*)::text from app.deposit_jobs job
+            join app.deposit_intents intent on intent.id = job.deposit_intent_id
+            where intent.payment_provider_id =
+              (select provider.id from app.payment_providers provider
+                where provider.code = 'cbe_bank')) as execution_jobs
+          from app.cbe_bank_lookup_jobs job where job.candidate_id = $1::uuid`,
+          [later.candidate_id, fingerprint],
+        );
+        expect(state.rows).toEqual([
+          {
+            status: 'manually_credited',
+            claims: '0',
+            execution_jobs: '0',
+          },
+        ]);
+        await expect(
+          client.query(recordSql, [
+            getOwnerAuthUserId(),
+            randomUUID(),
+            referenceCiphertext,
+            fingerprint,
+            '***BCDE',
+          ]),
+        ).rejects.toThrow(/already submitted or used/u);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('refuses to mark an FT that the bot already submitted', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled = true, receiver_rotation_pending = false
+          where provider_code = 'cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled = true,
+          cutover_at = clock_timestamp() - interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode = 'live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await persistentPolicyFixture(client, getOwnerAuthUserId());
+        const fingerprint = digest();
+        const submitted = await candidate(client, getOwnerAdminId(), fingerprint);
+        expect(submitted.proof_status).toBe('pending_lookup');
+        await expect(
+          client.query(
+            `select app.record_owner_cbe_bank_manual_credit(
+          $1::uuid,$2::uuid,$3::text,$4::text,'***BCDE',true)`,
+            [getOwnerAuthUserId(), randomUUID(), referenceCiphertext, fingerprint],
+          ),
+        ).rejects.toThrow(/already submitted or used/u);
+      } finally {
+        await client.query('rollback');
+      }
     });
 
     it('moves one verified bank PDF through one global claim and one fenced job', async () => {

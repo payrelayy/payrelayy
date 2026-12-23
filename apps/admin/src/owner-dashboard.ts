@@ -21,6 +21,13 @@ export const OWNER_CONTROL_GROUPS = [
         section: 'receiver-sms-old-title',
       },
       {
+        label: 'CBE Bank manually credited',
+        description: 'Record a never-submitted FT after crediting the customer outside FetanAgent.',
+        effect: 'Reserves one FT',
+        view: 'submitted',
+        section: 'cbe-bank-manual-title',
+      },
+      {
         label: 'TeleBirr payment alerts',
         description: 'Inspect payments that need a closer look before making a decision.',
         effect: 'Review only',
@@ -461,6 +468,25 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
           <p class="receipt-label">These receipts remain uncredited by FetanAgent. Check the bank receipt and KemerBet history before any manual decision.</p>
           <p class="request-meta" id="cbe-bank-review-status" role="status" aria-live="polite">Sign in to load CBE Bank reviews.</p>
           <div class="request-list" id="cbe-bank-review-list"></div>
+        </section>
+        <section class="review-section" aria-labelledby="cbe-bank-manual-title">
+          <div class="panel-heading">
+            <div>
+              <p class="status-ok">Outside credit record</p>
+              <h2 id="cbe-bank-manual-title">CBE Bank · Manually credited</h2>
+            </div>
+            <button class="secondary" id="cbe-bank-manual-refresh" type="button">Refresh</button>
+          </div>
+          <p class="receipt-label">Enter only the FT after you have already completed the outside credit. The FT must never have been submitted to the bot. Recording it permanently blocks automatic reuse; no customer message is sent.</p>
+          <form id="cbe-bank-manual-form" autocomplete="off">
+            <label for="cbe-bank-manual-reference">CBE Bank transaction ID</label>
+            <input id="cbe-bank-manual-reference" name="reference" type="text"
+              pattern="[Ff][Tt][A-Za-z0-9]{10}" minlength="12" maxlength="12"
+              placeholder="FT…" autocomplete="off" required />
+            <button id="cbe-bank-manual-submit" type="submit">Mark manually credited</button>
+          </form>
+          <p class="request-meta" id="cbe-bank-manual-status" role="status" aria-live="polite">Sign in to load manual CBE Bank credits.</p>
+          <div class="request-list" id="cbe-bank-manual-list"></div>
         </section>
         <section class="review-section" aria-labelledby="receiver-sms-inbox-title">
           <div class="panel-heading">
@@ -1451,7 +1477,7 @@ const ownerViews = {
   submitted: {
     title: 'Submitted payments',
     description: 'Review customer submissions, copy the Player ID, and see pending, approved, and rejected outcomes.',
-    sections: ['receiver-sms-old-title', 'telebirr-fast-alert-title'],
+    sections: ['receiver-sms-old-title', 'cbe-bank-manual-title', 'telebirr-fast-alert-title'],
   },
   methods: {
     title: 'Payment methods',
@@ -1531,6 +1557,8 @@ function showOwnerView(view, focusHeading = false) {
   if (selectedView === 'home' && focusHeading && accessToken) void loadBusinessMetrics();
   if (selectedView === 'users' && accessToken) void loadOwnerUsers(true);
   if (selectedView === 'referrals' && accessToken) void loadOwnerReferrals();
+  if (selectedView === 'submitted' && focusHeading && accessToken)
+    void loadCbeBankManualCredits();
   if (selectedView === 'system' && accessToken) void loadKemerbetSignin();
 }
 for (const view of Object.keys(ownerViews)) {
@@ -1625,6 +1653,12 @@ const manualPaymentMore = document.querySelector('#manual-payment-more');
 const cbeBankReviewRefresh = document.querySelector('#cbe-bank-review-refresh');
 const cbeBankReviewStatus = document.querySelector('#cbe-bank-review-status');
 const cbeBankReviewList = document.querySelector('#cbe-bank-review-list');
+const cbeBankManualForm = document.querySelector('#cbe-bank-manual-form');
+const cbeBankManualSubmit = document.querySelector('#cbe-bank-manual-submit');
+const cbeBankManualRefresh = document.querySelector('#cbe-bank-manual-refresh');
+const cbeBankManualStatus = document.querySelector('#cbe-bank-manual-status');
+const cbeBankManualList = document.querySelector('#cbe-bank-manual-list');
+let cbeBankManualBusy = false;
 const receiverSmsInboxRefresh = document.querySelector('#receiver-sms-inbox-refresh');
 const receiverSmsInboxFilters = document.querySelector('#receiver-sms-inbox-filters');
 const receiverSmsInboxProviderFilter = document.querySelector('#receiver-sms-inbox-provider-filter');
@@ -4429,6 +4463,12 @@ function signOut(message = 'Signed out.') {
   systemOverviewStatus.textContent = 'Sign in to load system status.';
   manualPaymentMore.hidden = true;
   manualReceiverAccounts = [];
+  cbeBankManualBusy = false;
+  cbeBankManualSubmit.disabled = false;
+  cbeBankManualRefresh.disabled = false;
+  cbeBankManualForm.reset();
+  cbeBankManualList.replaceChildren();
+  cbeBankManualStatus.textContent = 'Sign in to load manual CBE Bank credits.';
   showOwnerView('home');
   ownerPanel.hidden = true;
   loginPanel.hidden = false;
@@ -7782,6 +7822,93 @@ async function loadCbeBankReviews() {
   }
 }
 
+async function loadCbeBankManualCredits() {
+  if (!accessToken) return;
+  const generation = ownerAuthGeneration;
+  cbeBankManualRefresh.disabled = true;
+  cbeBankManualStatus.textContent = 'Loading manual CBE Bank credits…';
+  try {
+    const response = await ownerRequest('/v1/owner/cbe-bank-manual-credits?limit=25', {
+      method: 'GET', headers: {},
+    });
+    if (!response.ok) throw new Error('cbe_bank_manual_credits');
+    const payload = await response.json();
+    if (!payload || !Array.isArray(payload.credits) || payload.credits.length > 25 ||
+        !payload.credits.every((item) => item && typeof item === 'object' &&
+          typeof item.creditId === 'string' &&
+          /^\\*{3}[A-Z0-9]{4}$/.test(item.referenceMasked) &&
+          (item.reference === undefined || /^FT[A-Z0-9]{10}$/.test(item.reference)) &&
+          Number.isFinite(Date.parse(item.recordedAt))))
+      throw new Error('cbe_bank_manual_credits');
+    if (generation !== ownerAuthGeneration || !accessToken) return;
+    cbeBankManualList.replaceChildren();
+    for (const item of payload.credits) {
+      const card = document.createElement('div');
+      card.className = 'request-card';
+      const title = document.createElement('h3');
+      title.textContent = 'CBE Bank · ' + (item.reference || item.referenceMasked);
+      const details = document.createElement('p');
+      details.className = 'request-meta';
+      details.textContent = 'Manually credited outside FetanAgent · Recorded: ' +
+        new Date(item.recordedAt).toLocaleString();
+      card.append(title,details);
+      cbeBankManualList.append(card);
+    }
+    cbeBankManualStatus.textContent = payload.credits.length
+      ? 'Showing ' + payload.credits.length + ' manual CBE Bank credit(s).'
+      : 'No CBE Bank credits have been recorded manually.';
+  } catch (error) {
+    if (generation === ownerAuthGeneration && !isSignedOutError(error))
+      cbeBankManualStatus.textContent = 'Manual CBE Bank credits are unavailable. Refresh to try again.';
+  } finally {
+    if (generation === ownerAuthGeneration) cbeBankManualRefresh.disabled = false;
+  }
+}
+
+async function submitCbeBankManualCredit(event) {
+  event.preventDefault();
+  if (!accessToken || cbeBankManualBusy) return;
+  const reference = cbeBankManualForm.elements.reference.value.trim().toUpperCase();
+  if (!/^FT[A-Z0-9]{10}$/.test(reference)) {
+    setNotice('Enter a valid 12-character CBE Bank FT transaction ID.');
+    return;
+  }
+  const message = 'Confirm you have already credited the payment for FT ' + reference +
+    ' outside FetanAgent? Only a never-submitted FT can be marked. This permanently blocks automatic reuse. No bot message will be sent.';
+  if (!window.confirm(message)) return;
+  const generation = ownerAuthGeneration;
+  cbeBankManualBusy = true;
+  cbeBankManualSubmit.disabled = true;
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/cbe-bank-manual-credits', {
+      method: 'POST', headers: manualPaymentHeaders(requestId),
+      body: JSON.stringify({ requestId, reference, outsideCreditConfirmed: true }),
+    });
+    if (generation !== ownerAuthGeneration || !accessToken) return;
+    if (response.status === 409) {
+      setNotice('This FT was already submitted or recorded. Check its existing status before any action.');
+      return;
+    }
+    if (!response.ok) throw new Error('cbe_bank_manual_credit');
+    const payload = await response.json();
+    if (generation !== ownerAuthGeneration || !accessToken) return;
+    if (!payload?.recorded || payload.recorded.status !== 'manually_credited')
+      throw new Error('cbe_bank_manual_credit');
+    cbeBankManualForm.reset();
+    setNotice('CBE Bank manual credit recorded. This FT cannot be credited again.');
+  } catch (error) {
+    if (generation === ownerAuthGeneration && !isSignedOutError(error))
+      setNotice('The record could not be confirmed. Refresh the list before trying again.');
+  } finally {
+    if (generation === ownerAuthGeneration) {
+      cbeBankManualBusy = false;
+      if (accessToken) await loadCbeBankManualCredits();
+      if (generation === ownerAuthGeneration) cbeBankManualSubmit.disabled = false;
+    }
+  }
+}
+
 function validSmsInboxPayment(value) {
   return value && typeof value === 'object' &&
     typeof value.paymentEventId === 'string' && value.paymentEventId.length === 36 &&
@@ -8638,6 +8765,8 @@ async function loadReceiverSmsInbox(reset) {
 
 receiverSmsOldRefresh.addEventListener('click', () => void loadManualPaymentCases(true));
 cbeBankReviewRefresh.addEventListener('click', () => void loadCbeBankReviews());
+cbeBankManualRefresh.addEventListener('click', () => void loadCbeBankManualCredits());
+cbeBankManualForm.addEventListener('submit', (event) => void submitCbeBankManualCredit(event));
 manualPaymentStatusFilter.addEventListener('change', () => void loadManualPaymentCases(true));
 manualPaymentMore.addEventListener('click', () => void loadManualPaymentCases(false));
 receiverSmsInboxRefresh.addEventListener('click', () => void loadReceiverSmsInbox(true));
@@ -9505,6 +9634,7 @@ async function loadOwnerPlayerQueues() {
       loadTelebirrFastAlerts(),
       loadManualPaymentCases(true),
       loadCbeBankReviews(),
+      loadCbeBankManualCredits(),
       loadCurrentPilot(),
       loadExecutionReadiness(),
       loadExecutionApprovals(),

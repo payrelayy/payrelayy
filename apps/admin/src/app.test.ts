@@ -23,6 +23,7 @@ import {
   type OwnerKemerbetSessionStatus,
 } from './owner-kemerbet-session-control.js';
 import { OWNER_DASHBOARD_JAVASCRIPT } from './owner-dashboard.js';
+import { OwnerManualPaymentConflictError } from './owner-manual-payments.js';
 import {
   OwnerCompanionDevicePairingNotReadyError,
   type OwnerCompanionDevicePairingReceipt,
@@ -540,6 +541,91 @@ async function nextEventLoopTurn(): Promise<void> {
 }
 
 describe('Owner-control HTTP boundary', () => {
+  it('records only a new CBE Bank FT through the Owner-only FT form endpoint', async () => {
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    const creditId = '33333333-3333-4333-8333-333333333333';
+    const calls: unknown[] = [];
+    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+      fetch: verifiedAuthFetch(),
+      runtime: runtime({
+        manualPayments: {
+          listCases: async () => [],
+          listSms: async () => [],
+          decide: async () => {
+            throw new Error('unrelated manual decision');
+          },
+          complete: async () => {
+            throw new Error('unrelated manual completion');
+          },
+          recordCbeBankManualCredit: async (actor, request) => {
+            calls.push([actor, request]);
+            if (request.reference === 'FT26001ABCDF') throw new OwnerManualPaymentConflictError();
+            return { creditId, status: 'manually_credited' as const, alreadyRecorded: false };
+          },
+          listCbeBankManualCredits: async () => [],
+        },
+      }),
+    });
+    const headers = {
+      authorization: `Bearer ${bearer}`,
+      'content-type': 'application/json',
+      origin: 'http://127.0.0.1:3002',
+      'x-fetanagent-owner-csrf': 'owner-manual-payment-v1',
+      'x-idempotency-key': requestId,
+    };
+    const url = '/v1/owner/cbe-bank-manual-credits';
+    try {
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'GET', url, headers })).json()).toEqual({ credits: [] });
+      for (const payload of [
+        { requestId, reference: 'FT26001ABCDE', outsideCreditConfirmed: false },
+        { requestId, reference: 'FT26001ABCD', outsideCreditConfirmed: true },
+        {
+          requestId,
+          reference: 'FT26001ABCDE',
+          amountMinor: '23000',
+          outsideCreditConfirmed: true,
+        },
+      ]) {
+        expect((await app.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(400);
+      }
+      expect(calls).toEqual([]);
+      const recorded = await app.inject({
+        method: 'POST',
+        url,
+        headers,
+        payload: { requestId, reference: 'ft26001abcde', outsideCreditConfirmed: true },
+      });
+      expect(recorded.statusCode).toBe(200);
+      expect(recorded.json()).toEqual({
+        recorded: {
+          creditId,
+          status: 'manually_credited',
+          alreadyRecorded: false,
+        },
+      });
+      expect(calls).toEqual([
+        [
+          authUserId,
+          {
+            requestId,
+            reference: 'ft26001abcde',
+            outsideCreditConfirmed: true,
+          },
+        ],
+      ]);
+      const conflict = await app.inject({
+        method: 'POST',
+        url,
+        headers,
+        payload: { requestId, reference: 'FT26001ABCDF', outsideCreditConfirmed: true },
+      });
+      expect(conflict.statusCode).toBe(409);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('lets the authenticated Owner save sign-in credentials without returning the password', async () => {
     const accountId = '88888888-8888-4888-8888-888888888888';
     const settings = {

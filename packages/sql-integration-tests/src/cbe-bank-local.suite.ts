@@ -35,9 +35,10 @@ async function candidate(
   ownerAdminId: string,
   fingerprint: string,
   existingActor?: { customerId: string; identityId: string },
+  beneficiaryCustomerId?: string,
 ) {
   const actor = existingActor ?? (await fixtureTelegramActor(client, ownerAdminId, false));
-  const playerId = await fixtureEligiblePlayer(client, actor.customerId);
+  const playerId = await fixtureEligiblePlayer(client, beneficiaryCustomerId ?? actor.customerId);
   const inboundId = await fixtureInboundEvent(client, actor.identityId);
   const result = await client.query<{
     candidate_id: string;
@@ -75,6 +76,7 @@ export function registerCbeBankLocalSqlTests(
         '20261223162135_cbe_bank_customer_grant_pause_for_runtime_handoff_20261223.sql',
         '20261223164744_cbe_bank_owner_grant_pause_for_runtime_handoff_20261223.sql',
         '20261223165444_cbe_bank_settlement_entrypoint_only.sql',
+        '20261223194500_cbe_bank_beneficiary_binding.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -293,7 +295,7 @@ export function registerCbeBankLocalSqlTests(
       }
     });
 
-    it('moves one verified bank PDF through one global claim and one fenced job', async () => {
+    it('credits an eligible Player belonging to another customer through one claim and fenced job', async () => {
       const client = getClient();
       await client.query('begin');
       try {
@@ -310,7 +312,14 @@ export function registerCbeBankLocalSqlTests(
           .rows[0]!.at;
         const fingerprint = digest();
         const actor = await fixtureTelegramActor(client, getOwnerAdminId(), false);
-        const first = await candidate(client, getOwnerAdminId(), fingerprint, actor);
+        const beneficiary = await fixtureTelegramActor(client, getOwnerAdminId(), false);
+        const first = await candidate(
+          client,
+          getOwnerAdminId(),
+          fingerprint,
+          actor,
+          beneficiary.customerId,
+        );
         expect(first.proof_status).toBe('pending_lookup');
         expect(first.duplicate_state).toBe('none');
         const sameAccount = await candidate(client, getOwnerAdminId(), fingerprint, actor);
@@ -348,6 +357,26 @@ export function registerCbeBankLocalSqlTests(
         ]);
         expect(settled.rows).toHaveLength(1);
         expect(settled.rows[0]!.already_finalized).toBe(false);
+        const binding = await client.query<{
+          submitting_customer_id: string;
+          beneficiary_customer_id: string;
+          intent_customer_id: string;
+        }>(
+          `select candidate.submitting_customer_id,
+            candidate.beneficiary_customer_id,intent.customer_id as intent_customer_id
+          from app.cbe_bank_deposit_candidates candidate
+          join app.cbe_bank_settlement_lineages lineage on lineage.candidate_id = candidate.id
+          join app.deposit_intents intent on intent.id = lineage.deposit_intent_id
+          where candidate.id = $1::uuid`,
+          [first.candidate_id],
+        );
+        expect(binding.rows).toEqual([
+          {
+            submitting_customer_id: actor.customerId,
+            beneficiary_customer_id: beneficiary.customerId,
+            intent_customer_id: beneficiary.customerId,
+          },
+        ]);
         const replay = await client.query<{ already_finalized: boolean }>(
           `select * from app.finalize_cbe_bank_verified_candidate($1::uuid)`,
           [first.candidate_id],

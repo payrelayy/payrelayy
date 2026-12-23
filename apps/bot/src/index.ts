@@ -478,6 +478,7 @@ async function deliverPlayerAction(
         : action.kind === 'deposit_proof_command' ||
             action.kind === 'saved_telebirr_proof_command' ||
             action.kind === 'saved_receiver_sms_proof_command' ||
+            action.kind === 'saved_cbe_bank_proof_command' ||
             action.kind === 'saved_telebirr_destination_command' ||
             action.kind === 'saved_cbe_sms_destination_command' ||
             action.kind === 'saved_combined_destination_command' ||
@@ -1118,19 +1119,28 @@ async function processQueuedDepositMedia(
       await reply(TELEGRAM_GUIDED_DEPOSIT_PROMPT_TEXT);
       return;
     }
-    await deliverPlayerAction(
-      {
-        ...mediaSubmission.action,
-        kind: 'deposit_proof_command',
-        providerCode:
-          mediaSubmission.action.kind === 'saved_cbe_bank_proof_command'
-            ? 'cbe_bank'
-            : mediaSubmission.action.providerCode,
-        playerId: delivery.selectedPlayerId,
-      },
-      reply,
-      { handle: undefined, retryOnFailure: true },
-    );
+    const bankProof = mediaSubmission.action.kind === 'saved_cbe_bank_proof_command';
+    try {
+      await deliverPlayerAction(
+        {
+          ...mediaSubmission.action,
+          kind: 'deposit_proof_command',
+          providerCode: bankProof ? 'cbe_bank' : mediaSubmission.action.providerCode,
+          playerId: delivery.selectedPlayerId,
+        },
+        reply,
+        { handle: undefined, retryOnFailure: true },
+      );
+    } catch (error) {
+      if (!bankProof) throw error;
+      // A failed private action has no acknowledged result. Keep the existing
+      // one-use claim as authority if it was accepted, and clear this media job
+      // after a visible retry prompt instead of blocking this chat indefinitely.
+      await reply(
+        message('en', 'depositUnavailable'),
+        (await depositUnavailableOptions())?.reply_markup,
+      );
+    }
   } else {
     await reply(
       mediaSubmission?.kind === 'selection_required'

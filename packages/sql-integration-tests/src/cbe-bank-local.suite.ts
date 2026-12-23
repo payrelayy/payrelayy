@@ -72,6 +72,9 @@ export function registerCbeBankLocalSqlTests(
         '20261223137000_cbe_bank_telegram_outcomes.sql',
         '20261223138000_cbe_bank_owner_review.sql',
         '20261223139000_cbe_bank_owner_manual_credit.sql',
+        '20261223162135_cbe_bank_customer_grant_pause_for_runtime_handoff_20261223.sql',
+        '20261223164744_cbe_bank_owner_grant_pause_for_runtime_handoff_20261223.sql',
+        '20261223165444_cbe_bank_settlement_entrypoint_only.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -94,6 +97,8 @@ export function registerCbeBankLocalSqlTests(
         player_can_classify_any_bank_candidate: boolean;
         player_can_record_manual_bank_credit: boolean;
         owner_can_record_manual_bank_credit: boolean;
+        settlement_can_finalize_directly: boolean;
+        settlement_can_poll: boolean;
       }>(`
         select has_function_privilege('fetanagent_cbe_bank_lookup',
             'app.settle_next_cbe_bank_verified()', 'EXECUTE') as lookup_can_settle,
@@ -110,15 +115,23 @@ export function registerCbeBankLocalSqlTests(
             'EXECUTE') as player_can_record_manual_bank_credit,
           has_function_privilege('fetanagent_owner_control',
             'app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)',
-            'EXECUTE') as owner_can_record_manual_bank_credit`);
+            'EXECUTE') as owner_can_record_manual_bank_credit,
+          has_function_privilege('fetanagent_cbe_bank_settlement_runtime',
+            'app.finalize_cbe_bank_verified_candidate(uuid)',
+            'EXECUTE') as settlement_can_finalize_directly,
+          has_function_privilege('fetanagent_cbe_bank_settlement_runtime',
+            'app.settle_next_cbe_bank_verified()',
+            'EXECUTE') as settlement_can_poll`);
       expect(grants.rows).toEqual([
         {
           lookup_can_settle: false,
           settlement_can_lookup: false,
-          player_can_capture: true,
+          player_can_capture: false,
           player_can_classify_any_bank_candidate: false,
           player_can_record_manual_bank_credit: false,
-          owner_can_record_manual_bank_credit: true,
+          owner_can_record_manual_bank_credit: false,
+          settlement_can_finalize_directly: false,
+          settlement_can_poll: true,
         },
       ]);
     });

@@ -307,6 +307,10 @@ const cbeBankOwnerReviewMigrationName = '20261223138000_cbe_bank_owner_review.sq
 const cbeBankOwnerManualCreditMigrationName = '20261223139000_cbe_bank_owner_manual_credit.sql';
 const cbeBankCustomerGrantPauseMigrationName =
   '20261223162135_cbe_bank_customer_grant_pause_for_runtime_handoff_20261223.sql';
+const cbeBankOwnerGrantPauseMigrationName =
+  '20261223164744_cbe_bank_owner_grant_pause_for_runtime_handoff_20261223.sql';
+const cbeBankSettlementEntrypointMigrationName =
+  '20261223165444_cbe_bank_settlement_entrypoint_only.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -763,6 +767,10 @@ describe('disposable SQL migration baseline', () => {
                 'cbe_birr_receiver_v2_rotate_allowed',
                 'runtime_role_is_narrow',
                 'payment_display_functions_allowed',
+                'cbe_bank_review_list_allowed',
+                'cbe_bank_manual_list_allowed',
+                'cbe_bank_manual_record_allowed',
+                'cbe_bank_receiver_rotate_allowed',
               ].includes(check) && value !== true,
           ),
         ).toEqual([]);
@@ -794,6 +802,8 @@ describe('disposable SQL migration baseline', () => {
         name !== cbeBankOwnerReviewMigrationName &&
         name !== cbeBankOwnerManualCreditMigrationName &&
         name !== cbeBankCustomerGrantPauseMigrationName &&
+        name !== cbeBankOwnerGrantPauseMigrationName &&
+        name !== cbeBankSettlementEntrypointMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11523,7 +11533,9 @@ describe('production deposit policy cutovers', () => {
         name !== cbeBankTelegramOutcomesMigrationName &&
         name !== cbeBankOwnerReviewMigrationName &&
         name !== cbeBankOwnerManualCreditMigrationName &&
-        name !== cbeBankCustomerGrantPauseMigrationName,
+        name !== cbeBankCustomerGrantPauseMigrationName &&
+        name !== cbeBankOwnerGrantPauseMigrationName &&
+        name !== cbeBankSettlementEntrypointMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

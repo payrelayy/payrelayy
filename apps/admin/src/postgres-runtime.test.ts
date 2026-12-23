@@ -8,6 +8,14 @@ import {
   ownerControlPoolConfig,
 } from './postgres-runtime.js';
 
+const pausedBankOwnerGrants = {
+  cbe_bank_review_list_allowed: false,
+  cbe_bank_manual_list_allowed: false,
+  cbe_bank_manual_record_allowed: false,
+  cbe_bank_receiver_rotate_allowed: false,
+  cbe_bank_owner_functions_catalog_safe: true,
+};
+
 const config = {
   enabled: true,
   deploymentTarget: 'staging',
@@ -175,6 +183,7 @@ describe('Owner-control bounded PostgreSQL pool', () => {
 
   it('permits the v2 grant to arrive after a default-off deploy but requires it before activation', () => {
     const safeCatalog = {
+      ...pausedBankOwnerGrants,
       receiver_list_allowed: true,
       exact_app_execute_count: true,
       all_other_app_functions_denied: true,
@@ -215,11 +224,54 @@ describe('Owner-control bounded PostgreSQL pool', () => {
     ).toBe(false);
   });
 
+  it('accepts only all or none of the four CBE Bank Owner grants during handoff', () => {
+    const safeCatalog = {
+      ...pausedBankOwnerGrants,
+      cbe_birr_receiver_v2_rotate_allowed: false,
+      cbe_birr_provisioning_snapshot_catalog_safe: true,
+      payment_display_functions_allowed: false,
+      exact_app_execute_count: true,
+      all_other_app_functions_denied: true,
+    };
+    expect(ownerControlCatalogReady(safeCatalog, false)).toBe(true);
+    expect(
+      ownerControlCatalogReady(
+        {
+          ...safeCatalog,
+          cbe_bank_review_list_allowed: true,
+          cbe_bank_manual_list_allowed: true,
+          cbe_bank_manual_record_allowed: true,
+          cbe_bank_receiver_rotate_allowed: true,
+        },
+        false,
+      ),
+    ).toBe(true);
+    expect(
+      ownerControlCatalogReady(
+        {
+          ...safeCatalog,
+          cbe_bank_manual_record_allowed: true,
+        },
+        false,
+      ),
+    ).toBe(false);
+    expect(
+      ownerControlCatalogReady(
+        {
+          ...safeCatalog,
+          cbe_bank_owner_functions_catalog_safe: false,
+        },
+        false,
+      ),
+    ).toBe(false);
+  });
+
   it('allows the brief invite grant transition only while both Owner grants agree', () => {
     expect(OWNER_CONTROL_PREFLIGHT_SQL).toContain('as invite_control_grants_consistent');
     expect(
       ownerControlCatalogReady(
         {
+          ...pausedBankOwnerGrants,
           cbe_birr_receiver_v2_rotate_allowed: false,
           cbe_birr_provisioning_snapshot_catalog_safe: true,
           payment_display_functions_allowed: false,
@@ -231,6 +283,7 @@ describe('Owner-control bounded PostgreSQL pool', () => {
     expect(
       ownerControlCatalogReady(
         {
+          ...pausedBankOwnerGrants,
           cbe_birr_receiver_v2_rotate_allowed: false,
           cbe_birr_provisioning_snapshot_catalog_safe: true,
           payment_display_functions_allowed: false,

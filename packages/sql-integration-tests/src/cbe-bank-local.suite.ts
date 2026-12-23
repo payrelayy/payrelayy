@@ -141,6 +141,36 @@ export function registerCbeBankLocalSqlTests(
       ]);
     });
 
+    it('keeps Owner startup catalog valid both before and after the Bank list grant', async () => {
+      const source = await readFile('/workspace/apps/admin/src/postgres-runtime.ts', 'utf8');
+      const preflight = source.match(
+        /export const OWNER_CONTROL_PREFLIGHT_SQL = `([\s\S]*?)`;/u,
+      )?.[1];
+      expect(preflight).toBeDefined();
+      const client = getClient();
+      await client.query('begin');
+      try {
+        for (const granted of [true, false]) {
+          if (!granted) {
+            await client.query(`revoke execute on function
+              app.list_owner_cbe_bank_submitted_payments(uuid,text,integer,integer)
+              from fetanagent_owner_control`);
+          }
+          await client.query('set session authorization fetanagent_owner_control_runtime');
+          const result = await client.query<Record<string, boolean>>(preflight!);
+          expect(result.rows).toHaveLength(1);
+          expect(result.rows[0]).toMatchObject({
+            exact_app_execute_count: true,
+            all_other_app_functions_denied: true,
+          });
+          await client.query('reset session authorization');
+        }
+      } finally {
+        await client.query('rollback');
+        await client.query('reset session authorization');
+      }
+    });
+
     it('grants only the four CBE Bank Owner operations after runtime handoff', async () => {
       const client = getClient();
       const migration = (

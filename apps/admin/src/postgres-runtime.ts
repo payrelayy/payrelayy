@@ -584,6 +584,9 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
         + (to_regprocedure('app.get_owner_companion_kemerbet_session_status(uuid)') is not null)::integer
         + (to_regprocedure('app.get_owner_receiver_sms_device_status(uuid)') is not null)::integer
         + (to_regprocedure('app.public_deposit_registry()') is not null)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.list_owner_cbe_bank_submitted_payments(uuid,text,integer,integer)')::oid,
+            'execute'), false)::integer
       from pg_proc procedure
       join pg_namespace namespace on namespace.oid = procedure.pronamespace
       where namespace.nspname = 'app'
@@ -655,6 +658,7 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
           ,coalesce(to_regprocedure('app.list_owner_provider_deposit_controls_sensitive(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.list_owner_receiver_accounts_sensitive(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.list_owner_cbe_bank_review_cases(uuid,integer)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.list_owner_cbe_bank_submitted_payments(uuid,text,integer,integer)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.list_owner_cbe_bank_manual_credits(uuid,integer)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)')::oid, 0::oid)

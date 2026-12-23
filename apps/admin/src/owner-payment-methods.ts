@@ -72,6 +72,7 @@ const READINESS = new Set([
   'new_receiver_sms_not_seen',
 ]);
 const REGISTRY_CODE = /^[a-z0-9_]{1,48}$/u;
+const REGISTRY_ADAPTER_KEY = /^[a-z0-9_-]{1,48}$/u;
 const REGISTRY_STATUSES = new Set(['active', 'inactive', 'blocked', 'archived']);
 
 function registryRow(value: unknown): Record<string, unknown> {
@@ -96,7 +97,7 @@ function registryRow(value: unknown): Record<string, unknown> {
       throw new OwnerPaymentMethodsUnavailableError();
   } else if (
     typeof row.adapter_key !== 'string' ||
-    !REGISTRY_CODE.test(row.adapter_key) ||
+    !REGISTRY_ADAPTER_KEY.test(row.adapter_key) ||
     typeof row.accepting !== 'boolean'
   ) {
     throw new OwnerPaymentMethodsUnavailableError();

@@ -39,6 +39,23 @@ describe('Telegram payment-method availability', () => {
     expect(fetchMethods).toHaveBeenCalledTimes(2);
   });
 
+  it('shows CBE Bank only when the catalog accepts it and the bot route is enabled', async () => {
+    const bankCatalog = {
+      ...catalog,
+      methods: [
+        ...catalog.methods,
+        { code: 'cbe_bank', displayName: 'CBE Bank', accepting: true, implemented: true },
+      ],
+    };
+    const fetchMethods = vi.fn<typeof fetch>(async () => Response.json(bankCatalog));
+    await expect(
+      loadTelegramPaymentMethods(BOT_PUBLIC_SUPPORT_CONTACT_URL, true, fetchMethods, true),
+    ).resolves.toEqual({ telebirr: true, cbe_birr: true, cbe_bank: true });
+    await expect(
+      loadTelegramPaymentMethods(BOT_PUBLIC_SUPPORT_CONTACT_URL, true, fetchMethods, false),
+    ).resolves.toEqual({ telebirr: true, cbe_birr: true });
+  });
+
   it('uses the current availability endpoint while the catalog is unavailable', async () => {
     const fetchMethods = vi
       .fn<typeof fetch>()

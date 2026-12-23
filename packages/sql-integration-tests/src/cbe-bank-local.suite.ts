@@ -79,6 +79,7 @@ export function registerCbeBankLocalSqlTests(
         '20261223194500_cbe_bank_beneficiary_binding.sql',
         '20261223203554_cbe_bank_resolved_outside_credit_reply.sql',
         '20261223205336_cbe_bank_owner_submitted_payments.sql',
+        '20261223211220_cbe_bank_transition_readiness.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -294,6 +295,19 @@ export function registerCbeBankLocalSqlTests(
         const fingerprint = digest();
         const submitted = await candidate(client, getOwnerAdminId(), fingerprint);
         expect(submitted.proof_status).toBe('pending_lookup');
+        const transition = await client.query<{ transition: string; customer: string }>(
+          `select app.owner_provider_deposit_transition_readiness('cbe_bank') as transition,
+            app.owner_provider_deposit_readiness('cbe_bank') as customer`,
+        );
+        expect(transition.rows).toEqual([
+          { transition: 'ready', customer: 'credit_worker_offline' },
+        ]);
+        await expect(
+          client.query(
+            `select app.require_owner_provider_deposit_transition_enabled(
+              (select id from app.payment_providers where code='cbe_bank'))`,
+          ),
+        ).resolves.toHaveProperty('rows');
         const pending = await client.query<{ candidate_id: string; payment_status: string }>(
           `select candidate_id,payment_status from app.list_owner_cbe_bank_submitted_payments(
             $1::uuid,'pending',25,0)`,

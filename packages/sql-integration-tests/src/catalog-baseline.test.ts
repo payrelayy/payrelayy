@@ -314,6 +314,8 @@ const cbeBankSettlementEntrypointMigrationName =
 const cbeBankOwnerGrantActivationMigrationName =
   '20261223171500_cbe_bank_owner_grants_after_runtime.sql';
 const cbeBankBeneficiaryBindingMigrationName = '20261223194500_cbe_bank_beneficiary_binding.sql';
+const routineWorkerLivenessIndexMigrationName =
+  '20261223201500_routine_worker_liveness_index_cutoff.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -809,6 +811,7 @@ describe('disposable SQL migration baseline', () => {
         name !== cbeBankSettlementEntrypointMigrationName &&
         name !== cbeBankOwnerGrantActivationMigrationName &&
         name !== cbeBankBeneficiaryBindingMigrationName &&
+        name !== routineWorkerLivenessIndexMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -10363,6 +10366,7 @@ registerRoutineTelebirrPaidAtomicClaimSqlTests(
 registerRoutineTelebirrFinancialActivationSqlTests(
   () => client,
   () => ownerAuthUserId,
+  () => environment.migrationsDirectory,
 );
 registerRoutineTelebirrOwnerPairingSqlTests(
   () => client,
@@ -11542,7 +11546,8 @@ describe('production deposit policy cutovers', () => {
         name !== cbeBankOwnerGrantPauseMigrationName &&
         name !== cbeBankSettlementEntrypointMigrationName &&
         name !== cbeBankOwnerGrantActivationMigrationName &&
-        name !== cbeBankBeneficiaryBindingMigrationName,
+        name !== cbeBankBeneficiaryBindingMigrationName &&
+        name !== routineWorkerLivenessIndexMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

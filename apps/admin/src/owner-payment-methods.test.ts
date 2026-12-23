@@ -166,6 +166,14 @@ describe('Owner payment-method adapter', () => {
             },
             {
               entry_kind: 'method',
+              code: 'cbe_bank',
+              display_name: 'CBE Bank',
+              adapter_key: 'cbe-bank-vat-receipt-v1',
+              record_status: 'active',
+              accepting: true,
+            },
+            {
+              entry_kind: 'method',
               code: 'future_bank',
               display_name: 'Future Bank',
               adapter_key: 'future_bank',
@@ -185,6 +193,7 @@ describe('Owner payment-method adapter', () => {
       methods: [
         { code: 'cbe_birr', displayName: 'CBE Birr', accepting: false, implemented: true },
         { code: 'telebirr', displayName: 'TeleBirr', accepting: true, implemented: true },
+        { code: 'cbe_bank', displayName: 'CBE Bank', accepting: true, implemented: true },
         { code: 'future_bank', displayName: 'Future Bank', accepting: false, implemented: false },
       ],
     });

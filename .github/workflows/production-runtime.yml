@@ -1674,12 +1674,14 @@ jobs:
           for attempt in {1..18}; do
             owner="$(curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 10 https://owner.fetanagent.com/owner || true)"
             customer="$(curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 10 https://fetanagent.com/sign-in || true)"
+            catalog="$(curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 10 https://owner.fetanagent.com/v1/public/deposit-catalog || true)"
             pairing_status="$(curl --http1.1 --silent --show-error --output /dev/null --write-out '%{http_code}' \
               --max-time 10 --request POST \
               --header 'Content-Type: application/vnd.fetanagent.telebirr-device-bridge+json' \
               --data '{}' https://device.fetanagent.com/v1/telebirr/device/enrollments:pair || true)"
             if grep -Fq 'Private production control' <<<"$owner" && \
               grep -Fq '<title>Sign in · FetanAgent</title>' <<<"$customer" && \
+              jq -e '.version == 1 and (.methods | any(.code == "telebirr")) and (.methods | any(.code == "cbe_birr")) and (.methods | any(.code == "cbe_bank"))' <<<"$catalog" >/dev/null 2>&1 && \
               [[ "$pairing_status" == '401' ]]; then
               exit 0
             fi

@@ -553,6 +553,28 @@ describe.skipIf(process.platform !== 'win32')(
       ).toBeUndefined();
     }, 15000);
 
+    it('does not open the deposit surface after a routine preflight deadline expires', async () => {
+      const { page, lookup, deposit, submitted } = await startFixture();
+      let fences = 0;
+      await expect(
+        executeRoutineOneUseLocalKemerBetDeposit(
+          page,
+          PLAYER_ID,
+          10000,
+          lookup,
+          deposit,
+          async () => {
+            fences += 1;
+            return { playerId: PLAYER_ID, amountMinor: 10000, isFresh: () => true };
+          },
+          undefined,
+          Date.now() - 1,
+        ),
+      ).rejects.toThrow();
+      expect(fences).toBe(0);
+      expect(submitted).toEqual([]);
+    });
+
     it('uses the delayed Ant Financial Actions menu despite an unrelated Deposit item', async () => {
       const { page, lookup, submitted, blocked } = await startFixture(delayedNavigationHtml);
       const stages: string[] = [];

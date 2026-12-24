@@ -24,6 +24,13 @@ import type {
 const PLAYER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const PILOT_AMOUNT_MINOR = 2500 as const;
 const TIMEOUT_MS = 30_000;
+
+function preflightTimeout(deadline?: number): number {
+  if (deadline === undefined) return TIMEOUT_MS;
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) unavailable();
+  return Math.min(TIMEOUT_MS, remaining);
+}
 const DEPOSIT_URL = `${KEMERBET_AGENT_API_ORIGIN}${KEMERBET_DEPOSIT_PATH}`;
 const verifiedRoutineSuccessResults = new WeakMap<Page, string>();
 
@@ -90,6 +97,7 @@ export type LocalKemerBetRoutinePreflightStage =
   | 'session_unavailable'
   | 'preflight_started'
   | 'preflight_retry_in_place'
+  | 'preflight_retry_after_reset'
   | 'financial_actions_opened'
   | 'financial_actions_page_unavailable'
   | 'deposit_menu_unavailable'
@@ -381,12 +389,16 @@ async function requireEnabled(locator: Locator): Promise<Locator> {
   return selected;
 }
 
-async function waitForEnabledAuthenticatedControl(page: Page, locator: Locator): Promise<Locator> {
+async function waitForEnabledAuthenticatedControl(
+  page: Page,
+  locator: Locator,
+  deadline?: number,
+): Promise<Locator> {
   await waitUntil(async () => {
     await requireAuthenticatedAgentPage(page);
     const selected = await exactlyOneVisible(locator);
     return selected !== undefined && (await selected.isEnabled());
-  });
+  }, deadline);
   await requireAuthenticatedAgentPage(page);
   return requireEnabled(locator);
 }
@@ -418,15 +430,17 @@ async function requireAuthenticatedAgentPage(page: Page): Promise<void> {
   }
 }
 
-async function waitUntil(check: () => Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + TIMEOUT_MS;
+async function waitUntil(check: () => Promise<boolean>, preflightDeadline?: number): Promise<void> {
+  const deadline = Math.min(Date.now() + TIMEOUT_MS, preflightDeadline ?? Infinity);
   while (Date.now() < deadline) {
     try {
       if (await check()) return;
     } catch {
       // Retry only DOM observation; no provider request occurs in this helper.
     }
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 100));
+    await new Promise((resolvePromise) =>
+      setTimeout(resolvePromise, Math.min(100, Math.max(1, deadline - Date.now()))),
+    );
   }
   unavailable();
 }
@@ -462,7 +476,9 @@ async function requireSearchOnlySurface(page: Page): Promise<void> {
 async function openSearchSurface(
   page: Page,
   diagnostic?: LocalKemerBetRoutinePreflightReporter,
+  deadline?: number,
 ): Promise<void> {
+  preflightTimeout(deadline);
   await requireAuthenticatedAgentPage(page);
   if (await searchSurfaceReady(page)) {
     await requireSearchOnlySurface(page);
@@ -498,12 +514,12 @@ async function openSearchSurface(
         if (trigger && (await trigger.isEnabled())) {
           openAttempts += 1;
           nextOpenAt = Date.now() + 2_000;
-          await trigger.click({ timeout: 3_000 });
+          await trigger.click({ timeout: Math.min(3_000, preflightTimeout(deadline)) });
           reportPreflight(diagnostic, 'financial_actions_opened');
         }
       }
       return false;
-    });
+    }, deadline);
     if (searchOpenedDuringRecovery) return;
     await requireAuthenticatedAgentPage(page);
     const item = await uniqueVisibleMenuItemWithText(
@@ -519,7 +535,7 @@ async function openSearchSurface(
   }
   reportPreflight(diagnostic, 'deposit_menu_ready');
   try {
-    await enabledDepositItem.click({ timeout: TIMEOUT_MS });
+    await enabledDepositItem.click({ timeout: preflightTimeout(deadline) });
   } catch {
     reportPreflight(diagnostic, 'deposit_menu_click_failed');
     throw new LocalKemerBetDepositError();
@@ -527,13 +543,13 @@ async function openSearchSurface(
   reportPreflight(diagnostic, 'deposit_menu_selected');
   await requireAuthenticatedAgentPage(page);
   await (
-    await waitForEnabledAuthenticatedControl(page, page.locator(selectors.toPlayerTile))
-  ).click({ timeout: TIMEOUT_MS });
+    await waitForEnabledAuthenticatedControl(page, page.locator(selectors.toPlayerTile), deadline)
+  ).click({ timeout: preflightTimeout(deadline) });
   reportPreflight(diagnostic, 'player_tile_selected');
   await waitUntil(async () => {
     await requireAuthenticatedAgentPage(page);
     return searchSurfaceReady(page);
-  });
+  }, deadline);
   await requireSearchOnlySurface(page);
 }
 
@@ -646,6 +662,7 @@ async function verifyPreparedSurface(
   amountMinor: number,
   waitForReady = false,
   diagnostic?: LocalKemerBetRoutinePreflightReporter,
+  deadline?: number,
 ): Promise<Locator> {
   if (!waitForReady) {
     const observed = await inspectPreparedSurface(page, identities, amountMinor);
@@ -666,7 +683,7 @@ async function verifyPreparedSurface(
       }
       transfer = observed.transfer;
       return true;
-    });
+    }, deadline);
   } catch {
     reportPreflight(diagnostic, failure);
     unavailable();
@@ -705,6 +722,7 @@ export async function executeRoutineOneUseLocalKemerBetDeposit(
   depositAuthorization: MutableLocalKemerBetDepositAuthorization,
   acquireFinalAction: () => Promise<LocalKemerBetRoutineFinalAction>,
   diagnostic?: LocalKemerBetRoutinePreflightReporter,
+  preflightDeadline?: number,
 ): Promise<LocalKemerBetRoutineDepositDispatchOutcome> {
   if (!isRoutineDepositAmountMinor(amountMinor)) unavailable();
   let privatePlayerIdentities: readonly string[] = [];
@@ -736,6 +754,7 @@ export async function executeRoutineOneUseLocalKemerBetDeposit(
           unavailable();
       }
     },
+    preflightDeadline,
   );
   if (outcome.outcome !== 'submission_attempted') return outcome;
   if (privatePlayerIdentities.length < 1) unavailable();
@@ -828,6 +847,7 @@ async function executeLocalDepositForAmount(
   diagnostic?: LocalKemerBetRoutinePreflightReporter,
   onPlayerPrepared?: (identities: readonly string[]) => void,
   beforeFinalAction?: () => Promise<void>,
+  preflightDeadline?: number,
 ): Promise<LocalKemerBetDepositDispatchOutcome> {
   const { privatePlayer } = await prepareLocalDepositForAmount(
     page,
@@ -835,9 +855,11 @@ async function executeLocalDepositForAmount(
     amountMinor,
     lookupAuthorization,
     diagnostic,
+    preflightDeadline,
   );
   onPlayerPrepared?.(privatePlayer.identities);
   await beforeFinalAction?.();
+  preflightTimeout(preflightDeadline);
   // The server/database fence is intentionally requested only after the page is fully prepared.
   reportPreflight(diagnostic, 'final_action_requested');
   const finalAction = await acquireFinalAction();
@@ -906,6 +928,7 @@ async function prepareLocalDepositForAmount(
   amountMinor: number,
   lookupAuthorization: MutableLocalKemerBetLookupAuthorization,
   diagnostic?: LocalKemerBetRoutinePreflightReporter,
+  deadline?: number,
 ): Promise<{
   readonly privatePlayer: {
     readonly internalPlayerId: number;
@@ -915,17 +938,17 @@ async function prepareLocalDepositForAmount(
   if (!PLAYER_ID_PATTERN.test(playerId)) unavailable();
   const amountText = localDepositAmountText(amountMinor);
   reportPreflight(diagnostic, 'preflight_started');
-  await openSearchSurface(page, diagnostic);
+  await openSearchSurface(page, diagnostic, deadline);
   reportPreflight(diagnostic, 'search_surface_ready');
   const input = await requireEnabled(page.locator(selectors.playerIdInput));
-  await input.fill('', { timeout: TIMEOUT_MS });
-  await input.pressSequentially(playerId, { delay: 10, timeout: TIMEOUT_MS });
+  await input.fill('', { timeout: preflightTimeout(deadline) });
+  await input.pressSequentially(playerId, { delay: 10, timeout: preflightTimeout(deadline) });
   if ((await input.inputValue()) !== playerId) unavailable();
-  await input.blur({ timeout: TIMEOUT_MS });
+  await input.blur({ timeout: preflightTimeout(deadline) });
   await new Promise((resolvePromise) => setTimeout(resolvePromise, 150));
   await requireSearchOnlySurface(page);
   const find = await requireEnabled(modalButton(page, 'Find'));
-  await find.click({ trial: true, timeout: TIMEOUT_MS });
+  await find.click({ trial: true, timeout: preflightTimeout(deadline) });
 
   await requireSearchOnlySurface(page);
   const finalInput = await requireEnabled(page.locator(selectors.playerIdInput));
@@ -940,9 +963,9 @@ async function prepareLocalDepositForAmount(
   lookupAuthorization.begin(playerId);
   try {
     responsePromise = page.waitForResponse((response) => exactLookupResponse(response, playerId), {
-      timeout: TIMEOUT_MS,
+      timeout: preflightTimeout(deadline),
     });
-    await exactFind.click({ timeout: TIMEOUT_MS });
+    await exactFind.click({ timeout: preflightTimeout(deadline) });
     const response = await responsePromise;
     body = await response.body();
     if (
@@ -968,11 +991,16 @@ async function prepareLocalDepositForAmount(
   const amount = await waitForEnabledAuthenticatedControl(
     page,
     page.locator(selectors.amountInput),
+    deadline,
   );
-  const notes = await waitForEnabledAuthenticatedControl(page, page.locator(selectors.notesInput));
+  const notes = await waitForEnabledAuthenticatedControl(
+    page,
+    page.locator(selectors.notesInput),
+    deadline,
+  );
   if ((await amount.inputValue()) !== '' || (await notes.inputValue()) !== '') unavailable();
-  await amount.fill(amountText, { timeout: TIMEOUT_MS });
-  await notes.fill('', { timeout: TIMEOUT_MS });
+  await amount.fill(amountText, { timeout: preflightTimeout(deadline) });
+  await notes.fill('', { timeout: preflightTimeout(deadline) });
   reportPreflight(diagnostic, 'amount_fields_filled');
   const trialTransfer = await verifyPreparedSurface(
     page,
@@ -980,9 +1008,10 @@ async function prepareLocalDepositForAmount(
     amountMinor,
     true,
     diagnostic,
+    deadline,
   );
   reportPreflight(diagnostic, 'prepared_surface_verified');
-  await trialTransfer.click({ trial: true, timeout: TIMEOUT_MS });
+  await trialTransfer.click({ trial: true, timeout: preflightTimeout(deadline) });
   reportPreflight(diagnostic, 'amount_prepared');
   return Object.freeze({ privatePlayer });
 }

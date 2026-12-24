@@ -62,6 +62,9 @@ const KEMERBET_MAX_RELOAD_MS = 8 * 60 * 1_000;
 const KEMERBET_BUSY_RELOAD_RETRY_MS = 15 * 1_000;
 const KEMERBET_ROUTINE_IDENTITY_RETRY_MS = 15 * 1_000;
 const KEMERBET_AUTO_SIGNIN_RETRY_MS = 15 * 1_000;
+// A slow provider page must release the serial credit lane well before the five-minute
+// execution lease expires. This budget applies only before the one-shot final-action fence.
+const KEMERBET_ROUTINE_PREFLIGHT_BUDGET_MS = 60_000;
 
 export type LocalKemerBetSessionState =
   | 'starting'
@@ -774,7 +777,7 @@ export async function startLocalKemerBetSession(
     throw new Error('The protected local KemerBet browser could not start.');
   }
 
-  const resetVerifiedAgentPage = async (page: Page): Promise<void> => {
+  const resetVerifiedAgentPage = async (page: Page, deadline?: number): Promise<void> => {
     if (terminal || stopping || reviewPaused)
       throw new Error('The guarded session is unavailable.');
     // A failed read-only Find can leave a modal in an unknown state.
@@ -787,9 +790,12 @@ export async function startLocalKemerBetSession(
     disarmSignedInReload();
     report({ state: 'verifying_identity', transferDisabled: true, detailsRedacted: true });
     try {
+      const timeout =
+        deadline === undefined ? 15_000 : Math.min(15_000, Math.max(0, deadline - Date.now()));
+      if (timeout <= 0) throw new Error('The guarded preflight deadline expired.');
       await page.goto(KEMERBET_AGENT_AUTHENTICATED_CANDIDATE_URL, {
         waitUntil: 'commit',
-        timeout: 15_000,
+        timeout,
       });
     } finally {
       await observePage(page);
@@ -931,6 +937,7 @@ export async function startLocalKemerBetSession(
       }
       operationInProgress = true;
       try {
+        const preflightDeadline = Date.now() + KEMERBET_ROUTINE_PREFLIGHT_BUDGET_MS;
         await ensureKemerBetAgentWindow(page);
         let fenceRequested = false;
         const acquire = async () => {
@@ -940,6 +947,8 @@ export async function startLocalKemerBetSession(
           if (terminal || stopping || reviewPaused || !signedInVerified)
             throw new Error('The guarded session is unavailable.');
           await ensureKemerBetAgentWindow(page);
+          if (Date.now() >= preflightDeadline)
+            throw new Error('The guarded preflight deadline expired.');
           fenceRequested = true;
           return acquireFinalAction();
         };
@@ -952,6 +961,7 @@ export async function startLocalKemerBetSession(
             depositAuthorization,
             acquire,
             reportRoutinePreflight,
+            preflightDeadline,
           );
         let result: LocalKemerBetRoutineDepositDispatchOutcome;
         try {
@@ -964,6 +974,7 @@ export async function startLocalKemerBetSession(
             reviewPaused ||
             !signedInVerified ||
             phase !== 'signed_in_read_only' ||
+            Date.now() >= preflightDeadline ||
             classifyPageUrl(page.url()) !== 'authenticated_candidate'
           )
             throw error;
@@ -987,12 +998,13 @@ export async function startLocalKemerBetSession(
               reviewPaused ||
               !signedInVerified ||
               phase !== 'signed_in_read_only' ||
+              Date.now() >= preflightDeadline ||
               classifyPageUrl(page.url()) !== 'authenticated_candidate'
             )
               throw secondError;
             lookupAuthorization.clear();
             depositAuthorization.clear();
-            await resetVerifiedAgentPage(page);
+            await resetVerifiedAgentPage(page, preflightDeadline);
             try {
               reportRoutinePreflight('preflight_retry_after_reset');
             } catch {

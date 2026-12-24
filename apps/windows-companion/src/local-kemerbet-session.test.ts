@@ -522,6 +522,45 @@ describe('local KemerBet enrollment session', () => {
     expect(preflight.filter((stage) => stage === 'preflight_retry_after_reset')).toHaveLength(1);
   });
 
+  it('releases a slow pre-fence preparation without another browser attempt', async () => {
+    const { page, session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    const acquireFinalAction = vi.fn();
+    dependencies.executeRoutineOneUseLocalKemerBetDeposit.mockImplementationOnce(async () => {
+      vi.setSystemTime(new Date(Date.now() + 61_000));
+      throw new Error('Slow search surface');
+    });
+
+    await expect(
+      session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction),
+    ).rejects.toThrow('Slow search surface');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).toHaveBeenCalledOnce();
+    expect(acquireFinalAction).not.toHaveBeenCalled();
+    expect(page.goto).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not request the final fence when preparation passes its deadline', async () => {
+    const { session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    const acquireFinalAction = vi.fn();
+    dependencies.executeRoutineOneUseLocalKemerBetDeposit.mockImplementationOnce(
+      async (_page, _playerId, _amountMinor, _lookup, _deposit, acquire) => {
+        vi.setSystemTime(new Date(Date.now() + 61_000));
+        return acquire();
+      },
+    );
+
+    await expect(
+      session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction),
+    ).rejects.toThrow('preflight deadline expired');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).toHaveBeenCalledOnce();
+    expect(acquireFinalAction).not.toHaveBeenCalled();
+  });
+
   it('does not reset or retry when the second preparation requests a fence', async () => {
     const { page, preflight, session } = await start(AGENTS_URL, {
       ...config,

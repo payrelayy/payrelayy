@@ -1296,6 +1296,88 @@ describe('Owner-control HTTP boundary', () => {
     }
   });
 
+  it.each(['approve', 'manually_credited', 'reject'] as const)(
+    'requires an authenticated, idempotent Owner request for CBE Bank %s',
+    async (decision) => {
+      const candidateId = '22222222-2222-4222-8222-222222222222';
+      const requestId = '77777777-7777-4777-8777-777777777777';
+      const calls: unknown[] = [];
+      const app = buildOwnerControlApp(config(false, false, 'staging'), {
+        fetch: verifiedAuthFetch(),
+        runtime: runtime({
+          manualPayments: {
+            listCases: async () => [],
+            listSms: async () => [],
+            decide: async () => ({ caseId: candidateId, status: 'rejected' as const }),
+            complete: async () => ({ caseId: candidateId, status: 'manually_credited' as const }),
+            resolveCbeBankStoppedPayment: async (actor, candidate, request, value) => {
+              calls.push([actor, candidate, request, value]);
+              return { resolutionId: candidateId, status: value };
+            },
+          },
+        }),
+      });
+      try {
+        const url = `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve`;
+        const payload = { decision, requestId, confirmed: true };
+        const headers = {
+          authorization: `Bearer ${bearer}`,
+          'content-type': 'application/json',
+          origin: 'http://127.0.0.1:3002',
+          'x-fetanagent-owner-csrf': 'owner-manual-payment-v1',
+          'x-idempotency-key': requestId,
+        };
+        expect(
+          (
+            await app.inject({
+              method: 'POST',
+              url,
+              payload,
+              headers: {
+                ...headers,
+                authorization: '',
+              },
+            })
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await app.inject({
+              method: 'POST',
+              url,
+              payload: {
+                ...payload,
+                amountMinor: '500000',
+              },
+              headers,
+            })
+          ).statusCode,
+        ).toBe(400);
+        expect(
+          (
+            await app.inject({
+              method: 'POST',
+              url,
+              payload,
+              headers: {
+                ...headers,
+                'x-idempotency-key': candidateId,
+              },
+            })
+          ).statusCode,
+        ).toBe(400);
+        const resolved = await app.inject({ method: 'POST', url, payload, headers });
+        expect(resolved.statusCode).toBe(200);
+        expect(resolved.json()).toEqual({
+          resolution: { resolutionId: candidateId, status: decision },
+        });
+        expect(calls).toEqual([[authUserId, candidateId, requestId, decision]]);
+      } finally {
+        await app.close();
+      }
+    },
+  );
+
   it('protects the full-ID list and single-action manual approval', async () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const requestId = '77777777-7777-4777-8777-777777777777';

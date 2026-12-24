@@ -7772,6 +7772,44 @@ function validCbeBankSubmittedPayment(value) {
     (value.completedAt === null || Number.isFinite(Date.parse(value.completedAt)));
 }
 
+async function resolveCbeBankStoppedPayment(value, decision, button) {
+  if (!accessToken || receiverSmsOldBusy || value.status !== 'pending' ||
+      value.reviewReason !== 'credit_stopped_before_action') return;
+  const prompt = decision === 'approve'
+    ? 'Approve this verified CBE Bank payment? You must credit the displayed Player ID in KemerBet immediately after approval.'
+    : decision === 'manually_credited'
+      ? 'Confirm that you have already credited the displayed Player ID in KemerBet for this exact payment?'
+      : 'Reject this verified CBE Bank payment after review? Confirm that the Player has not been credited for it.';
+  if (!window.confirm(prompt)) return;
+  receiverSmsOldBusy = true;
+  button.disabled = true;
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/cbe-bank-submitted-payments/' +
+      encodeURIComponent(value.candidateId) + '/resolve', {
+        method: 'POST', headers: manualPaymentHeaders(requestId),
+        body: JSON.stringify({ decision, requestId, confirmed: true }),
+      });
+    if (!response.ok) throw new Error('cbe_bank_resolution');
+    const payload = await response.json();
+    if (payload?.resolution?.status !== decision) throw new Error('cbe_bank_resolution');
+    manualPaymentStatusFilter.value = decision === 'reject' ? 'rejected' : 'approved';
+    setNotice(decision === 'approve'
+      ? 'Approved. Credit Player ID ' + value.playerId + ' with ' + minorEtb(value.amountMinor) +
+        ' ETB in KemerBet now. The customer message is queued.'
+      : decision === 'manually_credited'
+        ? 'Outside credit recorded. The customer message is queued.'
+        : 'Rejection recorded. The customer message is queued.');
+  } catch (error) {
+    if (!isSignedOutError(error))
+      setNotice('Decision status is uncertain. Refresh the submitted payments before trying again.');
+  } finally {
+    receiverSmsOldBusy = false;
+    button.disabled = false;
+    if (accessToken) await loadSubmittedPaymentViews(true);
+  }
+}
+
 function renderCbeBankSubmittedPayment(value) {
   const card = document.createElement('article');
   card.className = 'request-card';
@@ -7807,8 +7845,28 @@ function renderCbeBankSubmittedPayment(value) {
   if (value.status === 'pending') {
     const note = document.createElement('p');
     note.className = 'request-meta';
-    note.textContent = 'Pending does not mean automatic credit has stopped. Check the exact FT and execution status before any manual KemerBet credit.';
+    note.textContent = value.reviewReason === 'credit_stopped_before_action'
+      ? 'Automatic credit stopped before KemerBet action. Review this exact FT and Player before choosing an outcome.'
+      : 'Pending does not mean automatic credit has stopped. Check the exact FT and execution status before any manual KemerBet credit.';
     card.append(note);
+    if (value.reviewReason === 'credit_stopped_before_action') {
+      const actions = document.createElement('div');
+      actions.className = 'request-actions';
+      for (const [decision,label,className] of [
+        ['approve','Approve','primary'],
+        ['manually_credited','Manually credited','secondary'],
+        ['reject','Reject','danger'],
+      ]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = className;
+        button.textContent = label;
+        button.addEventListener('click',() =>
+          void resolveCbeBankStoppedPayment(value,decision,button));
+        actions.append(button);
+      }
+      card.append(actions);
+    }
   }
   return card;
 }

@@ -3335,6 +3335,53 @@ export function buildOwnerControlApp(
     },
   );
 
+  app.post<{ Params: { candidateId: string } }>(
+    '/v1/owner/cbe-bank-submitted-payments/:candidateId/resolve',
+    async (request, reply) => {
+      try {
+        const body = exactObject(request.body, ['decision', 'requestId', 'confirmed']);
+        if (
+          !body ||
+          !UUID_V4_PATTERN.test(request.params.candidateId) ||
+          typeof body.requestId !== 'string' ||
+          !UUID_V4_PATTERN.test(body.requestId) ||
+          (body.decision !== 'approve' &&
+            body.decision !== 'manually_credited' &&
+            body.decision !== 'reject') ||
+          body.confirmed !== true ||
+          Object.keys(request.query as object).length !== 0 ||
+          exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
+          !privatePilotMutationOrigins.has(
+            exactRawHeader(request.raw.rawHeaders, 'origin') ?? '',
+          ) ||
+          exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
+            'owner-manual-payment-v1' ||
+          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId
+        )
+          return reply.code(400).send({ error: 'invalid_request' });
+        const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.manualPayments?.resolveCbeBankStoppedPayment)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const resolution = await dependencies.runtime.manualPayments.resolveCbeBankStoppedPayment(
+          actor,
+          request.params.candidateId,
+          body.requestId,
+          body.decision as 'approve' | 'manually_credited' | 'reject',
+        );
+        return reply.header('Cache-Control', 'no-store').code(200).send({ resolution });
+      } catch (error) {
+        if (error instanceof OwnerAuthenticationRejectedError)
+          return reply.code(403).send({ error: 'forbidden' });
+        if (error instanceof OwnerManualPaymentRejectedError)
+          return reply.code(400).send({ error: 'invalid_request' });
+        if (error instanceof OwnerManualPaymentConflictError)
+          return reply.code(409).send({ error: 'payment_not_ready' });
+        request.log.warn('Owner CBE Bank stopped-payment resolution is unavailable.');
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      }
+    },
+  );
+
   app.get<{ Querystring: { limit?: string } }>(
     '/v1/owner/cbe-bank-reviews',
     async (request, reply) => {

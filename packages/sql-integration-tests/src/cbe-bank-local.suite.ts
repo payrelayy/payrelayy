@@ -481,12 +481,14 @@ export function registerCbeBankLocalSqlTests(
              platform_id,player_account_id,player_deposit_eligibility_decision_id,
              payment_provider_id,receiver_account_id,receiver_account_version,
              reference_ciphertext,reference_fingerprint,reference_masked,
-             reference_key_version,reference_profile_version,semantic_input_hmac,submitted_at)
+             reference_key_version,reference_profile_version,semantic_input_hmac,
+             beneficiary_customer_id,submitted_at)
            select $2::uuid,origin_identity_id,submitting_customer_id,
              platform_id,player_account_id,player_deposit_eligibility_decision_id,
              payment_provider_id,receiver_account_id,receiver_account_version,
              reference_ciphertext,reference_fingerprint,reference_masked,
              reference_key_version,reference_profile_version,semantic_input_hmac,
+             beneficiary_customer_id,
              clock_timestamp() - interval '71 minutes'
            from app.cbe_bank_deposit_candidates where id=$1::uuid returning id`,
           [first.candidate_id, oldInboundId],

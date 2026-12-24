@@ -259,8 +259,11 @@ begin
     '      manual_credit.recorded_at as manual_credit_at,' || E'\n' ||
     '      resolution.decision as owner_decision,' || E'\n' ||
     '      resolution.recorded_at as owner_decided_at,' || E'\n' ||
-    '      app.owner_can_resolve_cbe_bank_stopped_payment(' ||
-      'p_actor_auth_user_id,candidate.id) as can_resolve_stopped,');
+    '      case when intent.status = ''execution_review''' || E'\n' ||
+    '        and execution_job.status in (''cancelled'',''dead'')' || E'\n' ||
+    '        then app.owner_can_resolve_cbe_bank_stopped_payment(' ||
+    'p_actor_auth_user_id,candidate.id)' || E'\n' ||
+    '        else false end as can_resolve_stopped,');
   v_source := pg_catalog.replace(v_source,
     '    left join lateral (',
     '    left join app.owner_cbe_bank_submitted_resolutions resolution' || E'\n' ||

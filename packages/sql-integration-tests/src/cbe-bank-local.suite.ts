@@ -663,7 +663,7 @@ export function registerCbeBankLocalSqlTests(
         const submitted = await candidate(client, getOwnerAdminId(), digest());
         await client.query(
           `update app.cbe_bank_lookup_jobs
-          set attempt_count = 11, last_reason = 'unavailable',
+          set attempt_count = 19, last_reason = 'unavailable',
             run_after = clock_timestamp() - interval '1 second'
           where candidate_id = $1::uuid`,
           [submitted.candidate_id],
@@ -738,7 +738,7 @@ export function registerCbeBankLocalSqlTests(
         expect(await complete()).toBe('retry_wait');
         expect(await complete()).toBe('retry_wait');
         await client.query(
-          `update app.cbe_bank_lookup_jobs set attempt_count=11
+          `update app.cbe_bank_lookup_jobs set attempt_count=19
           where candidate_id=$1::uuid`,
           [submitted.candidate_id],
         );

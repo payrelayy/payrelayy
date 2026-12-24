@@ -17,6 +17,7 @@ type BrowserFetchOverride = (
 ) => Promise<unknown> | unknown | undefined;
 
 class FakeElement {
+  readonly attributes = new Map<string, string>();
   readonly children: unknown[] = [];
   readonly dataset: Record<string, string> = {};
   readonly listeners = new Map<string, BrowserListener>();
@@ -63,7 +64,16 @@ class FakeElement {
   }
 
   removeAttribute(name: string): void {
+    this.attributes.delete(name);
     if (name === 'href') this.href = '';
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
   }
 
   replaceChildren(...children: unknown[]): void {
@@ -1260,6 +1270,57 @@ describe('read-only TeleBirr receiver-change review queue', () => {
 });
 
 describe('Owner manual payment review', () => {
+  it('keeps CBE Bank manual-credit history closed until Owner asks to see it', async () => {
+    const html = ownerDashboardHtml({
+      deploymentTarget: 'production',
+      enabled: true,
+      cbeBirrReceiverV2RotationEnabled: false,
+    } as Parameters<typeof ownerDashboardHtml>[0]);
+    expect(html).toMatch(
+      /id="cbe-bank-manual-history-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="cbe-bank-manual-history"/u,
+    );
+    expect(html).toContain('id="cbe-bank-manual-history" hidden');
+
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url.startsWith('/v1/owner/cbe-bank-manual-credits?')
+          ? response(200, {
+              credits: [
+                {
+                  creditId: '33333333-3333-4333-8333-333333333333',
+                  referenceMasked: '***BCDE',
+                  recordedAt: '2026-12-24T20:00:00Z',
+                },
+              ],
+            })
+          : undefined,
+    });
+    await browser.signIn();
+    const manualReads = () =>
+      browser.fetchCalls.filter(({ url }) => url.startsWith('/v1/owner/cbe-bank-manual-credits?'));
+    const history = browser.element('#cbe-bank-manual-history');
+    const toggle = browser.element('#cbe-bank-manual-history-toggle');
+    const click = toggle.listeners.get('click');
+    expect(history.hidden).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(manualReads()).toHaveLength(0);
+
+    click!({ preventDefault() {} });
+    await vi.waitFor(() =>
+      expect(browser.element('#cbe-bank-manual-list').children).toHaveLength(1),
+    );
+    expect(history.hidden).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(browser.element('#cbe-bank-manual-status').textContent).toContain('up to 25');
+    expect(manualReads()).toHaveLength(1);
+
+    click!({ preventDefault() {} });
+    expect(history.hidden).toBe(true);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    browser.element('#cbe-bank-manual-refresh').listeners.get('click')!({ preventDefault() {} });
+    expect(manualReads()).toHaveLength(1);
+  });
+
   it('shows an FT-only CBE Bank form and sends no amount, receiver, or Player ID', async () => {
     const html = ownerDashboardHtml({
       deploymentTarget: 'production',

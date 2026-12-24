@@ -86,6 +86,7 @@ const preflightStates: Record<LocalKemerBetRoutinePreflightStage, true> = {
   session_unavailable: true,
   preflight_started: true,
   preflight_retry_in_place: true,
+  preflight_retry_after_reset: true,
   financial_actions_opened: true,
   financial_actions_page_unavailable: true,
   deposit_menu_unavailable: true,

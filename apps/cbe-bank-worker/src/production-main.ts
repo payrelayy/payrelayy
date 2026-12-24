@@ -13,6 +13,7 @@ import {
 } from './production-config.js';
 
 const HEARTBEAT = '/tmp/cbe-bank-worker-heartbeat';
+const IDLE_POLL_MS = 500;
 
 async function main(): Promise<void> {
   const role = process.argv[2] as ProductionWorkerRole | undefined;
@@ -37,8 +38,9 @@ async function main(): Promise<void> {
     const settlement =
       role === 'settlement' ? createCbeBankPostgresSettlementQueue(client) : undefined;
     while (!stopping) {
+      let processed = 0;
       if (lookup && secrets) {
-        const count = await runCbeBankLookupBatch({
+        processed = await runCbeBankLookupBatch({
           queue: lookup,
           maxJobs: 20,
           concurrency: 4,
@@ -52,19 +54,24 @@ async function main(): Promise<void> {
             ),
           ...secrets,
         });
-        if (count) console.info({ count }, 'CBE Bank lookup batch completed.');
+        if (processed) console.info({ count: processed }, 'CBE Bank lookup batch completed.');
       }
       if (settlement) {
         let settled = 0;
+        let held = 0;
         for (let count = 0; count < 20; count++) {
           const outcome = await settlement.settle();
           if (outcome === 'idle') break;
           if (outcome === 'settled') settled++;
+          if (outcome === 'held_review') held++;
         }
-        if (settled) console.info({ settled }, 'CBE Bank settlement batch completed.');
+        processed = settled + held;
+        if (processed) console.info({ settled, held }, 'CBE Bank settlement batch completed.');
       }
       await writeFile(HEARTBEAT, String(Date.now()), { mode: 0o600 });
-      await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+      // Drain a busy queue immediately. Bound idle polling to keep a newly submitted
+      // receipt from waiting behind the previous fixed two-second sleep.
+      await new Promise<void>((resolve) => setTimeout(resolve, processed ? 0 : IDLE_POLL_MS));
     }
   } finally {
     await client.end();

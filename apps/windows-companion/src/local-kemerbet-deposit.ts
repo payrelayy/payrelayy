@@ -90,6 +90,7 @@ export type LocalKemerBetRoutinePreflightStage =
   | 'session_unavailable'
   | 'preflight_started'
   | 'preflight_retry_in_place'
+  | 'preflight_retry_after_reset'
   | 'financial_actions_opened'
   | 'financial_actions_page_unavailable'
   | 'deposit_menu_unavailable'

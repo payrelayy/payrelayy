@@ -967,10 +967,9 @@ export async function startLocalKemerBetSession(
             classifyPageUrl(page.url()) !== 'authenticated_candidate'
           )
             throw error;
-          // A page navigation here forces KemerBet to refresh its session token while a
-          // deposit is being prepared. The provider has rejected that refresh and moved
-          // this otherwise verified browser to sign-in. Retry only the unfenced UI work
-          // in place; a second failure leaves the payment uncredited for review.
+          // A provider rerender can interrupt preparation without reaching the fence.
+          // Retry only unfenced UI work in place first. If the same prepared page fails
+          // again, reset and reverify the bound agent before one final preflight attempt.
           lookupAuthorization.clear();
           depositAuthorization.clear();
           try {
@@ -978,7 +977,29 @@ export async function startLocalKemerBetSession(
           } catch {
             // Diagnostics must not change a deposit outcome.
           }
-          result = await prepareAndExecute();
+          try {
+            result = await prepareAndExecute();
+          } catch (secondError) {
+            if (
+              fenceRequested ||
+              terminal ||
+              stopping ||
+              reviewPaused ||
+              !signedInVerified ||
+              phase !== 'signed_in_read_only' ||
+              classifyPageUrl(page.url()) !== 'authenticated_candidate'
+            )
+              throw secondError;
+            lookupAuthorization.clear();
+            depositAuthorization.clear();
+            await resetVerifiedAgentPage(page);
+            try {
+              reportRoutinePreflight('preflight_retry_after_reset');
+            } catch {
+              // Diagnostics must not change a deposit outcome.
+            }
+            result = await prepareAndExecute();
+          }
         }
         if (result.outcome === 'submission_attempted') routineSuccessModalPending = true;
         return result;

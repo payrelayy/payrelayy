@@ -351,6 +351,11 @@ function ownerBrowserHarness(
     }
     const overridden = options.fetchOverride?.(url, init);
     if (overridden !== undefined) return overridden;
+    if (
+      url.startsWith('/v1/owner/submitted-payments?') ||
+      url.startsWith('/v1/owner/cbe-bank-submitted-payments?')
+    )
+      return response(200, { payments: [] });
     if (url === '/owner/config.json') {
       return response(200, {
         companionDevicePairingConfigured: options.companionDevicePairingConfigured ?? false,
@@ -1108,6 +1113,9 @@ describe('Owner workspace navigation', () => {
     expect(browser.fetchCalls.some(({ url }) => url.startsWith('/v1/owner/transactions?'))).toBe(
       false,
     );
+    expect(html).not.toContain('id="cbe-bank-submitted-list"');
+    expect(html).not.toContain('id="cbe-bank-review-list"');
+    expect(html).toContain('id="receiver-sms-old-list"');
   });
 
   it('lists every existing Owner section and opens the exact control without executing it', async () => {
@@ -1338,30 +1346,36 @@ describe('Owner manual payment review', () => {
     expect(browser.element('#cbe-bank-manual-submit').disabled).toBe(false);
   });
 
-  it('shows a retired CBE Bank receiver as read-only review work', async () => {
+  it('shows a retired CBE Bank receiver in the unified Pending list', async () => {
     const browser = ownerBrowserHarness(503, {
       fetchOverride: (url) =>
-        url.startsWith('/v1/owner/cbe-bank-reviews?')
+        url.startsWith('/v1/owner/cbe-bank-submitted-payments?')
           ? response(200, {
-              reviews: [
+              payments: [
                 {
                   candidateId: '22222222-2222-4222-8222-222222222222',
                   referenceMasked: '***BCDE',
                   reference: 'FT26001ABCDE',
                   submittedAt: '2026-12-23T10:00:00Z',
                   playerId: '12345678',
-                  reasonCode: 'old_receiver',
+                  status: 'pending',
+                  statusDetail: 'Owner review: old receiver',
+                  reviewReason: 'old_receiver',
                   amountMinor: '23000',
                   paymentAt: '2026-12-23T09:59:00Z',
-                  receiverMasked: '***8468',
+                  receiverAccountId: '55555555-5555-4555-8555-555555555555',
+                  receiverAccountMasked: '***8468',
+                  receiverAccount: '1000804108468',
+                  completedAt: null,
                 },
               ],
             })
           : undefined,
     });
     await browser.signIn();
-    await browser.call('loadCbeBankReviews');
-    const list = browser.element('#cbe-bank-review-list');
+    browser.element('#manual-payment-status-filter').value = 'pending';
+    await browser.call('loadSubmittedPaymentViews', true);
+    const list = browser.element('#receiver-sms-old-list');
     expect(list.children).toHaveLength(1);
     expect(JSON.stringify(list)).toContain('FT26001ABCDE');
     expect(JSON.stringify(list)).toContain('old receiver');
@@ -1404,8 +1418,8 @@ describe('Owner manual payment review', () => {
       });
       await browser.signIn();
       browser.element('#manual-payment-status-filter').value = status;
-      await browser.call('loadCbeBankSubmittedPayments', true);
-      const list = browser.element('#cbe-bank-submitted-list');
+      await browser.call('loadSubmittedPaymentViews', true);
+      const list = browser.element('#receiver-sms-old-list');
       expect(list.children).toHaveLength(1);
       expect(JSON.stringify(list)).toContain('FT26001ABCDE');
       expect(JSON.stringify(list)).toContain('1000804108468');
@@ -1417,6 +1431,148 @@ describe('Owner manual payment review', () => {
         );
     },
   );
+
+  it('pages all three methods by submission time with one status filter', async () => {
+    const submittedAt = (seconds: number) =>
+      new Date(Date.UTC(2026, 11, 25, 0, 0, seconds)).toISOString();
+    const walletPayments = Array.from({ length: 26 }, (_, index) => {
+      const reference = 'DL' + String(index).padStart(10, '0');
+      return {
+        caseId: null,
+        candidateId: `22222222-2222-4222-8222-${String(index).padStart(12, '0')}`,
+        legacyCandidateId: null,
+        paymentEventId: null,
+        providerCode: index % 2 === 0 ? 'telebirr' : 'cbe_birr',
+        submittedAt: submittedAt(50 - index * 2),
+        paymentAt: null,
+        amountMinor: '2500',
+        referenceMasked: '***' + reference.slice(-4),
+        reference,
+        receiverAccountId: null,
+        receiverAccountMasked: null,
+        playerId: '12345678',
+        status: 'approved',
+        statusDetail: 'Automatically credited',
+        ownerCaseStatus: null,
+        canApprove: false,
+        canReject: false,
+        canRecordStoppedCredit: false,
+        canRecordFencedOutsideCredit: false,
+        rejectionReason: null,
+        decidedAt: null,
+        completedAt: null,
+      };
+    });
+    const bankPayments = Array.from({ length: 26 }, (_, index) => {
+      const reference = 'FT' + String(index).padStart(10, '0');
+      return {
+        candidateId: `33333333-3333-4333-8333-${String(index).padStart(12, '0')}`,
+        referenceMasked: '***' + reference.slice(-4),
+        reference,
+        submittedAt: submittedAt(51 - index * 2),
+        playerId: '12345678',
+        paymentAt: null,
+        amountMinor: '2500',
+        receiverAccountId: null,
+        receiverAccountMasked: null,
+        status: 'approved',
+        statusDetail: 'Automatic credit confirmed',
+        reviewReason: null,
+        completedAt: null,
+      };
+    });
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) => {
+        if (
+          !url.startsWith('/v1/owner/submitted-payments?') &&
+          !url.startsWith('/v1/owner/cbe-bank-submitted-payments?')
+        )
+          return undefined;
+        const query = new URL(url, 'https://owner.fetanagent.com').searchParams;
+        const offset = Number(query.get('offset'));
+        const source = url.startsWith('/v1/owner/cbe-bank-') ? bankPayments : walletPayments;
+        return response(200, {
+          payments: query.get('status') === 'approved' ? source.slice(offset, offset + 25) : [],
+        });
+      },
+    });
+    await browser.signIn();
+    browser.element('#manual-payment-status-filter').value = 'approved';
+    const list = browser.element('#receiver-sms-old-list');
+    const titles = () =>
+      list.children.map((card) => ((card as FakeElement).children[0] as FakeElement).textContent);
+    const expected = Array.from({ length: 26 }, (_, index) => [
+      'CBE Bank · ' + bankPayments[index]!.reference,
+      (walletPayments[index]!.providerCode === 'telebirr' ? 'TeleBirr' : 'CBE Birr') +
+        ' · ' +
+        walletPayments[index]!.reference,
+    ]).flat();
+    await browser.call('loadSubmittedPaymentViews', true);
+    expect(titles()).toEqual(expected.slice(0, 25));
+    expect(browser.element('#manual-payment-more').hidden).toBe(false);
+    await browser.call('loadSubmittedPaymentViews', false);
+    expect(titles()).toEqual(expected.slice(0, 50));
+    await browser.call('loadSubmittedPaymentViews', false);
+    expect(titles()).toEqual(expected);
+    expect(browser.element('#manual-payment-more').hidden).toBe(true);
+    expect(browser.element('#receiver-sms-old-status').textContent).toContain('52 submitted');
+    browser.element('#manual-payment-status-filter').value = 'rejected';
+    await browser.call('loadSubmittedPaymentViews', true);
+    expect(titles()).toEqual([]);
+    expect(
+      browser.fetchCalls.some(({ url }) =>
+        url.startsWith('/v1/owner/cbe-bank-submitted-payments?status=rejected'),
+      ),
+    ).toBe(true);
+    expect(
+      browser.fetchCalls.some(({ url }) =>
+        url.startsWith('/v1/owner/submitted-payments?status=rejected'),
+      ),
+    ).toBe(true);
+  });
+
+  it('keeps wallet payments visible when the CBE Bank list is unavailable', async () => {
+    const payment = {
+      caseId: null,
+      candidateId: '22222222-2222-4222-8222-222222222222',
+      legacyCandidateId: null,
+      paymentEventId: null,
+      providerCode: 'telebirr',
+      submittedAt: '2026-12-25T00:00:00Z',
+      paymentAt: null,
+      amountMinor: '2500',
+      referenceMasked: '***0001',
+      reference: 'DL0000000001',
+      receiverAccountId: null,
+      receiverAccountMasked: null,
+      playerId: '12345678',
+      status: 'approved',
+      statusDetail: 'Automatically credited',
+      ownerCaseStatus: null,
+      canApprove: false,
+      canReject: false,
+      canRecordStoppedCredit: false,
+      canRecordFencedOutsideCredit: false,
+      rejectionReason: null,
+      decidedAt: null,
+      completedAt: null,
+    };
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) => {
+        if (url.startsWith('/v1/owner/submitted-payments?'))
+          return response(200, { payments: [payment] });
+        if (url.startsWith('/v1/owner/cbe-bank-submitted-payments?'))
+          return response(503, { error: 'unavailable' });
+        return undefined;
+      },
+    });
+    await browser.signIn();
+    browser.element('#manual-payment-status-filter').value = 'approved';
+    await browser.call('loadSubmittedPaymentViews', true);
+    expect(JSON.stringify(browser.element('#receiver-sms-old-list'))).toContain('DL0000000001');
+    expect(browser.element('#receiver-sms-old-status').textContent).toContain('incomplete');
+    expect(browser.element('#manual-payment-more').hidden).toBe(true);
+  });
 
   it('shows stopped CBE Bank actions and records an already made credit through the submitted payment', async () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
@@ -1530,7 +1686,7 @@ describe('Owner manual payment review', () => {
     browser.element('#manual-payment-status-filter').value = 'pending';
     expect(await browser.call('validManualPaymentCase', pending)).toBe(true);
     await browser.signIn();
-    await browser.call('loadManualPaymentCases', true);
+    await browser.call('loadSubmittedPaymentViews', true);
     const list = browser.element('#receiver-sms-old-list');
     expect(browser.element('#receiver-sms-old-status').textContent).not.toContain('unavailable');
     expect(list.children).toHaveLength(1);
@@ -1582,7 +1738,7 @@ describe('Owner manual payment review', () => {
     });
     browser.element('#manual-payment-status-filter').value = 'pending';
     await browser.signIn();
-    await browser.call('loadManualPaymentCases', true);
+    await browser.call('loadSubmittedPaymentViews', true);
     const card = browser.element('#receiver-sms-old-list').children[0] as FakeElement;
     expect(JSON.stringify(card)).toContain('No matching phone SMS');
     expect(JSON.stringify(card)).toContain('Amount confirmed in bank record');
@@ -1632,7 +1788,7 @@ describe('Owner manual payment review', () => {
     });
     browser.element('#manual-payment-status-filter').value = 'pending';
     await browser.signIn();
-    await browser.call('loadManualPaymentCases', true);
+    await browser.call('loadSubmittedPaymentViews', true);
     const card = browser.element('#receiver-sms-old-list').children[0] as FakeElement;
     const actions = card.children.find(
       (child): child is FakeElement =>
@@ -1684,7 +1840,7 @@ describe('Owner manual payment review', () => {
     });
     browser.element('#manual-payment-status-filter').value = 'pending';
     await browser.signIn();
-    await browser.call('loadManualPaymentCases', true);
+    await browser.call('loadSubmittedPaymentViews', true);
     const card = browser.element('#receiver-sms-old-list').children[0] as FakeElement;
     expect(JSON.stringify(card)).toContain('will not credit the Player again');
     expect(JSON.stringify(card)).not.toContain('Immediately credit this Player ID');
@@ -1734,7 +1890,7 @@ describe('Owner manual payment review', () => {
     });
     browser.element('#manual-payment-status-filter').value = 'pending';
     await browser.signIn();
-    await browser.call('loadManualPaymentCases', true);
+    await browser.call('loadSubmittedPaymentViews', true);
     const card = browser.element('#receiver-sms-old-list').children[0] as FakeElement;
     const form = card.children.find(
       (child): child is FakeElement =>
@@ -1780,7 +1936,7 @@ describe('Owner manual payment review', () => {
     });
     browser.element('#manual-payment-status-filter').value = 'pending';
     await browser.signIn();
-    await browser.call('loadManualPaymentCases', true);
+    await browser.call('loadSubmittedPaymentViews', true);
     const card = browser.element('#receiver-sms-old-list').children[0] as FakeElement;
     const rendered = JSON.stringify(card);
     expect(rendered).toContain('Automatic credit expired.');
@@ -1813,7 +1969,7 @@ describe('Owner manual payment review', () => {
     });
     browser.element('#manual-payment-status-filter').value = 'pending';
     await browser.signIn();
-    await browser.call('loadManualPaymentCases', true);
+    await browser.call('loadSubmittedPaymentViews', true);
     const card = browser.element('#receiver-sms-old-list').children[0] as FakeElement;
     const actions = card.children.find(
       (child): child is FakeElement =>
@@ -1863,7 +2019,7 @@ describe('Owner manual payment review', () => {
     });
     browser.element('#manual-payment-status-filter').value = 'pending';
     await browser.signIn();
-    await browser.call('loadManualPaymentCases', true);
+    await browser.call('loadSubmittedPaymentViews', true);
     expect(JSON.stringify(browser.element('#receiver-sms-old-list'))).toContain(
       'Older signed TeleBirr receipt',
     );

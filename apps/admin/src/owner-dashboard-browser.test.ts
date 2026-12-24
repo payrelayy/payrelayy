@@ -1418,6 +1418,63 @@ describe('Owner manual payment review', () => {
     },
   );
 
+  it('shows stopped CBE Bank actions and records an already made credit through the submitted payment', async () => {
+    const candidateId = '22222222-2222-4222-8222-222222222222';
+    const payment = {
+      candidateId,
+      referenceMasked: '***BCDE',
+      reference: 'FT26001ABCDE',
+      submittedAt: '2026-12-23T10:00:00Z',
+      playerId: '12345678',
+      paymentAt: '2026-12-23T09:59:00Z',
+      amountMinor: '23000',
+      receiverAccountId: '55555555-5555-4555-8555-555555555555',
+      receiverAccountMasked: '***8468',
+      receiverAccount: '1000804108468',
+      status: 'pending',
+      statusDetail: 'Automatic credit stopped before action; Owner review needed',
+      reviewReason: 'credit_stopped_before_action',
+      completedAt: null,
+    };
+    const browser = ownerBrowserHarness(503, {
+      confirm: true,
+      fetchOverride: (url, init) => {
+        if (url === `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve`) {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          expect(body).toMatchObject({ decision: 'manually_credited', confirmed: true });
+          expect(init.headers).toMatchObject({ 'x-idempotency-key': body.requestId });
+          return response(200, {
+            resolution: {
+              resolutionId: candidateId,
+              status: 'manually_credited',
+            },
+          });
+        }
+        if (url.startsWith('/v1/owner/cbe-bank-submitted-payments?'))
+          return response(200, { payments: [] });
+        return undefined;
+      },
+    });
+    await browser.signIn();
+    expect(await browser.call('validCbeBankSubmittedPayment', payment)).toBe(true);
+    const card = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', payment);
+    expect(JSON.stringify(card)).toContain('Manually credited');
+    expect(JSON.stringify(card)).toContain('Approve');
+    expect(JSON.stringify(card)).toContain('Reject');
+    await browser.call(
+      'resolveCbeBankStoppedPayment',
+      payment,
+      'manually_credited',
+      new FakeElement(),
+    );
+    expect(
+      browser.fetchCalls.some(
+        ({ url }) => url === `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve`,
+      ),
+    ).toBe(true);
+    expect(browser.element('#manual-payment-status-filter').value).toBe('approved');
+  });
+
   const pending = {
     caseId: null,
     candidateId: '22222222-2222-4222-8222-222222222222',

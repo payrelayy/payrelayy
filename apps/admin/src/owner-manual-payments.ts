@@ -545,6 +545,35 @@ export class PostgresOwnerManualPayments {
     }
   }
 
+  async resolveCbeBankStoppedPayment(
+    actor: string,
+    candidateId: string,
+    requestId: string,
+    decision: 'approve' | 'manually_credited' | 'reject',
+  ): Promise<{ readonly resolutionId: string; readonly status: typeof decision }> {
+    if (
+      !UUID.test(actor) ||
+      !UUID.test(candidateId) ||
+      !UUID.test(requestId) ||
+      !['approve', 'manually_credited', 'reject'].includes(decision)
+    )
+      throw new OwnerManualPaymentRejectedError();
+    try {
+      const result = await this.database.query(
+        `select app.resolve_owner_cbe_bank_stopped_payment(
+          $1::uuid,$2::uuid,$3::uuid,$4::text,$5::boolean
+        ) as resolution`,
+        [actor, candidateId, requestId, decision, true],
+      );
+      if (result.rows.length !== 1) throw new OwnerManualPaymentUnavailableError();
+      const row = object(object(result.rows[0]).resolution);
+      if (row.status !== decision) throw new OwnerManualPaymentUnavailableError();
+      return { resolutionId: uuid(row.resolutionId)!, status: decision };
+    } catch (error) {
+      translate(error);
+    }
+  }
+
   async systemOverview(actor: string): Promise<OwnerSystemOverview> {
     if (!UUID.test(actor)) throw new OwnerManualPaymentRejectedError();
     try {

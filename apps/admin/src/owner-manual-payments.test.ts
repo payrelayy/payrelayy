@@ -201,6 +201,27 @@ describe('Owner manual payment boundary', () => {
     },
   );
 
+  it.each(['approve', 'manually_credited', 'reject'] as const)(
+    'records a guarded CBE Bank %s decision by candidate without sending an FT',
+    async (decision) => {
+      const requestId = '77777777-7777-4777-8777-777777777777';
+      const service = new PostgresOwnerManualPayments({
+        query: async (sql, values) => {
+          expect(sql).toContain('app.resolve_owner_cbe_bank_stopped_payment');
+          expect(values).toEqual([actor, candidate, requestId, decision, true]);
+          expect(JSON.stringify(values)).not.toContain('FT26001ABCDE');
+          return { rows: [{ resolution: { resolutionId: ownerCase, status: decision } }] };
+        },
+      });
+      await expect(
+        service.resolveCbeBankStoppedPayment(actor, candidate, requestId, decision),
+      ).resolves.toEqual({ resolutionId: ownerCase, status: decision });
+      await expect(
+        service.resolveCbeBankStoppedPayment(actor, candidate, requestId, 'other' as 'reject'),
+      ).rejects.toBeInstanceOf(OwnerManualPaymentRejectedError);
+    },
+  );
+
   it.each(['pending', 'approved', 'rejected'] as const)(
     'opens the full CBE reference and receiver in a %s submission',
     async (status) => {

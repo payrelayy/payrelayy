@@ -85,6 +85,7 @@ export function registerCbeBankLocalSqlTests(
         '20261223214700_cbe_bank_owner_submitted_grant_after_runtime.sql',
         '20261223222500_cbe_bank_fast_not_found.sql',
         '20261224121500_cbe_bank_bounded_source_retries.sql',
+        '20261224144500_cbe_bank_stopped_owner_resolution.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -981,6 +982,180 @@ export function registerCbeBankLocalSqlTests(
         await client.query('rollback');
       }
     });
+
+    it.each(['approve', 'manually_credited', 'reject'] as const)(
+      'lets Owner %s one verified CBE Bank job stopped before action exactly once',
+      async (decision) => {
+        const client = getClient();
+        await client.query('begin');
+        try {
+          const bankReceiver = await receiver(client, getOwnerAuthUserId());
+          await client.query(`update app.owner_provider_deposit_controls
+            set enabled = true, receiver_rotation_pending = false
+            where provider_code = 'cbe_bank'`);
+          await client.query(`update app.cbe_bank_route_control set enabled = true,
+            cutover_at = clock_timestamp() - interval '2 minutes' where singleton`);
+          await client.query(`update app.feature_switches set mode = 'live'
+            where feature_key in ('payment_verification','deposit_execution')`);
+          const policy = await persistentPolicyFixture(client, getOwnerAuthUserId());
+          const fingerprint = digest();
+          const submitted = await candidate(client, getOwnerAdminId(), fingerprint);
+          const claim = await client.query<{ candidate_id: string; lease_token: string }>(
+            `select candidate_id,lease_token from app.claim_cbe_bank_lookup_job()`,
+          );
+          expect(claim.rows[0]?.candidate_id).toBe(submitted.candidate_id);
+          const occurred = (await client.query<{ at: Date }>(`select clock_timestamp() as at`))
+            .rows[0]!.at;
+          await client.query(
+            `select app.complete_cbe_bank_lookup_job($1::uuid,$2::uuid,'found',
+              $3::uuid,$4::integer,500000,$5::timestamptz,$6::text,null)`,
+            [
+              submitted.candidate_id,
+              claim.rows[0]!.lease_token,
+              bankReceiver.receiver_revision_id,
+              bankReceiver.revision,
+              occurred,
+              digest(),
+            ],
+          );
+          const settled = (
+            await client.query<{
+              deposit_intent_id: string;
+              execution_job_id: string;
+            }>(`select * from app.finalize_cbe_bank_verified_candidate($1::uuid)`, [
+              submitted.candidate_id,
+            ])
+          ).rows[0]!;
+          const canResolve = async () =>
+            (
+              await client.query<{ allowed: boolean }>(
+                `select app.owner_can_resolve_cbe_bank_stopped_payment($1::uuid,$2::uuid)
+              as allowed`,
+                [getOwnerAuthUserId(), submitted.candidate_id],
+              )
+            ).rows[0]!.allowed;
+          expect(await canResolve()).toBe(false);
+          await client.query(
+            `update app.deposit_jobs set status='leased',attempt_count=1,
+            lease_token=gen_random_uuid(),leased_by='synthetic-bank-worker',
+            lease_expires_at=clock_timestamp()+interval '5 minutes'
+            where id=$1::uuid`,
+            [settled.execution_job_id],
+          );
+          await client.query(
+            `insert into app.deposit_execution_attempts
+            (deposit_intent_id,deposit_job_id,platform_agent_account_id,attempt_number)
+            values($1::uuid,$2::uuid,$3::uuid,1)`,
+            [settled.deposit_intent_id, settled.execution_job_id, policy.accountId],
+          );
+          if (decision === 'approve') {
+            await client.query('savepoint fenced_action');
+            await client.query(
+              `update app.deposit_execution_attempts
+              set status='final_action_fenced' where deposit_job_id=$1::uuid`,
+              [settled.execution_job_id],
+            );
+            await expect(
+              client.query(
+                `update app.deposit_jobs set status='cancelled',
+              lease_token=null,leased_by=null,lease_expires_at=null
+              where id=$1::uuid`,
+                [settled.execution_job_id],
+              ),
+            ).rejects.toThrow();
+            await client.query('rollback to savepoint fenced_action');
+          }
+          await client.query(
+            `update app.deposit_execution_attempts
+            set status='cancelled_before_action' where deposit_job_id=$1::uuid`,
+            [settled.execution_job_id],
+          );
+          await client.query(
+            `update app.deposit_jobs set status='cancelled',
+            lease_token=null,leased_by=null,lease_expires_at=null,
+            last_error_code='preparation_failed' where id=$1::uuid`,
+            [settled.execution_job_id],
+          );
+          await client.query(
+            `update app.deposit_intents set status='execution_review'
+            where id=$1::uuid`,
+            [settled.deposit_intent_id],
+          );
+          await client.query(
+            `insert into app.deposit_review_cases
+            (deposit_intent_id,review_kind,reason_code)
+            values($1::uuid,'execution','preparation_failed')`,
+            [settled.deposit_intent_id],
+          );
+          expect(await canResolve()).toBe(true);
+          const pending = await client.query<{ review_reason: string }>(
+            `select review_reason from app.list_owner_cbe_bank_submitted_payments(
+              $1::uuid,'pending',25,0) where candidate_id=$2::uuid`,
+            [getOwnerAuthUserId(), submitted.candidate_id],
+          );
+          expect(pending.rows[0]?.review_reason).toBe('credit_stopped_before_action');
+          const requestId = randomUUID();
+          const resolve = () =>
+            client.query<{
+              resolution: {
+                resolutionId: string;
+                status: string;
+                alreadyRecorded: boolean;
+              };
+            }>(
+              `select app.resolve_owner_cbe_bank_stopped_payment(
+              $1::uuid,$2::uuid,$3::uuid,$4::text,true) as resolution`,
+              [getOwnerAuthUserId(), submitted.candidate_id, requestId, decision],
+            );
+          const resolved = (await resolve()).rows[0]!.resolution;
+          expect(resolved).toMatchObject({ status: decision, alreadyRecorded: false });
+          expect((await resolve()).rows[0]!.resolution).toMatchObject({
+            resolutionId: resolved.resolutionId,
+            alreadyRecorded: true,
+          });
+          expect(await canResolve()).toBe(false);
+          const final = await client.query<{
+            payment_status: string;
+            duplicate_state: string;
+            outcome_code: string;
+            amount_minor: string | null;
+          }>(
+            `select listed.payment_status,
+              app.cbe_bank_duplicate_state($2::uuid) as duplicate_state,
+              delivery.outcome_code,delivery.amount_minor::text
+            from app.list_owner_cbe_bank_submitted_payments(
+              $1::uuid,$3::text,25,0) listed
+            join app.telegram_deposit_outcome_deliveries delivery
+              on delivery.bank_candidate_id=listed.candidate_id
+            where listed.candidate_id=$2::uuid`,
+            [
+              getOwnerAuthUserId(),
+              submitted.candidate_id,
+              decision === 'reject' ? 'rejected' : 'approved',
+            ],
+          );
+          expect(final.rows).toEqual([
+            {
+              payment_status: decision === 'reject' ? 'rejected' : 'approved',
+              duplicate_state: decision === 'reject' ? 'closed' : 'credited',
+              outcome_code: decision === 'reject' ? 'rejected' : 'credited',
+              amount_minor: decision === 'reject' ? null : '500000',
+            },
+          ]);
+          await client.query('savepoint second_resolution');
+          await expect(
+            client.query(
+              `select app.resolve_owner_cbe_bank_stopped_payment(
+              $1::uuid,$2::uuid,$3::uuid,'reject',true)`,
+              [getOwnerAuthUserId(), submitted.candidate_id, randomUUID()],
+            ),
+          ).rejects.toThrow();
+          await client.query('rollback to savepoint second_resolution');
+        } finally {
+          await client.query('rollback');
+        }
+      },
+    );
 
     it('holds a receipt to the previous receiver without creating a credit claim', async () => {
       const client = getClient();

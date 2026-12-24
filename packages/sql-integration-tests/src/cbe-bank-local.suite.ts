@@ -86,6 +86,7 @@ export function registerCbeBankLocalSqlTests(
         '20261223222500_cbe_bank_fast_not_found.sql',
         '20261224121500_cbe_bank_bounded_source_retries.sql',
         '20261224144500_cbe_bank_stopped_owner_resolution.sql',
+        '20261224223439_cbe_bank_terminal_duplicate_owner_status.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -398,6 +399,125 @@ export function registerCbeBankLocalSqlTests(
       }
     });
 
+    it('closes a duplicate FT in Owner immediately without a later contradictory bot outcome', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled = true, receiver_rotation_pending = false
+          where provider_code = 'cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled = true,
+          cutover_at = clock_timestamp() - interval '2 hours' where singleton`);
+        await client.query(`update app.feature_switches set mode = 'live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await persistentPolicyFixture(client, getOwnerAuthUserId());
+        const originalActor = await fixtureTelegramActor(client, getOwnerAdminId(), false);
+        const fingerprint = digest();
+        const first = await candidate(client, getOwnerAdminId(), fingerprint, originalActor);
+        const duplicate = await candidate(client, getOwnerAdminId(), fingerprint);
+        expect(first.proof_status).toBe('pending_lookup');
+        expect(duplicate).toMatchObject({
+          proof_status: 'already_used',
+          duplicate_state: 'other_account_pending',
+        });
+
+        const pending = await client.query<{ candidate_id: string }>(
+          `select candidate_id from app.list_owner_cbe_bank_submitted_payments(
+            $1::uuid,'pending',25,0)`,
+          [getOwnerAuthUserId()],
+        );
+        expect(pending.rows.map((row) => row.candidate_id)).toContain(first.candidate_id);
+        expect(pending.rows.map((row) => row.candidate_id)).not.toContain(duplicate.candidate_id);
+        const rejected = await client.query<{
+          candidate_id: string;
+          payment_status: string;
+          status_detail: string;
+        }>(
+          `select candidate_id,payment_status,status_detail
+            from app.list_owner_cbe_bank_submitted_payments($1::uuid,'rejected',25,0)`,
+          [getOwnerAuthUserId()],
+        );
+        expect(rejected.rows).toContainEqual({
+          candidate_id: duplicate.candidate_id,
+          payment_status: 'rejected',
+          status_detail: 'Reference already submitted; no separate credit',
+        });
+        const duplicateState = await client.query<{
+          status: string;
+          reason_code: string;
+          attempt_count: number;
+          claims: string;
+          execution_jobs: string;
+        }>(
+          `select lookup.status,hold.reason_code,lookup.attempt_count,
+            (select count(*)::text from app.cbe_bank_settlement_lineages lineage
+              where lineage.candidate_id=$1::uuid) as claims,
+            (select count(*)::text from app.deposit_jobs job
+              join app.cbe_bank_settlement_lineages lineage
+                on lineage.execution_job_id=job.id
+              where lineage.candidate_id=$1::uuid) as execution_jobs
+           from app.cbe_bank_lookup_jobs lookup
+           join app.cbe_bank_review_holds hold on hold.candidate_id=lookup.candidate_id
+           where lookup.candidate_id=$1::uuid`,
+          [duplicate.candidate_id],
+        );
+        expect(duplicateState.rows).toEqual([
+          {
+            status: 'held_review',
+            reason_code: 'duplicate_reference',
+            attempt_count: 0,
+            claims: '0',
+            execution_jobs: '0',
+          },
+        ]);
+
+        // The late-notification scan would pick up this synthetic aged duplicate
+        // without the exclusion. Its immediate duplicate reply is the only reply.
+        const oldInboundId = await fixtureInboundEvent(client, originalActor.identityId);
+        const oldDuplicate = await client.query<{ id: string }>(
+          `insert into app.cbe_bank_deposit_candidates (
+             origin_inbound_event_id,origin_identity_id,submitting_customer_id,
+             platform_id,player_account_id,player_deposit_eligibility_decision_id,
+             payment_provider_id,receiver_account_id,receiver_account_version,
+             reference_ciphertext,reference_fingerprint,reference_masked,
+             reference_key_version,reference_profile_version,semantic_input_hmac,
+             beneficiary_customer_id,submitted_at)
+           select $2::uuid,origin_identity_id,submitting_customer_id,
+             platform_id,player_account_id,player_deposit_eligibility_decision_id,
+             payment_provider_id,receiver_account_id,receiver_account_version,
+             reference_ciphertext,reference_fingerprint,reference_masked,
+             reference_key_version,reference_profile_version,semantic_input_hmac,
+             beneficiary_customer_id,
+             clock_timestamp() - interval '71 minutes'
+           from app.cbe_bank_deposit_candidates where id=$1::uuid returning id`,
+          [first.candidate_id, oldInboundId],
+        );
+        await client.query(
+          `insert into app.cbe_bank_lookup_jobs(candidate_id,status,last_reason)
+           values($1::uuid,'held_review','duplicate_reference')`,
+          [oldDuplicate.rows[0]!.id],
+        );
+        await client.query(
+          `insert into app.cbe_bank_review_holds(candidate_id,reason_code)
+           values($1::uuid,'duplicate_reference')`,
+          [oldDuplicate.rows[0]!.id],
+        );
+        const notification = await client.query(
+          'select * from app.claim_telegram_deposit_outcome_notification()',
+        );
+        expect(notification.rows).toHaveLength(0);
+        const delivery = await client.query<{ total: string }>(
+          `select count(*)::text as total from app.telegram_deposit_outcome_deliveries
+           where bank_candidate_id=$1::uuid`,
+          [oldDuplicate.rows[0]!.id],
+        );
+        expect(delivery.rows[0]!.total).toBe('0');
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
     it('closes a new FT after two consecutive negative bank reads and promptly delivers the existing reply', async () => {
       const client = getClient();
       await client.query('begin');
@@ -471,6 +591,14 @@ export function registerCbeBankLocalSqlTests(
             execution_jobs: '0',
           },
         ]);
+        const rejectedBeforeMessage = await client.query<{ candidate_id: string }>(
+          `select candidate_id from app.list_owner_cbe_bank_submitted_payments(
+            $1::uuid,'rejected',25,0)`,
+          [getOwnerAuthUserId()],
+        );
+        expect(rejectedBeforeMessage.rows.map((row) => row.candidate_id)).toContain(
+          submitted.candidate_id,
+        );
         const claimedMessage = await client.query<{
           notification_id: string;
           notification_lease_token: string;

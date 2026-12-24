@@ -451,29 +451,16 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             <h2 id="receiver-sms-old-title">Submitted payments <span class="waiting-badge" id="receiver-sms-old-badge" hidden></span></h2>
             <button class="secondary" id="receiver-sms-old-refresh" type="button">Refresh</button>
           </div>
-          <p class="receipt-label">Choose Pending, Approved, or Rejected to see submitted TeleBirr, CBE Birr, and CBE Bank payments.</p>
+          <p class="receipt-label">TeleBirr, CBE Birr, and CBE Bank payments appear together, newest submission first. Pending payments may still be processing; check each payment before a manual decision.</p>
           <label for="manual-payment-status-filter">Show payments</label>
           <select id="manual-payment-status-filter">
             <option value="pending">Pending</option>
             <option value="approved">Approved</option>
             <option value="rejected">Rejected</option>
           </select>
-          <h3>CBE Bank</h3>
-          <p class="request-meta" id="cbe-bank-submitted-status" role="status" aria-live="polite">Sign in to load CBE Bank submissions.</p>
-          <div class="request-list" id="cbe-bank-submitted-list"></div>
-          <button class="secondary transactions-more" id="cbe-bank-submitted-more" type="button" hidden>Show older CBE Bank payments</button>
-          <h3>TeleBirr and CBE Birr</h3>
-          <p class="receipt-label">Automatic credit continues normally. For an emergency manual credit, verify the payment, then click Approve. FetanAgent immediately records the reference as credited and queues the normal customer approval message. Credit the displayed Player ID in KemerBet immediately afterward. If no SMS arrived, first confirm the payment in your bank record.</p>
           <p class="request-meta" id="receiver-sms-old-status" role="status" aria-live="polite">Sign in to load submitted payments.</p>
           <div class="request-list" id="receiver-sms-old-list"></div>
-          <button class="secondary transactions-more" id="manual-payment-more" type="button" hidden>Show older cases</button>
-          <div class="panel-heading">
-            <h3>CBE Bank receipts for Owner review</h3>
-            <button class="secondary" id="cbe-bank-review-refresh" type="button">Refresh</button>
-          </div>
-          <p class="receipt-label">These receipts remain uncredited by FetanAgent. Check the bank receipt and KemerBet history before any manual decision.</p>
-          <p class="request-meta" id="cbe-bank-review-status" role="status" aria-live="polite">Sign in to load CBE Bank reviews.</p>
-          <div class="request-list" id="cbe-bank-review-list"></div>
+          <button class="secondary transactions-more" id="manual-payment-more" type="button" hidden>Show older payments</button>
         </section>
         <section class="review-section" aria-labelledby="cbe-bank-manual-title">
           <div class="panel-heading">
@@ -1656,12 +1643,6 @@ const receiverSmsOldList = document.querySelector('#receiver-sms-old-list');
 const receiverSmsOldRefresh = document.querySelector('#receiver-sms-old-refresh');
 const manualPaymentStatusFilter = document.querySelector('#manual-payment-status-filter');
 const manualPaymentMore = document.querySelector('#manual-payment-more');
-const cbeBankSubmittedStatus = document.querySelector('#cbe-bank-submitted-status');
-const cbeBankSubmittedList = document.querySelector('#cbe-bank-submitted-list');
-const cbeBankSubmittedMore = document.querySelector('#cbe-bank-submitted-more');
-const cbeBankReviewRefresh = document.querySelector('#cbe-bank-review-refresh');
-const cbeBankReviewStatus = document.querySelector('#cbe-bank-review-status');
-const cbeBankReviewList = document.querySelector('#cbe-bank-review-list');
 const cbeBankManualForm = document.querySelector('#cbe-bank-manual-form');
 const cbeBankManualSubmit = document.querySelector('#cbe-bank-manual-submit');
 const cbeBankManualRefresh = document.querySelector('#cbe-bank-manual-refresh');
@@ -1680,7 +1661,7 @@ let receiverSmsOldLoadGeneration = 0;
 let receiverSmsOldBusy = false;
 let manualPaymentOffset = 0;
 let cbeBankSubmittedOffset = 0;
-let cbeBankSubmittedLoadGeneration = 0;
+let submittedPaymentShown = 0;
 let receiverSmsInboxOffset = 0;
 let receiverSmsInboxLoadGeneration = 0;
 let receiverSmsInboxAppliedFilters = {
@@ -4418,16 +4399,13 @@ function signOut(message = 'Signed out.') {
   clearDepositIntake();
   clearReceiverChangeReviews();
   receiverSmsOldLoadGeneration += 1;
-  cbeBankSubmittedLoadGeneration += 1;
   receiverSmsOldList.replaceChildren();
-  cbeBankSubmittedList.replaceChildren();
-  cbeBankSubmittedStatus.textContent = 'Sign in to load CBE Bank submissions.';
-  cbeBankSubmittedMore.hidden = true;
   receiverSmsOldBadge.hidden = true;
   receiverSmsOldBadge.textContent = '';
   receiverSmsOldStatus.textContent = 'Sign in to load submitted payments.';
   manualPaymentOffset = 0;
   cbeBankSubmittedOffset = 0;
+  submittedPaymentShown = 0;
   receiverSmsInboxOffset = 0;
   receiverSmsInboxLoadGeneration += 1;
   receiverSmsInboxProviderFilter.value = 'all';
@@ -7307,7 +7285,7 @@ async function decideManualPaymentCase(value, action, button) {
     receiverSmsOldBusy = false;
     button.disabled = false;
     button.textContent = 'Reject';
-    if (accessToken) await Promise.all([loadManualPaymentCases(true),loadReceiverSmsInbox(true)]);
+    if (accessToken) await Promise.all([loadSubmittedPaymentViews(true),loadReceiverSmsInbox(true)]);
   }
 }
 
@@ -7364,7 +7342,7 @@ async function approveSubmittedPayment(value, form) {
     }
   } finally {
     receiverSmsOldBusy = false;
-    if (accessToken) await Promise.all([loadManualPaymentCases(true),loadReceiverSmsInbox(true)]);
+    if (accessToken) await Promise.all([loadSubmittedPaymentViews(true),loadReceiverSmsInbox(true)]);
     if (accessToken && manualPaymentStatusFilter.value === 'approved' &&
         (nextStep !== null || uncertainStep !== null))
       receiverSmsOldStatus.textContent = nextStep || uncertainStep;
@@ -7477,7 +7455,7 @@ async function completeManualPayment(value, form, oneClickSms, button) {
       button.disabled = false;
       button.textContent = 'Mark manually credited';
     }
-    if (accessToken) await Promise.all([loadManualPaymentCases(true),loadReceiverSmsInbox(true)]);
+    if (accessToken) await Promise.all([loadSubmittedPaymentViews(true),loadReceiverSmsInbox(true)]);
   }
 }
 
@@ -7504,7 +7482,7 @@ async function recordStoppedCredit(value, button) {
     receiverSmsOldBusy = false;
     button.disabled = false;
     button.textContent = 'Record outside credit';
-    if (accessToken) await Promise.all([loadManualPaymentCases(true),loadReceiverSmsInbox(true)]);
+    if (accessToken) await Promise.all([loadSubmittedPaymentViews(true),loadReceiverSmsInbox(true)]);
   }
 }
 
@@ -7536,7 +7514,7 @@ async function recordFencedOutsideCredit(value, credited, reviewed, button) {
     receiverSmsOldBusy = false;
     button.disabled = false;
     button.textContent = 'Record reviewed outside credit';
-    if (accessToken) await Promise.all([loadManualPaymentCases(true),loadReceiverSmsInbox(true)]);
+    if (accessToken) await Promise.all([loadSubmittedPaymentViews(true),loadReceiverSmsInbox(true)]);
   }
 }
 
@@ -7871,80 +7849,107 @@ function renderCbeBankSubmittedPayment(value) {
   return card;
 }
 
-async function loadCbeBankSubmittedPayments(reset) {
-  if (!accessToken) return;
-  const generation = ownerAuthGeneration;
-  const loadGeneration = ++cbeBankSubmittedLoadGeneration;
-  const status = manualPaymentStatusFilter.value;
-  const offset = reset ? 0 : cbeBankSubmittedOffset;
-  cbeBankSubmittedMore.disabled = true;
-  cbeBankSubmittedStatus.textContent = 'Loading CBE Bank submissions…';
-  try {
-    const response = await ownerRequest('/v1/owner/cbe-bank-submitted-payments?status=' +
-      encodeURIComponent(status) + '&limit=25&offset=' + offset, {
-        method: 'GET', headers: {},
-      });
-    if (!response.ok) throw new Error('cbe_bank_submitted');
-    const payload = await response.json();
-    if (!payload || !Array.isArray(payload.payments) || payload.payments.length > 25 ||
-        !payload.payments.every(validCbeBankSubmittedPayment) ||
-        payload.payments.some((value) => value.status !== status))
-      throw new Error('cbe_bank_submitted');
-    if (generation !== ownerAuthGeneration || loadGeneration !== cbeBankSubmittedLoadGeneration ||
-        !accessToken || manualPaymentStatusFilter.value !== status) return;
-    if (reset) cbeBankSubmittedList.replaceChildren();
-    for (const value of payload.payments)
-      cbeBankSubmittedList.append(renderCbeBankSubmittedPayment(value));
-    cbeBankSubmittedOffset = offset + payload.payments.length;
-    cbeBankSubmittedMore.hidden = payload.payments.length < 25;
-    cbeBankSubmittedStatus.textContent = payload.payments.length === 0 && reset
-      ? 'No CBE Bank submissions in this view.'
-      : 'Showing ' + cbeBankSubmittedOffset + ' CBE Bank submission(s).';
-  } catch (error) {
-    if (generation === ownerAuthGeneration && loadGeneration === cbeBankSubmittedLoadGeneration &&
-        !isSignedOutError(error))
-      cbeBankSubmittedStatus.textContent = 'CBE Bank submissions are unavailable. Refresh to try again.';
-  } finally {
-    if (generation === ownerAuthGeneration && loadGeneration === cbeBankSubmittedLoadGeneration)
-      cbeBankSubmittedMore.disabled = false;
-  }
+function mergeSubmittedPaymentPages(walletPayments, bankPayments) {
+  const combined = [
+    ...walletPayments.map((value,index) => ({ kind: 'wallet', value, index })),
+    ...bankPayments.map((value,index) => ({ kind: 'bank', value, index })),
+  ];
+  combined.sort((left,right) => {
+    const timeOrder = Date.parse(right.value.submittedAt) - Date.parse(left.value.submittedAt);
+    return timeOrder || (left.kind === right.kind
+      ? left.index - right.index : left.kind === 'bank' ? -1 : 1);
+  });
+  const payments = combined.slice(0,25);
+  return {
+    payments,
+    walletConsumed: payments.filter((item) => item.kind === 'wallet').length,
+    bankConsumed: payments.filter((item) => item.kind === 'bank').length,
+    hasMore: combined.length > 25 || walletPayments.length === 25 || bankPayments.length === 25,
+  };
+}
+
+async function fetchSubmittedPaymentPage(path, status, validPayment) {
+  const response = await ownerRequest(path, { method: 'GET', headers: {} });
+  if (!response.ok) throw new Error('submitted_payments');
+  const payload = await response.json();
+  if (!payload || !Array.isArray(payload.payments) || payload.payments.length > 25 ||
+      !payload.payments.every(validPayment) ||
+      payload.payments.some((value) => value.status !== status))
+    throw new Error('submitted_payments');
+  return payload.payments;
 }
 
 async function loadSubmittedPaymentViews(reset) {
-  await Promise.all([loadCbeBankSubmittedPayments(reset),loadManualPaymentCases(reset)]);
-}
-
-async function loadManualPaymentCases(reset) {
   if (!accessToken) return;
   const generation = ownerAuthGeneration;
   const loadGeneration = ++receiverSmsOldLoadGeneration;
   const status = manualPaymentStatusFilter.value;
-  const offset = reset ? 0 : manualPaymentOffset;
+  if (reset) {
+    receiverSmsOldList.replaceChildren();
+    manualPaymentOffset = 0;
+    cbeBankSubmittedOffset = 0;
+    submittedPaymentShown = 0;
+    manualPaymentMore.hidden = true;
+    receiverSmsOldBadge.hidden = true;
+  }
+  const walletOffset = manualPaymentOffset;
+  const bankOffset = cbeBankSubmittedOffset;
   receiverSmsOldRefresh.disabled = true;
   manualPaymentMore.disabled = true;
   receiverSmsOldStatus.textContent = 'Loading submitted payments…';
   try {
-    if (status === 'pending' || status === 'rejected')
-      await refreshManualReceiverAccounts();
-    const response = await ownerRequest('/v1/owner/submitted-payments?status=' +
-      encodeURIComponent(status) + '&limit=25&offset=' + offset, {
-        method: 'GET', headers: {},
-      });
-    if (!response.ok) throw new Error('manual_cases');
-    const payload = await response.json();
-    if (!payload || !Array.isArray(payload.payments) || payload.payments.length > 25 ||
-        !payload.payments.every(validManualPaymentCase) ||
-        payload.payments.some((value) => value.status !== status)) throw new Error('submitted_payments');
+    let receiverAccountsUnavailable = false;
+    const receiverAccounts = status === 'pending' || status === 'rejected'
+      ? refreshManualReceiverAccounts().catch(() => {
+          manualReceiverAccounts = [];
+          receiverAccountsUnavailable = true;
+        }) : Promise.resolve();
+    const [walletResult,bankResult] = await Promise.allSettled([
+      fetchSubmittedPaymentPage('/v1/owner/submitted-payments?status=' +
+        encodeURIComponent(status) + '&limit=25&offset=' + walletOffset,
+        status,validManualPaymentCase),
+      fetchSubmittedPaymentPage('/v1/owner/cbe-bank-submitted-payments?status=' +
+        encodeURIComponent(status) + '&limit=25&offset=' + bankOffset,
+        status,validCbeBankSubmittedPayment),
+    ]);
+    await receiverAccounts;
+    if (walletResult.status === 'rejected' && bankResult.status === 'rejected')
+      throw new Error('submitted_payments');
     if (generation !== ownerAuthGeneration || loadGeneration !== receiverSmsOldLoadGeneration ||
         !accessToken || manualPaymentStatusFilter.value !== status) return;
-    if (reset) receiverSmsOldList.replaceChildren();
-    for (const value of payload.payments) receiverSmsOldList.append(renderManualPaymentCase(value));
-    manualPaymentOffset = offset + payload.payments.length;
-    manualPaymentMore.hidden = payload.payments.length < 25;
-    receiverSmsOldBadge.hidden = status !== 'pending' || payload.payments.length === 0;
-    receiverSmsOldBadge.textContent = payload.payments.length + ' shown';
-    receiverSmsOldStatus.textContent = payload.payments.length === 0 && reset
-      ? 'No submitted payments in this view.' : 'Showing ' + manualPaymentOffset + ' submitted payment(s).';
+    const walletUnavailable = walletResult.status === 'rejected';
+    const bankUnavailable = bankResult.status === 'rejected';
+    if (!reset && (walletUnavailable || bankUnavailable)) {
+      receiverSmsOldStatus.textContent =
+        'Older payments could not be loaded completely. Try Show older payments again.';
+      return;
+    }
+    const page = mergeSubmittedPaymentPages(
+      walletUnavailable ? [] : walletResult.value,
+      bankUnavailable ? [] : bankResult.value,
+    );
+    for (const item of page.payments)
+      receiverSmsOldList.append(item.kind === 'bank'
+        ? renderCbeBankSubmittedPayment(item.value)
+        : renderManualPaymentCase(item.value));
+    manualPaymentOffset += page.walletConsumed;
+    cbeBankSubmittedOffset += page.bankConsumed;
+    submittedPaymentShown += page.payments.length;
+    manualPaymentMore.hidden = walletUnavailable || bankUnavailable || !page.hasMore;
+    receiverSmsOldBadge.hidden = status !== 'pending' || submittedPaymentShown === 0;
+    receiverSmsOldBadge.textContent = submittedPaymentShown + ' shown';
+    receiverSmsOldStatus.textContent = submittedPaymentShown === 0
+      ? (walletUnavailable || bankUnavailable
+        ? 'No payments from the available method in this view.'
+        : 'No submitted payments in this view.')
+      : 'Showing ' + submittedPaymentShown + ' submitted payment(s).';
+    if (walletUnavailable || bankUnavailable)
+      receiverSmsOldStatus.textContent += ' This list is incomplete: ' +
+        (walletUnavailable ? 'TeleBirr and CBE Birr' : 'CBE Bank') +
+        ' payments are unavailable. Refresh to try again.';
+    if (receiverAccountsUnavailable)
+      receiverSmsOldStatus.textContent +=
+        ' Receiver accounts are unavailable; manual approval requiring an account cannot proceed.';
   } catch (error) {
     if (generation === ownerAuthGeneration && loadGeneration === receiverSmsOldLoadGeneration &&
         !isSignedOutError(error))
@@ -7954,58 +7959,6 @@ async function loadManualPaymentCases(reset) {
       receiverSmsOldRefresh.disabled = false;
       manualPaymentMore.disabled = false;
     }
-  }
-}
-
-async function loadCbeBankReviews() {
-  if (!accessToken) return;
-  const generation = ownerAuthGeneration;
-  cbeBankReviewRefresh.disabled = true;
-  cbeBankReviewStatus.textContent = 'Loading CBE Bank reviews…';
-  try {
-    const response = await ownerRequest('/v1/owner/cbe-bank-reviews?limit=25', {
-      method: 'GET', headers: {},
-    });
-    if (!response.ok) throw new Error('cbe_bank_reviews');
-    const payload = await response.json();
-    if (!payload || !Array.isArray(payload.reviews) || payload.reviews.length > 25 ||
-        !payload.reviews.every((item) => item && typeof item === 'object' &&
-          typeof item.candidateId === 'string' &&
-          typeof item.referenceMasked === 'string' &&
-          (item.reference === undefined || /^FT[A-Z0-9]{10}$/.test(item.reference)) &&
-          typeof item.playerId === 'string' &&
-          typeof item.reasonCode === 'string' &&
-          Number.isFinite(Date.parse(item.submittedAt)) &&
-          (item.amountMinor === null || /^[1-9][0-9]*$/.test(item.amountMinor)) &&
-          (item.paymentAt === null || Number.isFinite(Date.parse(item.paymentAt))) &&
-          (item.receiverMasked === null || /^[*]{3}[0-9]{4}$/.test(item.receiverMasked))))
-      throw new Error('cbe_bank_reviews');
-    if (generation !== ownerAuthGeneration || !accessToken) return;
-    cbeBankReviewList.replaceChildren();
-    for (const item of payload.reviews) {
-      const card = document.createElement('div');
-      card.className = 'request-card';
-      const title = document.createElement('h3');
-      title.textContent = 'CBE Bank · ' + (item.reference || item.referenceMasked);
-      const details = document.createElement('p');
-      details.className = 'request-meta';
-      details.textContent = 'Player ID: ' + item.playerId +
-        ' · Submitted: ' + new Date(item.submittedAt).toLocaleString() +
-        ' · Review reason: ' + item.reasonCode.replaceAll('_',' ') +
-        (item.amountMinor ? ' · Amount: ' + minorEtb(item.amountMinor) + ' ETB' : '') +
-        (item.paymentAt ? ' · Payment: ' + new Date(item.paymentAt).toLocaleString() : '') +
-        (item.receiverMasked ? ' · Receiver: ' + item.receiverMasked : '');
-      card.append(title,details);
-      cbeBankReviewList.append(card);
-    }
-    cbeBankReviewStatus.textContent = payload.reviews.length
-      ? 'Showing ' + payload.reviews.length + ' CBE Bank review(s).'
-      : 'No CBE Bank receipts need review.';
-  } catch (error) {
-    if (generation === ownerAuthGeneration && !isSignedOutError(error))
-      cbeBankReviewStatus.textContent = 'CBE Bank reviews are unavailable. Refresh to try again.';
-  } finally {
-    if (generation === ownerAuthGeneration) cbeBankReviewRefresh.disabled = false;
   }
 }
 
@@ -8951,12 +8904,10 @@ async function loadReceiverSmsInbox(reset) {
 }
 
 receiverSmsOldRefresh.addEventListener('click', () => void loadSubmittedPaymentViews(true));
-cbeBankReviewRefresh.addEventListener('click', () => void loadCbeBankReviews());
 cbeBankManualRefresh.addEventListener('click', () => void loadCbeBankManualCredits());
 cbeBankManualForm.addEventListener('submit', (event) => void submitCbeBankManualCredit(event));
 manualPaymentStatusFilter.addEventListener('change', () => void loadSubmittedPaymentViews(true));
-manualPaymentMore.addEventListener('click', () => void loadManualPaymentCases(false));
-cbeBankSubmittedMore.addEventListener('click', () => void loadCbeBankSubmittedPayments(false));
+manualPaymentMore.addEventListener('click', () => void loadSubmittedPaymentViews(false));
 receiverSmsInboxRefresh.addEventListener('click', () => void loadReceiverSmsInbox(true));
 systemOverviewRefresh.addEventListener('click', () => void loadSystemOverview());
 systemOverviewOpenSystem.addEventListener('click', () =>
@@ -9821,7 +9772,6 @@ async function loadOwnerPlayerQueues() {
       loadReceiverChangeReviews(),
       loadTelebirrFastAlerts(),
       loadSubmittedPaymentViews(true),
-      loadCbeBankReviews(),
       loadCbeBankManualCredits(),
       loadCurrentPilot(),
       loadExecutionReadiness(),

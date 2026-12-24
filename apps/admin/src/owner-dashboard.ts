@@ -468,7 +468,6 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
               <p class="status-ok">Outside credit record</p>
               <h2 id="cbe-bank-manual-title">CBE Bank · Manually credited</h2>
             </div>
-            <button class="secondary" id="cbe-bank-manual-refresh" type="button">Refresh</button>
           </div>
           <p class="receipt-label">Enter only the FT after you have already completed the outside credit. The FT must never have been submitted to the bot. Recording it permanently blocks automatic reuse; no customer message is sent.</p>
           <form id="cbe-bank-manual-form" autocomplete="off">
@@ -478,8 +477,15 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
               placeholder="FT…" autocomplete="off" required />
             <button id="cbe-bank-manual-submit" type="submit">Mark manually credited</button>
           </form>
-          <p class="request-meta" id="cbe-bank-manual-status" role="status" aria-live="polite">Sign in to load manual CBE Bank credits.</p>
-          <div class="request-list" id="cbe-bank-manual-list"></div>
+          <button class="secondary cbe-bank-manual-history-toggle" id="cbe-bank-manual-history-toggle" type="button"
+            aria-expanded="false" aria-controls="cbe-bank-manual-history">See manually credited CBE Bank payments</button>
+          <div id="cbe-bank-manual-history" hidden>
+            <div class="panel-heading">
+              <p class="request-meta" id="cbe-bank-manual-status" role="status" aria-live="polite">Open to load manual CBE Bank credits.</p>
+              <button class="secondary" id="cbe-bank-manual-refresh" type="button">Refresh</button>
+            </div>
+            <div class="request-list" id="cbe-bank-manual-list"></div>
+          </div>
         </section>
         <section class="review-section" aria-labelledby="receiver-sms-inbox-title">
           <div class="panel-heading">
@@ -1352,6 +1358,9 @@ button.danger { color: #9d2731; background: #fce9e9; }
 button:disabled { cursor: not-allowed; opacity: 0.55; }
 .receipt { margin-top: 22px; border-top: 1px solid #dbe5e8; padding-top: 20px; }
 .review-section { border: 1px solid #dbe5e8; border-radius: 16px; background: #fff; padding: 22px; }
+.cbe-bank-manual-history-toggle { width: 100%; margin-top: 14px; }
+#cbe-bank-manual-history { margin-top: 14px; }
+#cbe-bank-manual-history[hidden] { display: none; }
 .request-list { display: grid; gap: 14px; margin-top: 16px; }
 .request-card { border: 1px solid #dbe5e8; border-radius: 12px; background: #fbfdfd; padding: 16px; }
 .request-card h3 { margin: 0 0 6px; font-size: 1rem; overflow-wrap: anywhere; }
@@ -1550,7 +1559,8 @@ function showOwnerView(view, focusHeading = false) {
   if (selectedView === 'home' && focusHeading && accessToken) void loadBusinessMetrics();
   if (selectedView === 'users' && accessToken) void loadOwnerUsers(true);
   if (selectedView === 'referrals' && accessToken) void loadOwnerReferrals();
-  if (selectedView === 'submitted' && focusHeading && accessToken)
+  if (selectedView === 'submitted' && focusHeading && accessToken &&
+      !cbeBankManualHistory.hidden)
     void loadCbeBankManualCredits();
   if (selectedView === 'system' && accessToken) void loadKemerbetSignin();
 }
@@ -1648,7 +1658,10 @@ const cbeBankManualSubmit = document.querySelector('#cbe-bank-manual-submit');
 const cbeBankManualRefresh = document.querySelector('#cbe-bank-manual-refresh');
 const cbeBankManualStatus = document.querySelector('#cbe-bank-manual-status');
 const cbeBankManualList = document.querySelector('#cbe-bank-manual-list');
+const cbeBankManualHistory = document.querySelector('#cbe-bank-manual-history');
+const cbeBankManualHistoryToggle = document.querySelector('#cbe-bank-manual-history-toggle');
 let cbeBankManualBusy = false;
+let cbeBankManualLoadGeneration = 0;
 const receiverSmsInboxRefresh = document.querySelector('#receiver-sms-inbox-refresh');
 const receiverSmsInboxFilters = document.querySelector('#receiver-sms-inbox-filters');
 const receiverSmsInboxProviderFilter = document.querySelector('#receiver-sms-inbox-provider-filter');
@@ -4461,6 +4474,7 @@ function signOut(message = 'Signed out.') {
   cbeBankManualSubmit.disabled = false;
   cbeBankManualRefresh.disabled = false;
   cbeBankManualForm.reset();
+  setCbeBankManualHistoryOpen(false);
   cbeBankManualList.replaceChildren();
   cbeBankManualStatus.textContent = 'Sign in to load manual CBE Bank credits.';
   showOwnerView('home');
@@ -7962,9 +7976,22 @@ async function loadSubmittedPaymentViews(reset) {
   }
 }
 
+function setCbeBankManualHistoryOpen(open) {
+  cbeBankManualHistory.hidden = !open;
+  cbeBankManualHistoryToggle.setAttribute('aria-expanded', String(open));
+  cbeBankManualHistoryToggle.textContent = open
+    ? 'Hide manually credited CBE Bank payments'
+    : 'See manually credited CBE Bank payments';
+  if (!open) {
+    cbeBankManualLoadGeneration += 1;
+    cbeBankManualRefresh.disabled = false;
+  }
+}
+
 async function loadCbeBankManualCredits() {
-  if (!accessToken) return;
+  if (!accessToken || cbeBankManualHistory.hidden) return;
   const generation = ownerAuthGeneration;
+  const loadGeneration = ++cbeBankManualLoadGeneration;
   cbeBankManualRefresh.disabled = true;
   cbeBankManualStatus.textContent = 'Loading manual CBE Bank credits…';
   try {
@@ -7980,7 +8007,8 @@ async function loadCbeBankManualCredits() {
           (item.reference === undefined || /^FT[A-Z0-9]{10}$/.test(item.reference)) &&
           Number.isFinite(Date.parse(item.recordedAt))))
       throw new Error('cbe_bank_manual_credits');
-    if (generation !== ownerAuthGeneration || !accessToken) return;
+    if (generation !== ownerAuthGeneration || loadGeneration !== cbeBankManualLoadGeneration ||
+        cbeBankManualHistory.hidden || !accessToken) return;
     cbeBankManualList.replaceChildren();
     for (const item of payload.credits) {
       const card = document.createElement('div');
@@ -7995,13 +8023,15 @@ async function loadCbeBankManualCredits() {
       cbeBankManualList.append(card);
     }
     cbeBankManualStatus.textContent = payload.credits.length
-      ? 'Showing ' + payload.credits.length + ' manual CBE Bank credit(s).'
+      ? 'Showing ' + payload.credits.length + ' recent manual CBE Bank credit(s), up to 25.'
       : 'No CBE Bank credits have been recorded manually.';
   } catch (error) {
-    if (generation === ownerAuthGeneration && !isSignedOutError(error))
+    if (generation === ownerAuthGeneration && loadGeneration === cbeBankManualLoadGeneration &&
+        !cbeBankManualHistory.hidden && !isSignedOutError(error))
       cbeBankManualStatus.textContent = 'Manual CBE Bank credits are unavailable. Refresh to try again.';
   } finally {
-    if (generation === ownerAuthGeneration) cbeBankManualRefresh.disabled = false;
+    if (generation === ownerAuthGeneration && loadGeneration === cbeBankManualLoadGeneration)
+      cbeBankManualRefresh.disabled = false;
   }
 }
 
@@ -8043,7 +8073,7 @@ async function submitCbeBankManualCredit(event) {
   } finally {
     if (generation === ownerAuthGeneration) {
       cbeBankManualBusy = false;
-      if (accessToken) await loadCbeBankManualCredits();
+      if (accessToken && !cbeBankManualHistory.hidden) await loadCbeBankManualCredits();
       if (generation === ownerAuthGeneration) cbeBankManualSubmit.disabled = false;
     }
   }
@@ -8904,6 +8934,12 @@ async function loadReceiverSmsInbox(reset) {
 }
 
 receiverSmsOldRefresh.addEventListener('click', () => void loadSubmittedPaymentViews(true));
+setCbeBankManualHistoryOpen(false);
+cbeBankManualHistoryToggle.addEventListener('click', () => {
+  const open = cbeBankManualHistory.hidden;
+  setCbeBankManualHistoryOpen(open);
+  if (open) void loadCbeBankManualCredits();
+});
 cbeBankManualRefresh.addEventListener('click', () => void loadCbeBankManualCredits());
 cbeBankManualForm.addEventListener('submit', (event) => void submitCbeBankManualCredit(event));
 manualPaymentStatusFilter.addEventListener('change', () => void loadSubmittedPaymentViews(true));
@@ -9772,7 +9808,6 @@ async function loadOwnerPlayerQueues() {
       loadReceiverChangeReviews(),
       loadTelebirrFastAlerts(),
       loadSubmittedPaymentViews(true),
-      loadCbeBankManualCredits(),
       loadCurrentPilot(),
       loadExecutionReadiness(),
       loadExecutionApprovals(),

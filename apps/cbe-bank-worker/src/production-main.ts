@@ -42,6 +42,14 @@ async function main(): Promise<void> {
           queue: lookup,
           maxJobs: 20,
           concurrency: 4,
+          onResult: (result) =>
+            console.info(
+              JSON.stringify({
+                component: 'cbe_bank_lookup',
+                event: 'source_result',
+                ...result,
+              }),
+            ),
           ...secrets,
         });
         if (count) console.info({ count }, 'CBE Bank lookup batch completed.');

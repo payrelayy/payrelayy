@@ -7804,6 +7804,12 @@ function renderCbeBankSubmittedPayment(value) {
     }
   });
   card.append(copy);
+  if (value.status === 'pending') {
+    const note = document.createElement('p');
+    note.className = 'request-meta';
+    note.textContent = 'Pending does not mean automatic credit has stopped. Check the exact FT and execution status before any manual KemerBet credit.';
+    card.append(note);
+  }
   return card;
 }
 

@@ -48,6 +48,7 @@ describe('durable CBE Bank source worker', () => {
   it('bounds 100 local claims to four concurrent reads and never returns raw identifiers', async () => {
     const jobs = Array.from({ length: 100 }, (_, index) => job(index));
     const completed: CbeBankLookupCompletion[] = [];
+    const observed: Array<{ referenceMasked: string; kind: string; elapsedMs: number }> = [];
     let active = 0;
     let peak = 0;
     const count = await runCbeBankLookupBatch({
@@ -61,6 +62,7 @@ describe('durable CBE Bank source worker', () => {
       receiverSecrets,
       maxJobs: 100,
       concurrency: 4,
+      onResult: (result) => observed.push(result),
       lookup: async (reference, receivers) => {
         active++;
         peak = Math.max(peak, active);
@@ -85,8 +87,11 @@ describe('durable CBE Bank source worker', () => {
     expect(count).toBe(100);
     expect(peak).toBe(4);
     expect(completed).toHaveLength(100);
+    expect(observed).toHaveLength(100);
+    expect(observed.every((result) => result.kind === 'found' && result.elapsedMs >= 0)).toBe(true);
     expect(completed.every((result) => result.kind === 'found')).toBe(true);
     expect(JSON.stringify(completed)).not.toMatch(/FT26|1000123456789/u);
+    expect(JSON.stringify(observed)).not.toMatch(/FT26|1000123456789/u);
   });
 
   it('fails closed on a tampered protected receiver before contacting the bank', async () => {
@@ -103,6 +108,9 @@ describe('durable CBE Bank source worker', () => {
       referenceSecrets,
       receiverSecrets,
       maxJobs: 1,
+      onResult: () => {
+        throw new Error('telemetry unavailable');
+      },
       lookup: async () => {
         called = true;
         return { kind: 'unavailable' };

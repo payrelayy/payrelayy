@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   createCbeBankEvidenceReader,
@@ -179,6 +179,55 @@ describe('CBE Bank source lookup', () => {
       expect(result.facts.amountMinor).toBe(23_000);
       expect(result.receiverVersion).toBe(2);
       expect(result.digest).toMatch(/^[0-9a-f]{64}$/u);
+    }
+  });
+
+  it('accepts a valid PDF that takes nine seconds and still bounds a stalled read', async () => {
+    vi.useFakeTimers();
+    try {
+      const slow = lookupCbeBankReceipt(REFERENCE, [RECEIVER], {
+        fetch: (_url, init) =>
+          new Promise<Response>((resolve, reject) => {
+            const timer = setTimeout(
+              () =>
+                resolve(
+                  new Response(syntheticPdf(receipt().split('\n')), {
+                    status: 200,
+                    headers: { 'content-type': 'application/pdf' },
+                  }),
+                ),
+              9_000,
+            );
+            init?.signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer);
+                reject(new Error('Bank read timed out.'));
+              },
+              { once: true },
+            );
+          }),
+        extractText: async () => receipt(),
+      });
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect((await slow).kind).toBe('found');
+
+      const stalled = lookupCbeBankReceipt(REFERENCE, [RECEIVER], {
+        fetch: (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () => {
+                reject(new Error('Bank read timed out.'));
+              },
+              { once: true },
+            );
+          }),
+      });
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(await stalled).toEqual({ kind: 'unavailable' });
+    } finally {
+      vi.useRealTimers();
     }
   });
 

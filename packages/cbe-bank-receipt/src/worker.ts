@@ -69,6 +69,11 @@ export async function runCbeBankLookupBatch(input: {
   readonly concurrency?: number;
   readonly fetch?: typeof fetch;
   readonly lookup?: typeof lookupCbeBankReceipt;
+  readonly onResult?: (result: {
+    readonly referenceMasked: string;
+    readonly kind: CbeBankLookupCompletion['kind'];
+    readonly elapsedMs: number;
+  }) => void;
 }): Promise<number> {
   const concurrency = input.concurrency ?? 4;
   if (
@@ -90,6 +95,7 @@ export async function runCbeBankLookupBatch(input: {
       const job = await input.queue.claim();
       if (!job) return;
       claimed++;
+      const startedAt = performance.now();
       let completion: CbeBankLookupCompletion;
       try {
         const reference = unprotectDepositProofReference({
@@ -122,6 +128,15 @@ export async function runCbeBankLookupBatch(input: {
         completion = { kind: 'review', reason: 'receiver_mismatch' };
       }
       await input.queue.complete(job.candidateId, job.leaseToken, completion);
+      try {
+        input.onResult?.({
+          referenceMasked: job.referenceMasked,
+          kind: completion.kind,
+          elapsedMs: Math.round(performance.now() - startedAt),
+        });
+      } catch {
+        // Telemetry must not change a completed source lookup.
+      }
     }
   };
   await Promise.all(Array.from({ length: concurrency }, () => runLane()));

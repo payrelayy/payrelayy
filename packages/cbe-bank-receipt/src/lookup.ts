@@ -35,6 +35,10 @@ export type CbeBankLookup =
   | { readonly kind: 'unavailable' };
 
 const MAX_BYTES = 1_048_576;
+// The public PDF endpoint sometimes takes longer than the previous eight-second
+// deadline. Keep each source read bounded while allowing a slow valid receipt
+// to complete before the database schedules another lookup.
+const RECEIPT_FETCH_TIMEOUT_MS = 12_000;
 
 function sameName(left: string, right: string): boolean {
   const normalize = (value: string) =>
@@ -110,7 +114,7 @@ export async function lookupCbeBankReceipt(
   const found: Array<CbeBankLookup & { kind: 'found' | 'old_receiver' }> = [];
   for (const receiver of receivers) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8_000);
+    const timeout = setTimeout(() => controller.abort(), RECEIPT_FETCH_TIMEOUT_MS);
     try {
       const url = `https://apps.cbe.com.et:100/?id=${reference}${receiver.accountNumber.slice(-8)}`;
       const response = await fetchReceipt(url, {

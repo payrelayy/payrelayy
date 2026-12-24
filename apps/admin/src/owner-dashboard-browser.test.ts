@@ -1410,7 +1410,11 @@ describe('Owner manual payment review', () => {
       expect(JSON.stringify(list)).toContain('FT26001ABCDE');
       expect(JSON.stringify(list)).toContain('1000804108468');
       expect(JSON.stringify(list)).toContain('12345678');
-      expect((list.children[0] as FakeElement).children).toHaveLength(3);
+      expect((list.children[0] as FakeElement).children).toHaveLength(status === 'pending' ? 4 : 3);
+      if (status === 'pending')
+        expect(JSON.stringify(list)).toContain(
+          'Pending does not mean automatic credit has stopped',
+        );
     },
   );
 

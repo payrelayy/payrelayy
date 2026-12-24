@@ -84,6 +84,7 @@ export function registerCbeBankLocalSqlTests(
         '20261223213343_emergency_owner_bank_list_base_grant_revoke.sql',
         '20261223214700_cbe_bank_owner_submitted_grant_after_runtime.sql',
         '20261223222500_cbe_bank_fast_not_found.sql',
+        '20261224121500_cbe_bank_bounded_source_retries.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -563,6 +564,89 @@ export function registerCbeBankLocalSqlTests(
       }
     });
 
+    it('keeps a slow valid receipt eligible after twelve transient source failures', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const bankReceiver = await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled = true, receiver_rotation_pending = false
+          where provider_code = 'cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled = true,
+          cutover_at = clock_timestamp() - interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode = 'live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await persistentPolicyFixture(client, getOwnerAuthUserId());
+        const submitted = await candidate(client, getOwnerAdminId(), digest());
+        await client.query(
+          `update app.cbe_bank_lookup_jobs
+          set attempt_count = 12, last_reason = 'unavailable',
+            run_after = clock_timestamp() - interval '1 second'
+          where candidate_id = $1::uuid`,
+          [submitted.candidate_id],
+        );
+        const firstClaim = await client.query<{ candidate_id: string; lease_token: string }>(
+          'select candidate_id,lease_token from app.claim_cbe_bank_lookup_job()',
+        );
+        expect(firstClaim.rows[0]?.candidate_id).toBe(submitted.candidate_id);
+        const retry = await client.query<{ outcome: string }>(
+          `select app.complete_cbe_bank_lookup_job(
+            $1::uuid,$2::uuid,'unavailable',null,null,null,null,null,null) as outcome`,
+          [submitted.candidate_id, firstClaim.rows[0]!.lease_token],
+        );
+        expect(retry.rows[0]?.outcome).toBe('retry_wait');
+        const waiting = await client.query<{
+          status: string;
+          attempt_count: number;
+          delay_seconds: number;
+        }>(
+          `select status,attempt_count,
+            round(extract(epoch from (run_after - updated_at)))::integer as delay_seconds
+          from app.cbe_bank_lookup_jobs where candidate_id=$1::uuid`,
+          [submitted.candidate_id],
+        );
+        expect(waiting.rows).toEqual([
+          {
+            status: 'retry_wait',
+            attempt_count: 13,
+            delay_seconds: 20,
+          },
+        ]);
+        await client.query(
+          `update app.cbe_bank_lookup_jobs
+          set run_after = clock_timestamp() - interval '1 second'
+          where candidate_id = $1::uuid`,
+          [submitted.candidate_id],
+        );
+        const secondClaim = await client.query<{ candidate_id: string; lease_token: string }>(
+          'select candidate_id,lease_token from app.claim_cbe_bank_lookup_job()',
+        );
+        expect(secondClaim.rows[0]?.candidate_id).toBe(submitted.candidate_id);
+        const recovered = await client.query<{ outcome: string }>(
+          `select app.complete_cbe_bank_lookup_job($1::uuid,$2::uuid,'found',
+            $3::uuid,$4::integer,2500,clock_timestamp(),$5::text,null) as outcome`,
+          [
+            submitted.candidate_id,
+            secondClaim.rows[0]!.lease_token,
+            bankReceiver.receiver_revision_id,
+            bankReceiver.revision,
+            digest(),
+          ],
+        );
+        expect(recovered.rows[0]?.outcome).toBe('verified');
+        const state = await client.query<{ observations: string; claims: string }>(
+          `select (select count(*)::text from app.cbe_bank_receipt_observations
+              where candidate_id=$1::uuid) as observations,
+            (select count(*)::text from app.cbe_bank_settlement_lineages
+              where candidate_id=$1::uuid) as claims`,
+          [submitted.candidate_id],
+        );
+        expect(state.rows).toEqual([{ observations: '1', claims: '0' }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
     it('does not fast reject when the final lookup follows an unavailable bank response', async () => {
       const client = getClient();
       await client.query('begin');
@@ -579,7 +663,7 @@ export function registerCbeBankLocalSqlTests(
         const submitted = await candidate(client, getOwnerAdminId(), digest());
         await client.query(
           `update app.cbe_bank_lookup_jobs
-          set attempt_count = 11, last_reason = 'unavailable',
+          set attempt_count = 19, last_reason = 'unavailable',
             run_after = clock_timestamp() - interval '1 second'
           where candidate_id = $1::uuid`,
           [submitted.candidate_id],
@@ -654,7 +738,7 @@ export function registerCbeBankLocalSqlTests(
         expect(await complete()).toBe('retry_wait');
         expect(await complete()).toBe('retry_wait');
         await client.query(
-          `update app.cbe_bank_lookup_jobs set attempt_count=11
+          `update app.cbe_bank_lookup_jobs set attempt_count=19
           where candidate_id=$1::uuid`,
           [submitted.candidate_id],
         );

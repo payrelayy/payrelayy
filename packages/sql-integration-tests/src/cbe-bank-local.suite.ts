@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Client } from 'pg';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { persistentPolicyFixture } from './routine-telebirr-processing-policy.suite.js';
+import { paidJob, persistentPolicyFixture } from './routine-telebirr-processing-policy.suite.js';
 import {
   fixtureEligiblePlayer,
   fixtureInboundEvent,
@@ -90,12 +90,180 @@ export function registerCbeBankLocalSqlTests(
         '20261224223439_cbe_bank_terminal_duplicate_owner_status.sql',
         '20261226110000_cbe_bank_stale_owner_resolution.sql',
         '20261226205000_receiver_review_immediate_presentation.sql',
+        '20261227110000_isolated_owner_review_receiver_rotation.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
           'insert into sql_integration.applied_migrations(filename) values($1)',
           [name],
         );
+      }
+    });
+    it('permits a wallet receiver change past an isolated review while preserving the claim and fence', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await client.query(
+          `insert into app.receiver_accounts
+          (provider_id,version,account_holder_name,account_reference_ciphertext,
+           verification_reference_ciphertext,account_reference_masked,instructions,
+           rotation_request_id,rotation_reason,account_reference_fingerprint,
+           protection_profile_version,encryption_key_version,fingerprint_key_version)
+          select provider.id,1,'Synthetic CBE Birr Receiver',
+            $1::text,$1::text,'***7001',
+            jsonb_build_object('customer_message','Disposable receiver fixture'),
+            gen_random_uuid(),'initial_configuration',repeat('b',64),1,1,1
+          from app.payment_providers provider where provider.code='cbe_birr'
+            and not exists (select 1 from app.receiver_accounts receiver
+              where receiver.provider_id=provider.id and receiver.status='active')`,
+          [`receiver-v1.cbe_birr.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(16)}`],
+        );
+        const policy = await persistentPolicyFixture(client, getOwnerAuthUserId());
+        const deposit = await paidJob(client, 2500, 'cbe_birr', false);
+        await client.query('savepoint active_job');
+        await expect(
+          client.query(`select app.require_owner_receiver_live_rotation('cbe_birr')`),
+        ).rejects.toThrow(/in-flight credit/u);
+        await client.query('rollback to savepoint active_job');
+
+        await client.query(
+          `update app.deposit_jobs
+          set status='leased',attempt_count=1,lease_token=gen_random_uuid(),
+              leased_by='synthetic-receiver-worker',
+              lease_expires_at=clock_timestamp()+interval '5 minutes'
+          where id=$1::uuid`,
+          [deposit.jobId],
+        );
+        const attempt = await client.query<{ id: string }>(
+          `
+          insert into app.deposit_execution_attempts
+            (deposit_intent_id,deposit_job_id,platform_agent_account_id,attempt_number)
+          values ($1::uuid,$2::uuid,$3::uuid,1)
+          returning id`,
+          [deposit.depositIntentId, deposit.jobId, policy.accountId],
+        );
+        await client.query(
+          `update app.deposit_execution_attempts set status='final_action_fenced'
+            where id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+        await client.query(
+          `update app.deposit_intents set status='execution_in_progress'
+            where id=$1::uuid`,
+          [deposit.depositIntentId],
+        );
+        await client.query(
+          `update app.deposit_execution_attempts
+            set status='reconciliation_required',exact_player_credit_match=false
+            where id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+        await client.query(
+          `update app.deposit_intents set status='execution_uncertain'
+            where id=$1::uuid`,
+          [deposit.depositIntentId],
+        );
+        await client.query(
+          `update app.deposit_jobs set status='succeeded',lease_token=null,
+              leased_by=null,lease_expires_at=null,last_error_code=null
+            where id=$1::uuid`,
+          [deposit.jobId],
+        );
+        const reconciliation = await client.query<{ id: string }>(
+          `insert into app.deposit_jobs
+            (deposit_intent_id,job_kind,job_key,max_attempts)
+            values($1::uuid,'reconcile_execution',$2::text,1) returning id`,
+          [deposit.depositIntentId, `receiver-review:${randomUUID()}`],
+        );
+        await client.query(
+          `update app.deposit_intents set status='execution_reconciliation'
+            where id=$1::uuid`,
+          [deposit.depositIntentId],
+        );
+        await client.query('savepoint active_reconciliation');
+        await expect(
+          client.query(`select app.require_owner_receiver_live_rotation('cbe_birr')`),
+        ).rejects.toThrow(/in-flight credit/u);
+        await client.query('rollback to savepoint active_reconciliation');
+        await client.query(
+          `update app.deposit_jobs set status='leased',attempt_count=1,
+            lease_token=gen_random_uuid(),leased_by='synthetic-review-worker',
+            lease_expires_at=clock_timestamp()+interval '5 minutes'
+            where id=$1::uuid`,
+          [reconciliation.rows[0]!.id],
+        );
+        await client.query(
+          `insert into app.execution_reconciliations
+            (deposit_execution_attempt_id,deposit_intent_id,platform_agent_account_id,
+             deposit_job_id,reconciliation_number,outcome,reason_code)
+            values($1::uuid,$2::uuid,$3::uuid,$4::uuid,1,
+              'ambiguous','agent_history_ambiguous')`,
+          [
+            attempt.rows[0]!.id,
+            deposit.depositIntentId,
+            policy.accountId,
+            reconciliation.rows[0]!.id,
+          ],
+        );
+        await client.query(
+          `update app.deposit_jobs set status='succeeded',lease_token=null,
+              leased_by=null,lease_expires_at=null,last_error_code=null
+            where id=$1::uuid`,
+          [reconciliation.rows[0]!.id],
+        );
+        await client.query(
+          `update app.deposit_execution_attempts set status='review_required'
+            where id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+        await client.query(
+          `update app.deposit_intents set status='execution_review'
+            where id=$1::uuid`,
+          [deposit.depositIntentId],
+        );
+        await client.query(
+          `insert into app.deposit_review_cases
+            (deposit_intent_id,review_kind,reason_code)
+            values($1::uuid,'execution','execution_uncertain')`,
+          [deposit.depositIntentId],
+        );
+        await client.query(
+          `update app.deposit_execution_attempts
+            set routine_review_isolated=true where id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+
+        await client.query(`select app.require_owner_receiver_live_rotation('cbe_birr')`);
+        const preserved = await client.query<{
+          claim_count: number;
+          final_action_fenced: boolean;
+          isolated: boolean;
+        }>(
+          `select (select count(*)::integer from app.deposit_payment_claims claim
+                       where claim.deposit_intent_id=attempt.deposit_intent_id) as claim_count,
+                  attempt.final_action_fenced_at is not null as final_action_fenced,
+                  attempt.routine_review_isolated as isolated
+           from app.deposit_execution_attempts attempt where attempt.id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+        expect(preserved.rows).toEqual([
+          { claim_count: 1, final_action_fenced: true, isolated: true },
+        ]);
+
+        await client.query('savepoint unisolated_review');
+        await client.query(
+          `update app.deposit_execution_attempts
+          set routine_review_isolated=false where id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+        await expect(
+          client.query(`select app.require_owner_receiver_live_rotation('cbe_birr')`),
+        ).rejects.toThrow(/in-flight credit/u);
+        await client.query('rollback to savepoint unisolated_review');
+      } finally {
+        await client.query('rollback');
       }
     });
     it('shows a replacement wallet receiver while permanently holding pre-verification submissions', async () => {

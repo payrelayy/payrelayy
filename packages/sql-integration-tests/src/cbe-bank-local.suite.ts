@@ -179,6 +179,30 @@ export function registerCbeBankLocalSqlTests(
       }
     });
 
+    it('exposes only the submitted-payment wrapper for stale Owner decisions', async () => {
+      const grants = await getClient().query<{
+        wrapper_allowed: boolean;
+        direct_stale_denied: boolean;
+        stale_preflight_denied: boolean;
+      }>(`select
+        has_function_privilege('fetanagent_owner_control',
+          'app.resolve_owner_cbe_bank_submitted_payment(uuid,uuid,uuid,text,boolean)',
+          'execute') as wrapper_allowed,
+        not has_function_privilege('fetanagent_owner_control',
+          'app.resolve_owner_cbe_bank_stale_payment(uuid,uuid,uuid,text,boolean)',
+          'execute') as direct_stale_denied,
+        not has_function_privilege('fetanagent_owner_control',
+          'app.owner_can_resolve_cbe_bank_stale_payment(uuid,uuid)',
+          'execute') as stale_preflight_denied`);
+      expect(grants.rows).toEqual([
+        {
+          wrapper_allowed: true,
+          direct_stale_denied: true,
+          stale_preflight_denied: true,
+        },
+      ]);
+    });
+
     it('grants only the four CBE Bank Owner operations after runtime handoff', async () => {
       const client = getClient();
       const migration = (

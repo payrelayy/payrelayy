@@ -225,9 +225,8 @@ $$;
 alter function app.resolve_owner_cbe_bank_stale_payment(uuid,uuid,uuid,text,boolean)
   owner to postgres;
 revoke all on function app.resolve_owner_cbe_bank_stale_payment(uuid,uuid,uuid,text,boolean)
-  from public, anon, authenticated, service_role, fetanagent_owner_control_runtime;
-grant execute on function app.resolve_owner_cbe_bank_stale_payment(uuid,uuid,uuid,text,boolean)
-  to fetanagent_owner_control;
+  from public, anon, authenticated, service_role,
+    fetanagent_owner_control, fetanagent_owner_control_runtime;
 
 -- Keep the existing Owner route and idempotency key while choosing the
 -- strictly guarded resolution appropriate to this candidate's state.

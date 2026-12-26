@@ -3659,6 +3659,46 @@ describe('Owner dashboard browser authentication boundary', () => {
     expect(browser.element('#receiver-holder-name').value).toBe('Official Bank Receiver');
   });
 
+  it('keeps the bot-name field visible during a receiver read failure and enables it after Refresh', async () => {
+    const receiver = {
+      accountHolderName: 'Official Bank Receiver',
+      accountReference: '1000000006789',
+      accountReferenceMasked: '***6789',
+      activeFrom: '2026-12-26T12:00:00.000Z',
+      protectedReference: true,
+      providerCode: 'cbe_bank',
+      providerDisplayName: 'CBE Bank',
+      receiverRevisionId: '33333333-3333-4333-8333-333333333333',
+      receiverStatus: 'active',
+      revision: 1,
+      rotationReason: 'initial_configuration',
+    };
+    let available = false;
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url === '/v1/owner/receiver-accounts'
+          ? available
+            ? response(200, { receivers: [receiver] })
+            : response(503, { error: 'owner_control_unavailable' })
+          : undefined,
+    });
+    await browser.signIn();
+    browser.element('#receiver-provider').value = 'cbe_bank';
+    await browser.call('loadReceivers');
+    expect(browser.element('#receiver-display-name-form').hidden).toBe(false);
+    expect(browser.element('#receiver-customer-name').disabled).toBe(true);
+    expect(browser.element('#receiver-display-name-submit').disabled).toBe(true);
+    expect(browser.element('#receiver-display-name-status').textContent).toContain(
+      'Select Refresh',
+    );
+
+    available = true;
+    await browser.call('loadReceivers');
+    expect(browser.element('#receiver-customer-name').disabled).toBe(false);
+    expect(browser.element('#receiver-customer-name').value).toBe('Official Bank Receiver');
+    expect(browser.element('#receiver-display-name-submit').disabled).toBe(false);
+  });
+
   it('upgrades only the same active CBE Birr phone and accepts protected history', async () => {
     const initial = {
       accountHolderName: 'Synthetic Receiver',

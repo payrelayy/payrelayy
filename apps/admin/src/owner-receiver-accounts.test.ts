@@ -50,6 +50,8 @@ describe('Owner receiver-account PostgreSQL adapter', () => {
       secrets,
     });
     const query = vi.fn<OwnerReceiverDatabase['query']>(async (sql) => {
+      if (sql.includes("to_regprocedure('app.customer_receiver_display_name(uuid)')"))
+        return { rows: [{ available: true }] };
       expect(sql).toContain('list_owner_receiver_accounts_sensitive');
       return {
         rows: [
@@ -152,6 +154,8 @@ describe('Owner receiver-account PostgreSQL adapter', () => {
     });
     let listCalls = 0;
     const query = vi.fn<OwnerReceiverDatabase['query']>(async (sql, values) => {
+      if (sql.includes("to_regprocedure('app.customer_receiver_display_name(uuid)')"))
+        return { rows: [{ available: true }] };
       if (sql.includes('list_owner_receiver_accounts')) {
         listCalls += 1;
         return { rows: listCalls === 1 ? [oldReceiver] : [retiredReceiver, newReceiver] };
@@ -198,7 +202,7 @@ describe('Owner receiver-account PostgreSQL adapter', () => {
       revision: 3,
       protectedReference: true,
     });
-    expect(query).toHaveBeenCalledTimes(3);
+    expect(query).toHaveBeenCalledTimes(5);
   });
 
   it('requires a full 251 phone for new CBE Birr revisions without changing TeleBirr rules', async () => {
@@ -247,6 +251,8 @@ describe('Owner receiver-account PostgreSQL adapter', () => {
     const control = new PostgresOwnerReceiverAccounts(
       {
         query: async (sql, values) => {
+          if (sql.includes("to_regprocedure('app.customer_receiver_display_name(uuid)')"))
+            return { rows: [{ available: false }] };
           expect(sql).toContain('list_owner_receiver_accounts');
           expect(values).toEqual([authUserId]);
           return {

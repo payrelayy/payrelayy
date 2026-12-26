@@ -18,7 +18,7 @@ function hexDigest(seed: string = randomUUID()): string {
   return createHash('sha256').update(seed).digest('hex');
 }
 
-async function fixtureCandidate(
+export async function fixtureCandidate(
   client: Client,
   fingerprint: string,
   submittedAt: string,

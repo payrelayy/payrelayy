@@ -745,10 +745,11 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             </div>
             <button class="secondary" id="receiver-refresh-button" type="button">Refresh</button>
           </div>
-          <p class="receipt-label">Choose a method, enter its official receiving name and number, then save. Previous payment records stay intact. The full number remains visible to the signed-in Owner in receiving-account history.</p>
+          <p class="receipt-label">Choose a method, enter its official receiving name and number, then save. Previous payment records stay intact. The full number is visible to the signed-in Owner.</p>
           <p class="receipt-label">
-            A receiver change pauses that method until its checks pass. Other methods stay as they are.
-            Resolve any in-progress credit first; earlier payment records remain available for review.
+            A saved receiver appears on the next bot deposit request. TeleBirr and CBE Birr submissions
+            are held for Owner review until a signed payment SMS verifies the new receiver.
+            Resolve any in-progress credit before changing an account.
           </p>
           <form id="receiver-form" autocomplete="off">
             <label for="receiver-provider">Provider</label>
@@ -761,9 +762,9 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             <input id="receiver-holder-name" name="accountHolderName" type="text"
               minlength="2" maxlength="160" autocomplete="off" required />
             <label id="receiver-account-reference-label" for="receiver-account-reference">TeleBirr receiving number (digits only)</label>
-            <input id="receiver-account-reference" name="accountReference" type="password"
+            <input id="receiver-account-reference" name="accountReference" type="text"
               inputmode="numeric" pattern="[0-9]{9,24}" minlength="9" maxlength="24"
-              autocomplete="new-password" required />
+              autocomplete="off" required />
             <label class="sr-only" for="receiver-rotation-reason">Reason</label>
             <select id="receiver-rotation-reason" name="rotationReason" required hidden>
               <option value="initial_configuration">Initial configuration</option>
@@ -773,9 +774,17 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             </select>
             <label class="confirmation-row" for="receiver-confirmation">
               <input id="receiver-confirmation" name="confirmation" type="checkbox" required />
-              <span id="receiver-confirmation-text">I checked the official receiver name and complete number. If the number changed, I confirmed the existing verifier phone now receives this account's payment SMS and no longer receives payment SMS for the previous account.</span>
+              <span id="receiver-confirmation-text">I checked the official receiver name and complete number. The paired phone is configured for the new receiver; submissions will be held for Owner review until its signed SMS check passes.</span>
             </label>
             <button id="receiver-submit-button" type="submit">Save receiving details</button>
+          </form>
+          <form id="receiver-display-name-form" autocomplete="off" hidden>
+            <h3>Name shown to customers</h3>
+            <p class="receipt-label">Edit the name on new bot deposit instructions. The official name used to verify bank receipts stays unchanged.</p>
+            <label for="receiver-customer-name">Bot receiving name</label>
+            <input id="receiver-customer-name" name="customerDisplayName" type="text"
+              minlength="2" maxlength="160" autocomplete="off" required />
+            <button type="submit">Save bot name</button>
           </form>
           <details>
             <summary>View receiving-account history</summary>
@@ -1736,6 +1745,8 @@ const depositAvailabilityStatus = document.querySelector('#deposit-availability-
 const depositAvailabilityToggle = document.querySelector('#deposit-availability-toggle');
 let depositAvailability = null;
 const receiverForm = document.querySelector('#receiver-form');
+const receiverDisplayNameForm = document.querySelector('#receiver-display-name-form');
+const receiverCustomerName = document.querySelector('#receiver-customer-name');
 const receiverFeedback = document.querySelector('#receiver-feedback');
 const receiverRefreshButton = document.querySelector('#receiver-refresh-button');
 const receiverAccountReference = document.querySelector('#receiver-account-reference');
@@ -3095,6 +3106,9 @@ function clearKemerbetReadinessCohort() {
 function clearReceivers() {
   receiverList.replaceChildren();
   receiverAccountReference.value = '';
+  receiverForm.elements.accountHolderName.value = '';
+  receiverDisplayNameForm.hidden = true;
+  receiverCustomerName.value = '';
   receiverConfirmation.checked = false;
   eligibleCbeUpgradeReceiver = undefined;
   loadedReceiverHistory = [];
@@ -4860,6 +4874,9 @@ function validReceiver(value) {
       !Number.isSafeInteger(value.revision) || value.revision < 1 ||
       typeof value.accountHolderName !== 'string' ||
       !/^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]{0,158}[^\\s\\u0000-\\u001f\\u007f])?$/.test(value.accountHolderName) ||
+      (value.customerDisplayName !== undefined &&
+        (typeof value.customerDisplayName !== 'string' ||
+          !/^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]{0,158}[^\\s\\u0000-\\u001f\\u007f])?$/.test(value.customerDisplayName))) ||
       (!currentMask && !retiredLegacyMask) ||
       (value.accountReference !== undefined &&
         (typeof value.accountReference !== 'string' ||
@@ -4881,7 +4898,9 @@ function validReceiver(value) {
       (value.receiverStatus === 'active' && value.retiredAt !== undefined) ||
       (value.receiverStatus === 'inactive' &&
         (typeof value.retiredAt !== 'string' || !Number.isFinite(Date.parse(value.retiredAt))))) return undefined;
-  return { accountHolderName: value.accountHolderName, accountReferenceMasked: value.accountReferenceMasked,
+  return { accountHolderName: value.accountHolderName,
+    customerDisplayName: value.customerDisplayName,
+    accountReferenceMasked: value.accountReferenceMasked,
     accountReference: value.accountReference,
     activeFrom: value.activeFrom, providerCode, providerDisplayName: expectedDisplay,
     receiverRevisionId: value.receiverRevisionId, receiverStatus: value.receiverStatus,
@@ -4919,6 +4938,13 @@ function selectCbeUpgradeReceiver(receivers) {
   updateCbeUpgradeAvailability();
 }
 
+function effectiveReceiverCustomerName(receiver) {
+  if (receiver.customerDisplayName) return receiver.customerDisplayName;
+  return receiver.providerCode === 'cbe_bank' &&
+    receiver.accountHolderName === 'Bizuayehu Alemayehu Asefa'
+    ? 'Bizuayehu Alemayehu' : receiver.accountHolderName;
+}
+
 function renderReceivers(receivers) {
   receiverList.replaceChildren();
   if (receivers.length === 0) {
@@ -4940,7 +4966,10 @@ function renderReceivers(receivers) {
       (receiver.protectedReference ? receiver.rotationReason : 'legacy protection') +
       ' · active from ' + new Date(receiver.activeFrom).toLocaleString() +
       (receiver.retiredAt ? ' · retired ' + new Date(receiver.retiredAt).toLocaleString() : '');
-    card.append(title, facts);
+    const botName = document.createElement('p');
+    botName.className = 'request-meta';
+    botName.textContent = 'Bot name: ' + effectiveReceiverCustomerName(receiver);
+    card.append(title, facts, botName);
     receiverList.append(card);
   }
 }
@@ -5048,10 +5077,16 @@ function catalogMethodReady(catalog, providerCode) {
     catalog.methods.some((method) => method.code === providerCode && method.implemented);
 }
 
+function methodAcceptsNewSubmissions(method) {
+  return method.ownerEnabled && (method.readiness === 'ready' ||
+    (['telebirr', 'cbe_birr'].includes(method.providerCode) &&
+      method.readiness === 'new_receiver_sms_not_seen'));
+}
+
 function renderDepositAvailability(value, methods, catalog) {
   depositAvailability = value;
   const unavailable = methods.filter((method) =>
-    !method.ownerEnabled || method.readiness !== 'ready' ||
+    !methodAcceptsNewSubmissions(method) ||
     !catalogMethodReady(catalog, method.providerCode));
   depositAvailabilityStatus.className = value.enabled && unavailable.length === 0
     ? 'status-ok' : 'request-meta';
@@ -5080,8 +5115,8 @@ function renderPaymentMethods(methods, catalog) {
     title.textContent = label;
     const status = document.createElement('p');
     const registryReady = catalogMethodReady(catalog, method.providerCode);
-    status.className = depositAvailability?.enabled && method.ownerEnabled &&
-      method.readiness === 'ready' && registryReady
+    status.className = depositAvailability?.enabled && methodAcceptsNewSubmissions(method) &&
+      registryReady
       ? 'status-ok' : 'request-meta';
     status.textContent = !depositAvailability?.enabled
       ? 'New deposits paused for all methods'
@@ -5089,6 +5124,9 @@ function renderPaymentMethods(methods, catalog) {
       ? 'Unavailable — credit platform or payment adapter is not active'
       : method.ownerEnabled && method.readiness === 'ready'
       ? 'On — accepting deposits'
+      : method.ownerEnabled && method.readiness === 'new_receiver_sms_not_seen' &&
+          ['telebirr', 'cbe_birr'].includes(method.providerCode)
+        ? 'On — new receiver shown; submissions held for Owner review until signed SMS verification'
       : method.ownerEnabled
         ? 'Unavailable — ' + paymentMethodReadinessText[method.readiness]
         : 'Off — new deposits and automatic credits paused' +
@@ -5113,7 +5151,7 @@ function renderPaymentMethods(methods, catalog) {
     const change = document.createElement('button');
     change.type = 'button';
     change.className = 'secondary';
-    change.textContent = 'Change receiver';
+    change.textContent = 'Edit receiving details';
     change.addEventListener('click', () => {
       receiverForm.elements.providerCode.value = method.providerCode;
       updateReceiverAccountReferenceFormat();
@@ -5259,6 +5297,7 @@ async function loadReceivers() {
     loadedReceiverHistory = receivers;
     loadedReceiverHistoryReady = true;
     renderReceivers(receivers);
+    updateReceiverAccountReferenceFormat();
     selectCbeUpgradeReceiver(receivers);
     const activeCount = receivers.filter((receiver) => receiver.receiverStatus === 'active').length;
     setReceiverFeedback('Receiving-account history refreshed. ' + activeCount +
@@ -5267,6 +5306,10 @@ async function loadReceivers() {
     receiverList.replaceChildren();
     loadedReceiverHistory = [];
     loadedReceiverHistoryReady = false;
+    receiverAccountReference.value = '';
+    receiverForm.elements.accountHolderName.value = '';
+    receiverDisplayNameForm.hidden = true;
+    receiverCustomerName.value = '';
     eligibleCbeUpgradeReceiver = undefined;
     if (cbeUpgradeForm) {
       cbeUpgradeStatus.textContent = 'Receiving-account history is unavailable. Refresh before upgrading.';
@@ -5291,8 +5334,11 @@ function receiverMutationHeaders(requestId) {
 }
 
 function updateReceiverAccountReferenceFormat() {
-  const cbeBirr = receiverForm.elements.providerCode.value === 'cbe_birr';
-  const cbeBank = receiverForm.elements.providerCode.value === 'cbe_bank';
+  const providerCode = receiverForm.elements.providerCode.value;
+  const cbeBirr = providerCode === 'cbe_birr';
+  const cbeBank = providerCode === 'cbe_bank';
+  const activeReceiver = loadedReceiverHistory.find((receiver) =>
+    receiver.providerCode === providerCode && receiver.receiverStatus === 'active');
   receiverForm.elements.rotationReason.value = loadedReceiverHistory.some((receiver) =>
     receiver.providerCode === receiverForm.elements.providerCode.value &&
     receiver.receiverStatus === 'active') ? 'account_rotation' : 'initial_configuration';
@@ -5302,12 +5348,15 @@ function updateReceiverAccountReferenceFormat() {
       : 'TeleBirr receiving number (digits only)';
   receiverConfirmationText.textContent = cbeBank
     ? 'I checked the official CBE Bank receiver name and full account number. I understand that payments to the previous account will be held for Owner review.'
-    : 'I checked the official receiver name and complete number. If the number changed, I confirmed the existing verifier phone now receives this account’s payment SMS and no longer receives payment SMS for the previous account.';
+    : 'I checked the official receiver name and complete number. The paired phone is configured for the new receiver; submissions will be held for Owner review until its signed SMS check passes.';
   receiverAccountReference.pattern = cbeBirr ? '251[0-9]{9}' :
     cbeBank ? '1000[0-9]{9}' : '[0-9]{9,24}';
   receiverAccountReference.minLength = cbeBirr || cbeBank ? (cbeBirr ? 12 : 13) : 9;
   receiverAccountReference.maxLength = cbeBirr || cbeBank ? (cbeBirr ? 12 : 13) : 24;
-  receiverAccountReference.value = '';
+  receiverForm.elements.accountHolderName.value = activeReceiver?.accountHolderName || '';
+  receiverAccountReference.value = activeReceiver?.accountReference || '';
+  receiverDisplayNameForm.hidden = !activeReceiver;
+  receiverCustomerName.value = activeReceiver ? effectiveReceiverCustomerName(activeReceiver) : '';
   receiverConfirmation.checked = false;
 }
 
@@ -5362,7 +5411,7 @@ async function rotateReceiver() {
     receiverConfirmation.checked = false;
     const message = receiver.providerDisplayName + ' receiver revision ' + receiver.revision +
       (receiver.receiverStatus === 'active' ? ' is active.' : ' was already applied and has since been superseded.') +
-      ' The full account number is not displayed. Check the payment-method status for automatic resumption.';
+      ' Check the full receiving details and payment-method status below.';
     await loadReceivers();
     await loadPaymentMethods();
     setReceiverFeedback(message);
@@ -5371,12 +5420,51 @@ async function rotateReceiver() {
     receiverAccountReference.value = '';
     if (!isSignedOutError(error)) {
       await loadReceivers();
-      const message = 'The save could not be confirmed. It may already have been applied. Check the refreshed receiving-account history before saving again. No account number was retained in this page.';
+      const message = 'The save could not be confirmed. It may already have been applied. Check the refreshed receiving-account history before saving again.';
       setReceiverFeedback(message);
       setNotice(message);
     }
   } finally {
     setBusy(receiverForm, false);
+    applyKemerbetQuarantineMutationBoundary();
+  }
+}
+
+async function saveReceiverCustomerDisplayName() {
+  if (!requireOrdinaryKemerbetMutation() || !loadedReceiverHistoryReady) return;
+  const providerCode = receiverForm.elements.providerCode.value;
+  const receiver = loadedReceiverHistory.find((entry) =>
+    entry.providerCode === providerCode && entry.receiverStatus === 'active');
+  const customerDisplayName = receiverCustomerName.value.trim();
+  if (!receiver || customerDisplayName.length < 2 || customerDisplayName.length > 160 ||
+      /[\u0000-\u001f\u007f]/.test(customerDisplayName)) {
+    setReceiverFeedback('Refresh the active receiver and enter a valid bot receiving name.');
+    return;
+  }
+  if (!window.confirm('Show “' + customerDisplayName + '” on new ' +
+      receiver.providerDisplayName + ' bot deposit instructions?')) return;
+  const requestId = crypto.randomUUID();
+  setBusy(receiverDisplayNameForm, true);
+  try {
+    const response = await ownerRequest('/v1/owner/receiver-accounts/display-name', {
+      method: 'POST', headers: receiverMutationHeaders(requestId),
+      body: JSON.stringify({ confirmation: 'owner_confirmed_receiver_display_name',
+        customerDisplayName, receiverRevisionId: receiver.receiverRevisionId, requestId }),
+    });
+    if (!response.ok) throw new Error('receiver_display_name');
+    const payload = await response.json();
+    if (payload?.customerDisplayName !== customerDisplayName)
+      throw new Error('receiver_display_name');
+    await loadReceivers();
+    setReceiverFeedback(receiver.providerDisplayName +
+      ' bot name saved. New deposit requests show the updated name.');
+  } catch (error) {
+    if (!isSignedOutError(error)) {
+      await loadReceivers();
+      setReceiverFeedback('The bot name change could not be confirmed. Check the current receiver before retrying.');
+    }
+  } finally {
+    setBusy(receiverDisplayNameForm, false);
     applyKemerbetQuarantineMutationBoundary();
   }
 }
@@ -10066,6 +10154,10 @@ updateReceiverAccountReferenceFormat();
 receiverForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   await rotateReceiver();
+});
+receiverDisplayNameForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  await saveReceiverCustomerDisplayName();
 });
 if (cbeUpgradeForm) cbeUpgradeForm.addEventListener('submit', async (event) => {
   event.preventDefault();

@@ -336,6 +336,8 @@ const cbeBankTerminalDuplicateOwnerStatusMigrationName =
   '20261224223439_cbe_bank_terminal_duplicate_owner_status.sql';
 const cbeBankStaleOwnerResolutionMigrationName =
   '20261226110000_cbe_bank_stale_owner_resolution.sql';
+const receiverReviewImmediatePresentationMigrationName =
+  '20261226205000_receiver_review_immediate_presentation.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -843,6 +845,7 @@ describe('disposable SQL migration baseline', () => {
         name !== cbeBankStoppedOwnerResolutionMigrationName &&
         name !== cbeBankTerminalDuplicateOwnerStatusMigrationName &&
         name !== cbeBankStaleOwnerResolutionMigrationName &&
+        name !== receiverReviewImmediatePresentationMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11589,7 +11592,8 @@ describe('production deposit policy cutovers', () => {
         name !== cbeBankBoundedSourceRetriesMigrationName &&
         name !== cbeBankStoppedOwnerResolutionMigrationName &&
         name !== cbeBankTerminalDuplicateOwnerStatusMigrationName &&
-        name !== cbeBankStaleOwnerResolutionMigrationName,
+        name !== cbeBankStaleOwnerResolutionMigrationName &&
+        name !== receiverReviewImmediatePresentationMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

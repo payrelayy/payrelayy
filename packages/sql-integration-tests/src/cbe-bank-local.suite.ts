@@ -11,6 +11,7 @@ import {
   fixtureInboundEvent,
   fixtureTelegramActor,
 } from './routine-telebirr-untrusted-proof.suite.js';
+import { fixtureCandidate, fixturePaymentEvent } from './receiver-sms-payment-ledger.suite.js';
 
 const digest = () => createHash('sha256').update(randomUUID()).digest('hex');
 const referenceCiphertext = `v2.cbe_bank.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(16)}`;
@@ -88,12 +89,210 @@ export function registerCbeBankLocalSqlTests(
         '20261224144500_cbe_bank_stopped_owner_resolution.sql',
         '20261224223439_cbe_bank_terminal_duplicate_owner_status.sql',
         '20261226110000_cbe_bank_stale_owner_resolution.sql',
+        '20261226205000_receiver_review_immediate_presentation.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
           'insert into sql_integration.applied_migrations(filename) values($1)',
           [name],
         );
+      }
+    });
+    it('shows a replacement wallet receiver while permanently holding pre-verification submissions', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await client.query(
+          `update app.owner_deposit_availability set enabled=true where singleton`,
+        );
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=true where provider_code='telebirr'`);
+        await client.query(`update app.receiver_sms_route_control
+          set enabled=true,cutover_at=pg_catalog.clock_timestamp()-interval '1 hour'
+          where singleton`);
+        await client.query(`create or replace function app.owner_provider_deposit_readiness(
+          p_provider_code text) returns text language sql stable security definer
+          set search_path=pg_catalog as $$
+          select case when p_provider_code='telebirr'
+            then 'new_receiver_sms_not_seen' else 'ready' end::text $$`);
+        const active = await client.query<{ id: string }>(`
+          select receiver.id from app.receiver_accounts receiver
+          join app.payment_providers provider on provider.id=receiver.provider_id
+          where provider.code='telebirr' and receiver.status='active'`);
+        if (active.rows.length === 0) {
+          await client.query(
+            `insert into app.receiver_accounts
+            (provider_id,version,account_holder_name,account_reference_ciphertext,
+             verification_reference_ciphertext,account_reference_masked,status,
+             rotation_request_id,rotation_reason,account_reference_fingerprint,
+             protection_profile_version,encryption_key_version,fingerprint_key_version)
+            select provider.id,1,'Synthetic Receiver',
+              $1::text,$1::text,'***1234','active',$2::uuid,
+              'initial_configuration',$3::text,1,1,1
+            from app.payment_providers provider where provider.code='telebirr'`,
+            [
+              `receiver-v1.telebirr.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(16)}`,
+              randomUUID(),
+              digest(),
+            ],
+          );
+        }
+        const publicMethod = await client.query<{ accepting: boolean }>(`
+          select accepting from app.public_provider_deposit_controls()
+          where provider_code='telebirr'`);
+        expect(publicMethod.rows).toEqual([{ accepting: true }]);
+        const providerId = (
+          await client.query<{ id: string }>(`
+          select id from app.payment_providers where code='telebirr'`)
+        ).rows[0]!.id;
+        await client.query('select app.require_owner_provider_deposit_intake_enabled($1::uuid)', [
+          providerId,
+        ]);
+        await client.query('savepoint strict_execution');
+        await expect(
+          client.query('select app.require_owner_provider_deposit_enabled($1::uuid)', [providerId]),
+        ).rejects.toThrow(/replacement receiver/u);
+        await client.query('rollback to savepoint strict_execution');
+        const fingerprint = digest();
+        const submittedAt = (
+          await client.query<{ now: string }>(`select pg_catalog.clock_timestamp()::text as now`)
+        ).rows[0]!.now;
+        const candidateId = await fixtureCandidate(client, fingerprint, submittedAt);
+        const reviewFlag = await client.query<{ owner_receiver_review_hold: boolean }>(
+          `select owner_receiver_review_hold from app.receiver_sms_deposit_candidates
+            where id=$1::uuid`,
+          [candidateId],
+        );
+        expect(reviewFlag.rows).toEqual([{ owner_receiver_review_hold: true }]);
+        await client.query(`create or replace function app.owner_provider_deposit_readiness(
+          p_provider_code text) returns text language sql stable security definer
+          set search_path=pg_catalog as $$ select 'ready'::text $$`);
+        await fixturePaymentEvent(client, fingerprint, submittedAt);
+        const disposition = await client.query<{ disposition: string }>(
+          `select disposition from app.receiver_sms_payment_matches
+            where candidate_id=$1::uuid`,
+          [candidateId],
+        );
+        expect(disposition.rows).toEqual([{ disposition: 'held_review' }]);
+        const jobs = await client.query<{ count: string }>(
+          `select count(*) from app.deposit_jobs job
+            join app.receiver_sms_intent_openings opening
+              on opening.deposit_intent_id=job.deposit_intent_id
+            where job.job_kind='execute_deposit' and opening.candidate_id=$1::uuid`,
+          [candidateId],
+        );
+        expect(jobs.rows).toEqual([{ count: '0' }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('changes the bot name without changing the official receiver identity', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const active = await client.query<{ id: string; account_holder_name: string }>(`
+          select receiver.id,receiver.account_holder_name
+          from app.receiver_accounts receiver
+          join app.payment_providers provider on provider.id=receiver.provider_id
+          where provider.code='cbe_bank' and receiver.status='active'`);
+        let revision = active.rows[0];
+        if (!revision) {
+          const created = await receiver(client, getOwnerAuthUserId());
+          revision = (
+            await client.query<{ id: string; account_holder_name: string }>(
+              `select id,account_holder_name from app.receiver_accounts where id=$1::uuid`,
+              [created.receiver_revision_id],
+            )
+          ).rows[0]!;
+        }
+        const requestId = randomUUID();
+        const saved = await client.query<{ customer_display_name: string }>(
+          `
+          select app.set_owner_receiver_customer_display_name(
+            $1::uuid,$2::uuid,$3::uuid,'Customer Bot Name') as customer_display_name`,
+          [getOwnerAuthUserId(), requestId, revision.id],
+        );
+        expect(saved.rows).toEqual([{ customer_display_name: 'Customer Bot Name' }]);
+        const display = await client.query<{
+          customer_display_name: string;
+          account_holder_name: string;
+        }>(
+          `select app.customer_receiver_display_name($1::uuid) as customer_display_name,
+          account_holder_name from app.receiver_accounts where id=$1::uuid`,
+          [revision.id],
+        );
+        expect(display.rows).toEqual([
+          {
+            customer_display_name: 'Customer Bot Name',
+            account_holder_name: revision.account_holder_name,
+          },
+        ]);
+        const replay = await client.query<{ customer_display_name: string }>(
+          `
+          select app.set_owner_receiver_customer_display_name(
+            $1::uuid,$2::uuid,$3::uuid,'Customer Bot Name') as customer_display_name`,
+          [getOwnerAuthUserId(), requestId, revision.id],
+        );
+        expect(replay.rows).toEqual(saved.rows);
+        const botBoundary = await client.query<{
+          direct_grant: boolean;
+          destinations_use_alias: boolean;
+        }>(`select pg_catalog.has_function_privilege(
+            'fetanagent_player_actions',
+            'app.customer_receiver_display_name(uuid)','execute') as direct_grant,
+          pg_catalog.bool_and(pg_catalog.strpos(
+            pg_catalog.pg_get_functiondef(destination.signature::pg_catalog.regprocedure),
+            'customer_receiver_display_name') > 0)
+            as destinations_use_alias
+          from (values
+            ('app.prepare_telegram_live_telebirr_destination(uuid,text,text)'),
+            ('app.prepare_telegram_live_cbe_sms_destination(uuid,text)'),
+            ('app.prepare_telegram_cbe_bank_destination(uuid,text)')
+          ) destination(signature)`);
+        expect(botBoundary.rows).toEqual([
+          {
+            direct_grant: false,
+            destinations_use_alias: true,
+          },
+        ]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+    it('keeps an enabled bank method enabled when its account is replaced', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const first = await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true where provider_code='cbe_bank'`);
+        const replacement = await client.query<{ receiver_revision_id: string }>(
+          `
+          select receiver_revision_id from app.rotate_owner_cbe_bank_receiver(
+            $1::uuid,$2::uuid,'Second Bank Receiver',$3::text,$4::text,
+            '***4321','account_rotation')`,
+          [
+            getOwnerAuthUserId(),
+            randomUUID(),
+            `receiver-v1.cbe_bank.${'D'.repeat(16)}.${'E'.repeat(22)}.${'F'.repeat(18)}`,
+            digest(),
+          ],
+        );
+        expect(replacement.rows).toHaveLength(1);
+        const state = await client.query<{
+          enabled: boolean;
+          receiver_rotation_pending: boolean;
+        }>(`select enabled,receiver_rotation_pending
+          from app.owner_provider_deposit_controls where provider_code='cbe_bank'`);
+        expect(state.rows).toEqual([{ enabled: true, receiver_rotation_pending: true }]);
+        const oldReceiver = await client.query<{ status: string }>(
+          `select status::text from app.receiver_accounts where id=$1::uuid`,
+          [first.receiver_revision_id],
+        );
+        expect(oldReceiver.rows).toEqual([{ status: 'inactive' }]);
+      } finally {
+        await client.query('rollback');
       }
     });
     it('starts disabled with separate lookup and settlement capabilities', async () => {

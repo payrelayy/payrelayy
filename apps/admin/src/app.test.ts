@@ -3349,6 +3349,7 @@ describe('Owner-control HTTP boundary', () => {
 
   it('lists only masked receiver history and rotates an exact Owner-confirmed account', async () => {
     let observed: unknown;
+    let observedDisplay: unknown;
     const receiver = {
       accountHolderName: 'FetanAgent Receiver',
       accountReferenceMasked: '***3456',
@@ -3373,6 +3374,10 @@ describe('Owner-control HTTP boundary', () => {
             expect(actor).toBe(authUserId);
             observed = request;
             return receiver;
+          },
+          setCustomerDisplayName: async (actor, requestId, revisionId, name) => {
+            observedDisplay = { actor, requestId, revisionId, name };
+            return name;
           },
         },
       }),
@@ -3410,6 +3415,25 @@ describe('Owner-control HTTP boundary', () => {
     });
     expect(rotated.json()).toEqual({ receiver });
     expect(rotated.body).not.toContain('0000003456');
+    const renamed = await app.inject({
+      method: 'POST',
+      url: '/v1/owner/receiver-accounts/display-name',
+      headers: receiverMutationHeaders(),
+      payload: {
+        confirmation: 'owner_confirmed_receiver_display_name',
+        customerDisplayName: 'Short Bot Name',
+        receiverRevisionId: receiver.receiverRevisionId,
+        requestId: pilotRequestId,
+      },
+    });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json()).toEqual({ customerDisplayName: 'Short Bot Name' });
+    expect(observedDisplay).toEqual({
+      actor: authUserId,
+      requestId: pilotRequestId,
+      revisionId: receiver.receiverRevisionId,
+      name: 'Short Bot Name',
+    });
     await app.close();
   });
 

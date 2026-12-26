@@ -1645,6 +1645,51 @@ export function buildOwnerControlApp(
     }
   });
 
+  app.post('/v1/owner/receiver-accounts/display-name', async (request, reply) => {
+    const body = exactObject(request.body, [
+      'confirmation',
+      'customerDisplayName',
+      'receiverRevisionId',
+      'requestId',
+    ]);
+    if (
+      body?.confirmation !== 'owner_confirmed_receiver_display_name' ||
+      typeof body.customerDisplayName !== 'string' ||
+      !OWNER_RECEIVER_HOLDER_PATTERN.test(body.customerDisplayName) ||
+      body.customerDisplayName.length < 2 ||
+      typeof body.receiverRevisionId !== 'string' ||
+      !UUID_V4_PATTERN.test(body.receiverRevisionId) ||
+      !validReceiverMutationHeaders(request.raw.rawHeaders, body.requestId)
+    )
+      return reply.code(400).send({ error: 'invalid_request' });
+    try {
+      const authUserId = await ownerSubject(request.raw.rawHeaders);
+      const mutation = await runKemerbetStateMutation(
+        'ordinary',
+        () =>
+          dependencies.runtime.receivers.setCustomerDisplayName?.(
+            authUserId,
+            body.requestId as string,
+            body.receiverRevisionId as string,
+            body.customerDisplayName as string,
+          ) ?? Promise.reject(new OwnerReceiverAccountUnavailableError()),
+      );
+      return mutation.state === 'blocked'
+        ? reply.code(409).send({ error: 'kemerbet_security_recovery_required' })
+        : reply.header('cache-control', 'no-store').send({
+            customerDisplayName: mutation.value,
+          });
+    } catch (error) {
+      if (
+        error instanceof OwnerAuthenticationRejectedError ||
+        error instanceof OwnerReceiverAccountRejectedError
+      )
+        return reply.code(403).send({ error: 'forbidden' });
+      request.log.warn('Owner receiver display-name change is unavailable.');
+      return reply.code(503).send({ error: 'owner_control_unavailable' });
+    }
+  });
+
   if (runtimeConfig.cbeBirrReceiverV2RotationEnabled) {
     app.post('/v1/owner/cbe-birr-receiver-v2/provisioning-snapshot', async (request, reply) => {
       try {

@@ -7858,7 +7858,6 @@ function renderCbeBankSubmittedPayment(value) {
       actions.className = 'request-actions';
       for (const [decision,label,className] of [
         ['approve','Approve','primary'],
-        ['manually_credited','Manually credited','secondary'],
         ['reject','Reject','danger'],
       ]) {
         const button = document.createElement('button');

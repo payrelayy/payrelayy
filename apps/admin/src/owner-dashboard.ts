@@ -7764,9 +7764,18 @@ function validCbeBankSubmittedPayment(value) {
     (value.completedAt === null || Number.isFinite(Date.parse(value.completedAt)));
 }
 
+function canResolveCbeBankSubmittedPayment(value) {
+  return (value.status === 'pending' &&
+      value.reviewReason === 'credit_stopped_before_action') ||
+    (['pending','rejected'].includes(value.status) &&
+      value.reviewReason === 'payment_stale' && value.paymentAt &&
+      value.receiverAccountId && value.amountMinor &&
+      Number(value.amountMinor) >= 2500 && Number(value.amountMinor) <= 2500000);
+}
+
 async function resolveCbeBankStoppedPayment(value, decision, button) {
-  if (!accessToken || receiverSmsOldBusy || value.status !== 'pending' ||
-      value.reviewReason !== 'credit_stopped_before_action') return;
+  if (!accessToken || receiverSmsOldBusy ||
+      !canResolveCbeBankSubmittedPayment(value)) return;
   const prompt = decision === 'approve'
     ? 'Approve this verified CBE Bank payment? You must credit the displayed Player ID in KemerBet immediately after approval.'
     : decision === 'manually_credited'
@@ -7834,14 +7843,17 @@ function renderCbeBankSubmittedPayment(value) {
     }
   });
   card.append(copy);
-  if (value.status === 'pending') {
+  if (value.status === 'pending' ||
+      (value.status === 'rejected' && value.reviewReason === 'payment_stale')) {
     const note = document.createElement('p');
     note.className = 'request-meta';
     note.textContent = value.reviewReason === 'credit_stopped_before_action'
       ? 'Automatic credit stopped before KemerBet action. Review this exact FT and Player before choosing an outcome.'
-      : 'Pending does not mean automatic credit has stopped. Check the exact FT and execution status before any manual KemerBet credit.';
+      : value.reviewReason === 'payment_stale'
+        ? 'The bank receipt was verified, but the payment is outside the one-hour window. Automatic credit did not start. Check this FT and Player before choosing an outcome.'
+        : 'Pending does not mean automatic credit has stopped. Check the exact FT and execution status before any manual KemerBet credit.';
     card.append(note);
-    if (value.reviewReason === 'credit_stopped_before_action') {
+    if (canResolveCbeBankSubmittedPayment(value)) {
       const actions = document.createElement('div');
       actions.className = 'request-actions';
       for (const [decision,label,className] of [

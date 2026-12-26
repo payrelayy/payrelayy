@@ -1692,6 +1692,46 @@ describe('Owner manual payment review', () => {
     expect(browser.element('#manual-payment-status-filter').value).toBe('approved');
   });
 
+  it('shows Owner decisions for a verified stale bank receipt but not an unverified hold', async () => {
+    const browser = ownerBrowserHarness(503);
+    await browser.signIn();
+    const stale = {
+      candidateId: '22222222-2222-4222-8222-222222222222',
+      referenceMasked: '***BCDE',
+      reference: 'FT26001ABCDE',
+      submittedAt: '2026-12-26T09:50:00Z',
+      playerId: '12345678',
+      paymentAt: '2026-12-26T08:49:00Z',
+      amountMinor: '1000000',
+      receiverAccountId: '55555555-5555-4555-8555-555555555555',
+      receiverAccountMasked: '***8468',
+      receiverAccount: '1000804108468',
+      status: 'pending',
+      statusDetail: 'Owner review: payment stale',
+      reviewReason: 'payment_stale',
+      completedAt: null,
+    };
+    expect(await browser.call('validCbeBankSubmittedPayment', stale)).toBe(true);
+    const staleCard = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', stale);
+    expect(JSON.stringify(staleCard)).toContain('Approve');
+    expect(JSON.stringify(staleCard)).toContain('Manually credited');
+    expect(JSON.stringify(staleCard)).toContain('Reject');
+    const previouslyNotified = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', {
+      ...stale,
+      status: 'rejected',
+      completedAt: '2026-12-26T11:00:00Z',
+    });
+    expect(JSON.stringify(previouslyNotified)).toContain('Manually credited');
+    const unverifiedCard = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', {
+      ...stale,
+      paymentAt: null,
+      amountMinor: null,
+      reviewReason: 'payment_not_found',
+    });
+    expect(JSON.stringify(unverifiedCard)).not.toContain('Manually credited');
+    expect(JSON.stringify(unverifiedCard)).not.toContain('request-actions');
+  });
+
   const pending = {
     caseId: null,
     candidateId: '22222222-2222-4222-8222-222222222222',

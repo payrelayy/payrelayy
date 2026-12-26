@@ -560,7 +560,7 @@ export class PostgresOwnerManualPayments {
       throw new OwnerManualPaymentRejectedError();
     try {
       const result = await this.database.query(
-        `select app.resolve_owner_cbe_bank_stopped_payment(
+        `select app.resolve_owner_cbe_bank_submitted_payment(
           $1::uuid,$2::uuid,$3::uuid,$4::text,$5::boolean
         ) as resolution`,
         [actor, candidateId, requestId, decision, true],

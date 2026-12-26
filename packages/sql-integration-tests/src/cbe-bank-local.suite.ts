@@ -87,6 +87,7 @@ export function registerCbeBankLocalSqlTests(
         '20261224121500_cbe_bank_bounded_source_retries.sql',
         '20261224144500_cbe_bank_stopped_owner_resolution.sql',
         '20261224223439_cbe_bank_terminal_duplicate_owner_status.sql',
+        '20261226110000_cbe_bank_stale_owner_resolution.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -176,6 +177,30 @@ export function registerCbeBankLocalSqlTests(
         await client.query('rollback');
         await client.query('reset session authorization');
       }
+    });
+
+    it('exposes only the submitted-payment wrapper for stale Owner decisions', async () => {
+      const grants = await getClient().query<{
+        wrapper_allowed: boolean;
+        direct_stale_denied: boolean;
+        stale_preflight_denied: boolean;
+      }>(`select
+        has_function_privilege('fetanagent_owner_control',
+          'app.resolve_owner_cbe_bank_submitted_payment(uuid,uuid,uuid,text,boolean)',
+          'execute') as wrapper_allowed,
+        not has_function_privilege('fetanagent_owner_control',
+          'app.resolve_owner_cbe_bank_stale_payment(uuid,uuid,uuid,text,boolean)',
+          'execute') as direct_stale_denied,
+        not has_function_privilege('fetanagent_owner_control',
+          'app.owner_can_resolve_cbe_bank_stale_payment(uuid,uuid)',
+          'execute') as stale_preflight_denied`);
+      expect(grants.rows).toEqual([
+        {
+          wrapper_allowed: true,
+          direct_stale_denied: true,
+          stale_preflight_denied: true,
+        },
+      ]);
     });
 
     it('grants only the four CBE Bank Owner operations after runtime handoff', async () => {
@@ -1279,6 +1304,168 @@ export function registerCbeBankLocalSqlTests(
             ),
           ).rejects.toThrow();
           await client.query('rollback to savepoint second_resolution');
+        } finally {
+          await client.query('rollback');
+        }
+      },
+    );
+
+    it.each(['approve', 'manually_credited', 'reject'] as const)(
+      'resolves a verified stale CBE Bank receipt as %s without an execution job',
+      async (decision) => {
+        const client = getClient();
+        await client.query('begin');
+        try {
+          const bankReceiver = await receiver(client, getOwnerAuthUserId());
+          await client.query(`update app.owner_provider_deposit_controls
+            set enabled = true, receiver_rotation_pending = false
+            where provider_code = 'cbe_bank'`);
+          await client.query(`update app.cbe_bank_route_control set enabled = true,
+            cutover_at = clock_timestamp() - interval '2 minutes' where singleton`);
+          await client.query(`update app.feature_switches set mode = 'live'
+            where feature_key in ('payment_verification','deposit_execution')`);
+          const submitted = await candidate(client, getOwnerAdminId(), digest());
+          const claim = await client.query<{ candidate_id: string; lease_token: string }>(
+            `select candidate_id,lease_token from app.claim_cbe_bank_lookup_job()`,
+          );
+          expect(claim.rows[0]?.candidate_id).toBe(submitted.candidate_id);
+          const occurred = (
+            await client.query<{ at: Date }>(
+              `select clock_timestamp() - interval '61 minutes' as at`,
+            )
+          ).rows[0]!.at;
+          const completed = await client.query<{ result: string }>(
+            `select app.complete_cbe_bank_lookup_job($1::uuid,$2::uuid,'found',
+              $3::uuid,$4::integer,1000000,$5::timestamptz,$6::text,null) as result`,
+            [
+              submitted.candidate_id,
+              claim.rows[0]!.lease_token,
+              bankReceiver.receiver_revision_id,
+              bankReceiver.revision,
+              occurred,
+              digest(),
+            ],
+          );
+          expect(completed.rows[0]?.result).toBe('held_review');
+          const preflight = await client.query<{
+            allowed: boolean;
+            reason_code: string;
+            lineage_count: string;
+            execution_count: string;
+          }>(
+            `select app.owner_can_resolve_cbe_bank_stale_payment($1::uuid,$2::uuid) as allowed,
+              hold.reason_code,
+              (select count(*)::text from app.cbe_bank_settlement_lineages lineage
+                where lineage.candidate_id=$2::uuid) as lineage_count,
+              (select count(*)::text from app.deposit_jobs job
+                join app.cbe_bank_settlement_lineages lineage
+                  on lineage.execution_job_id=job.id
+                where lineage.candidate_id=$2::uuid) as execution_count
+            from app.cbe_bank_review_holds hold where hold.candidate_id=$2::uuid`,
+            [getOwnerAuthUserId(), submitted.candidate_id],
+          );
+          expect(preflight.rows).toEqual([
+            {
+              allowed: true,
+              reason_code: 'payment_stale',
+              lineage_count: '0',
+              execution_count: '0',
+            },
+          ]);
+          if (decision !== 'reject') {
+            await client.query(
+              `insert into app.telegram_deposit_outcome_deliveries
+                (bank_candidate_id,notification_stage,private_chat_id,reference_masked,
+                 outcome_code,amount_minor,next_attempt_at,status,lease_token,
+                 telegram_message_id,sent_at,created_at,updated_at)
+              select candidate.id,'final',identity.private_chat_id,candidate.reference_masked,
+                $2::text,$3::bigint,clock_timestamp(),'sent',gen_random_uuid(),
+                123,clock_timestamp(),clock_timestamp(),clock_timestamp()
+              from app.cbe_bank_deposit_candidates candidate
+              join app.telegram_identities identity
+                on identity.customer_identity_id=candidate.origin_identity_id
+              where candidate.id=$1::uuid`,
+              [
+                submitted.candidate_id,
+                decision === 'approve' ? 'not_verified' : 'credited',
+                decision === 'approve' ? null : 1000000,
+              ],
+            );
+          }
+          const requestId = randomUUID();
+          const resolve = () =>
+            client.query<{
+              resolution: { resolutionId: string; status: string; alreadyRecorded: boolean };
+            }>(
+              `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,$4::text,true) as resolution`,
+              [getOwnerAuthUserId(), submitted.candidate_id, requestId, decision],
+            );
+          const resolved = (await resolve()).rows[0]!.resolution;
+          expect(resolved).toMatchObject({ status: decision, alreadyRecorded: false });
+          expect((await resolve()).rows[0]!.resolution).toMatchObject({
+            resolutionId: resolved.resolutionId,
+            alreadyRecorded: true,
+          });
+          const final = await client.query<{
+            payment_status: string;
+            duplicate_state: string;
+            delivery_count: string;
+            correction_count: string;
+            outcome_code: string;
+          }>(
+            `select listed.payment_status,
+              app.cbe_bank_duplicate_state($2::uuid) as duplicate_state,
+              (select count(*)::text from app.telegram_deposit_outcome_deliveries delivery
+                where delivery.bank_candidate_id=$2::uuid) as delivery_count,
+              (select count(*)::text from app.telegram_deposit_outcome_deliveries delivery
+                where delivery.bank_candidate_id=$2::uuid
+                  and delivery.notification_stage='manual_correction'
+                  and delivery.outcome_code='credited') as correction_count,
+              delivery.outcome_code
+            from app.list_owner_cbe_bank_submitted_payments($1::uuid,$3::text,25,0) listed
+            join app.telegram_deposit_outcome_deliveries delivery
+              on delivery.bank_candidate_id=listed.candidate_id
+              and delivery.notification_stage='final'
+            where listed.candidate_id=$2::uuid`,
+            [
+              getOwnerAuthUserId(),
+              submitted.candidate_id,
+              decision === 'reject' ? 'rejected' : 'approved',
+            ],
+          );
+          expect(final.rows).toEqual([
+            {
+              payment_status: decision === 'reject' ? 'rejected' : 'approved',
+              duplicate_state: decision === 'reject' ? 'closed' : 'credited',
+              delivery_count: decision === 'approve' ? '2' : '1',
+              correction_count: decision === 'approve' ? '1' : '0',
+              outcome_code:
+                decision === 'approve'
+                  ? 'not_verified'
+                  : decision === 'reject'
+                    ? 'rejected'
+                    : 'credited',
+            },
+          ]);
+          expect(
+            (
+              await client.query<{ allowed: boolean }>(
+                `select app.owner_can_resolve_cbe_bank_stale_payment($1::uuid,$2::uuid)
+              as allowed`,
+                [getOwnerAuthUserId(), submitted.candidate_id],
+              )
+            ).rows[0]?.allowed,
+          ).toBe(false);
+          await client.query('savepoint conflicting_decision');
+          await expect(
+            client.query(
+              `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,'reject',true)`,
+              [getOwnerAuthUserId(), submitted.candidate_id, randomUUID()],
+            ),
+          ).rejects.toThrow();
+          await client.query('rollback to savepoint conflicting_decision');
         } finally {
           await client.query('rollback');
         }

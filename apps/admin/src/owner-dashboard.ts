@@ -778,13 +778,14 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             </label>
             <button id="receiver-submit-button" type="submit">Save receiving details</button>
           </form>
-          <form id="receiver-display-name-form" autocomplete="off" hidden>
+          <form id="receiver-display-name-form" autocomplete="off">
             <h3>Name shown to customers</h3>
             <p class="receipt-label">Edit the name on new bot deposit instructions. The official name used to verify bank receipts stays unchanged.</p>
+            <p class="receipt-label" id="receiver-display-name-status" role="status" aria-live="polite">Loading receiving details…</p>
             <label for="receiver-customer-name">Bot receiving name</label>
             <input id="receiver-customer-name" name="customerDisplayName" type="text"
-              minlength="2" maxlength="160" autocomplete="off" required />
-            <button type="submit">Save bot name</button>
+              minlength="2" maxlength="160" autocomplete="off" required disabled />
+            <button id="receiver-display-name-submit" type="submit" disabled>Save bot name</button>
           </form>
           <details>
             <summary>View receiving-account history</summary>
@@ -1746,6 +1747,8 @@ const depositAvailabilityToggle = document.querySelector('#deposit-availability-
 let depositAvailability = null;
 const receiverForm = document.querySelector('#receiver-form');
 const receiverDisplayNameForm = document.querySelector('#receiver-display-name-form');
+const receiverDisplayNameStatus = document.querySelector('#receiver-display-name-status');
+const receiverDisplayNameSubmit = document.querySelector('#receiver-display-name-submit');
 const receiverCustomerName = document.querySelector('#receiver-customer-name');
 const receiverFeedback = document.querySelector('#receiver-feedback');
 const receiverRefreshButton = document.querySelector('#receiver-refresh-button');
@@ -3107,12 +3110,11 @@ function clearReceivers() {
   receiverList.replaceChildren();
   receiverAccountReference.value = '';
   receiverForm.elements.accountHolderName.value = '';
-  receiverDisplayNameForm.hidden = true;
-  receiverCustomerName.value = '';
   receiverConfirmation.checked = false;
   eligibleCbeUpgradeReceiver = undefined;
   loadedReceiverHistory = [];
   loadedReceiverHistoryReady = false;
+  updateReceiverDisplayNameEditor();
   if (cbeUpgradeForm) {
     cbeUpgradePhone.value = '';
     cbeUpgradeConfirmation.checked = false;
@@ -4945,6 +4947,21 @@ function effectiveReceiverCustomerName(receiver) {
     ? 'Bizuayehu Alemayehu' : receiver.accountHolderName;
 }
 
+function updateReceiverDisplayNameEditor() {
+  const providerCode = receiverForm.elements.providerCode.value;
+  const activeReceiver = loadedReceiverHistoryReady ? loadedReceiverHistory.find((receiver) =>
+    receiver.providerCode === providerCode && receiver.receiverStatus === 'active') : undefined;
+  const editable = Boolean(activeReceiver) && receiverDisplayNameForm.dataset.ownerBusy !== 'true';
+  receiverCustomerName.value = activeReceiver ? effectiveReceiverCustomerName(activeReceiver) : '';
+  receiverCustomerName.disabled = !editable;
+  receiverDisplayNameSubmit.disabled = !editable;
+  receiverDisplayNameStatus.textContent = !loadedReceiverHistoryReady
+    ? 'Receiving details are unavailable. Select Refresh above to load the current bot name.'
+    : activeReceiver
+      ? 'New bot deposit instructions use this name. Saving it does not change the official receiver name.'
+      : 'Add an active receiver for this method before setting its bot name.';
+}
+
 function renderReceivers(receivers) {
   receiverList.replaceChildren();
   if (receivers.length === 0) {
@@ -5308,8 +5325,7 @@ async function loadReceivers() {
     loadedReceiverHistoryReady = false;
     receiverAccountReference.value = '';
     receiverForm.elements.accountHolderName.value = '';
-    receiverDisplayNameForm.hidden = true;
-    receiverCustomerName.value = '';
+    updateReceiverDisplayNameEditor();
     eligibleCbeUpgradeReceiver = undefined;
     if (cbeUpgradeForm) {
       cbeUpgradeStatus.textContent = 'Receiving-account history is unavailable. Refresh before upgrading.';
@@ -5355,8 +5371,7 @@ function updateReceiverAccountReferenceFormat() {
   receiverAccountReference.maxLength = cbeBirr || cbeBank ? (cbeBirr ? 12 : 13) : 24;
   receiverForm.elements.accountHolderName.value = activeReceiver?.accountHolderName || '';
   receiverAccountReference.value = activeReceiver?.accountReference || '';
-  receiverDisplayNameForm.hidden = !activeReceiver;
-  receiverCustomerName.value = activeReceiver ? effectiveReceiverCustomerName(activeReceiver) : '';
+  updateReceiverDisplayNameEditor();
   receiverConfirmation.checked = false;
 }
 
@@ -5465,6 +5480,7 @@ async function saveReceiverCustomerDisplayName() {
     }
   } finally {
     setBusy(receiverDisplayNameForm, false);
+    updateReceiverDisplayNameEditor();
     applyKemerbetQuarantineMutationBoundary();
   }
 }
@@ -9895,14 +9911,16 @@ async function loadOwnerPlayerQueues() {
     // Establish the KemerBet quarantine boundary before rendering any mutation control that can
     // change Player, receiver, readiness, or pilot state.
     await loadKemerbetAgentProfiles();
+    // The Owner runtime has one database client. Load the receiving details needed by
+    // Payment methods before the larger dashboard read burst can exhaust its queue.
+    await loadReceivers();
+    await loadPaymentMethods();
     await Promise.all([
       loadBusinessMetrics(),
       loadSystemOverview(),
       loadPlayerRequests(),
       loadAssociationCandidates(),
       loadPlayerEligibility(),
-      loadReceivers(),
-      loadPaymentMethods(),
       loadDepositIntake(),
       loadReceiverChangeReviews(),
       loadTelebirrFastAlerts(),

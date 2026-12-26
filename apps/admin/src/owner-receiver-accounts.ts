@@ -16,6 +16,7 @@ export type OwnerReceiverRotationReason =
 
 export interface OwnerReceiverAccount {
   readonly accountHolderName: string;
+  readonly customerDisplayName?: string;
   readonly accountReferenceMasked: string;
   readonly accountReference?: string;
   readonly activeFrom: string;
@@ -133,15 +134,35 @@ const LIST_SQL = `
          active_from,
          retired_at,
          rotation_reason,
-         protected_reference
+         protected_reference,
+         app.customer_receiver_display_name(receiver_revision_id) as customer_display_name
+    from app.list_owner_receiver_accounts($1::uuid)
+`;
+const LIST_LEGACY_SQL = `
+  select provider_code, provider_display_name, receiver_revision_id, revision,
+         account_holder_name, account_reference_masked, receiver_status,
+         active_from, retired_at, rotation_reason, protected_reference
     from app.list_owner_receiver_accounts($1::uuid)
 `;
 const LIST_SENSITIVE_SQL = `
   select provider_code, provider_display_name, receiver_revision_id, revision,
          account_holder_name, account_reference_masked, receiver_status,
          active_from, retired_at, rotation_reason, protected_reference,
+         account_reference_ciphertext, account_reference_fingerprint,
+         app.customer_receiver_display_name(receiver_revision_id) as customer_display_name
+    from app.list_owner_receiver_accounts_sensitive($1::uuid)
+`;
+const LIST_SENSITIVE_LEGACY_SQL = `
+  select provider_code, provider_display_name, receiver_revision_id, revision,
+         account_holder_name, account_reference_masked, receiver_status,
+         active_from, retired_at, rotation_reason, protected_reference,
          account_reference_ciphertext, account_reference_fingerprint
     from app.list_owner_receiver_accounts_sensitive($1::uuid)
+`;
+const CUSTOMER_DISPLAY_NAME_AVAILABLE_SQL = `
+  select coalesce(pg_catalog.has_function_privilege(current_user,
+    pg_catalog.to_regprocedure('app.customer_receiver_display_name(uuid)')::oid,
+    'EXECUTE'), false) as available
 `;
 
 const ROTATE_SQL = `
@@ -180,6 +201,12 @@ const CBE_BIRR_PROVISIONING_SNAPSHOT_SQL = `
   select receiver_revision_id, receiver_version, protection_profile_version,
          encryption_key_version, fingerprint_key_version
     from app.inspect_owner_cbe_birr_provisioning_snapshot($1::uuid)
+`;
+
+const SET_CUSTOMER_DISPLAY_NAME_SQL = `
+  select app.set_owner_receiver_customer_display_name(
+    $1::uuid, $2::uuid, $3::uuid, $4::text
+  ) as customer_display_name
 `;
 
 const CBE_BIRR_PROVISIONING_SNAPSHOT_COLUMNS = [
@@ -235,6 +262,11 @@ function receiverFromRow(
     Number(row.revision) < 1 ||
     typeof row.account_holder_name !== 'string' ||
     !HOLDER_PATTERN.test(row.account_holder_name) ||
+    (projection === 'history' &&
+      row.customer_display_name !== null &&
+      row.customer_display_name !== undefined &&
+      (typeof row.customer_display_name !== 'string' ||
+        !HOLDER_PATTERN.test(row.customer_display_name))) ||
     typeof row.account_reference_masked !== 'string' ||
     (!CURRENT_MASK_PATTERN.test(row.account_reference_masked) &&
       !LEGACY_MASK_PATTERN.test(row.account_reference_masked) &&
@@ -261,6 +293,9 @@ function receiverFromRow(
   }
   return {
     accountHolderName: row.account_holder_name,
+    ...(projection === 'history' && typeof row.customer_display_name === 'string'
+      ? { customerDisplayName: row.customer_display_name }
+      : {}),
     accountReferenceMasked: row.account_reference_masked,
     ...(revealSecrets
       ? {
@@ -309,11 +344,51 @@ export class PostgresOwnerReceiverAccounts {
     private readonly revealFullReferences = false,
   ) {}
 
+  async setCustomerDisplayName(
+    authUserId: string,
+    requestId: string,
+    receiverRevisionId: string,
+    customerDisplayName: string,
+  ): Promise<string> {
+    if (
+      !UUID_PATTERN.test(authUserId) ||
+      !UUID_V4_PATTERN.test(requestId) ||
+      !UUID_PATTERN.test(receiverRevisionId) ||
+      !HOLDER_PATTERN.test(customerDisplayName) ||
+      customerDisplayName.length < 2
+    ) {
+      throw new OwnerReceiverAccountRejectedError();
+    }
+    try {
+      const result = await this.database.query(SET_CUSTOMER_DISPLAY_NAME_SQL, [
+        authUserId,
+        requestId,
+        receiverRevisionId,
+        customerDisplayName,
+      ]);
+      const row = result.rows.length === 1 ? rowObject(result.rows[0]) : undefined;
+      if (!row || row.customer_display_name !== customerDisplayName)
+        throw new OwnerReceiverAccountUnavailableError();
+      return customerDisplayName;
+    } catch {
+      throw new OwnerReceiverAccountUnavailableError();
+    }
+  }
+
   async list(authUserId: string): Promise<readonly OwnerReceiverAccount[]> {
     if (!UUID_PATTERN.test(authUserId)) throw new OwnerReceiverAccountRejectedError();
     try {
+      const capability = await this.database.query(CUSTOMER_DISPLAY_NAME_AVAILABLE_SQL, []);
+      const displayNameAvailable =
+        capability.rows.length === 1 && rowObject(capability.rows[0])?.available === true;
       const result = await this.database.query(
-        this.revealFullReferences ? LIST_SENSITIVE_SQL : LIST_SQL,
+        this.revealFullReferences
+          ? displayNameAvailable
+            ? LIST_SENSITIVE_SQL
+            : LIST_SENSITIVE_LEGACY_SQL
+          : displayNameAvailable
+            ? LIST_SQL
+            : LIST_LEGACY_SQL,
         [authUserId],
       );
       const receivers = result.rows

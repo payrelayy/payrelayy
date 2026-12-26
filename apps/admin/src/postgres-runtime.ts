@@ -105,7 +105,7 @@ export interface OwnerControlPostgresRuntime {
     Partial<
       Pick<
         PostgresOwnerReceiverAccounts,
-        'readCbeBirrProvisioningSnapshot' | 'upgradeCbeBirrProtection'
+        'readCbeBirrProvisioningSnapshot' | 'upgradeCbeBirrProtection' | 'setCustomerDisplayName'
       >
     >;
   readonly paymentMethods?: Pick<PostgresOwnerPaymentMethods, 'list' | 'set' | 'publicStatus'> &
@@ -374,6 +374,12 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
     coalesce(has_function_privilege(current_user, to_regprocedure('app.list_owner_cbe_bank_manual_credits(uuid,integer)')::oid, 'execute'), false) as cbe_bank_manual_list_allowed,
     coalesce(has_function_privilege(current_user, to_regprocedure('app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)')::oid, 'execute'), false) as cbe_bank_manual_record_allowed,
     coalesce(has_function_privilege(current_user, to_regprocedure('app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)')::oid, 'execute'), false) as cbe_bank_receiver_rotate_allowed,
+    coalesce(has_function_privilege(current_user,
+      to_regprocedure('app.customer_receiver_display_name(uuid)')::oid, 'execute'), true)
+      as receiver_customer_name_read_allowed,
+    coalesce(has_function_privilege(current_user,
+      to_regprocedure('app.set_owner_receiver_customer_display_name(uuid,uuid,uuid,text)')::oid,
+      'execute'), true) as receiver_customer_name_write_allowed,
     (select count(*) in (0,4) and coalesce(bool_and(
         routine.prosecdef and routine.proowner = 'postgres'::regrole
         and routine.proconfig = array['search_path=pg_catalog, pg_temp']::text[]
@@ -549,6 +555,12 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
         + coalesce(has_function_privilege(current_user,
             to_regprocedure('app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)')::oid,
             'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.customer_receiver_display_name(uuid)')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.set_owner_receiver_customer_display_name(uuid,uuid,uuid,text)')::oid,
+            'execute'), false)::integer
         + (to_regprocedure('app.approve_owner_manual_payment_for_immediate_credit(uuid,uuid,bigint,uuid,boolean)') is not null)::integer
         + coalesce(has_function_privilege(current_user,
             to_regprocedure('app.owner_can_record_stopped_credit(uuid,uuid)')::oid,
@@ -671,6 +683,8 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
           ,coalesce(to_regprocedure('app.resolve_owner_cbe_bank_stopped_payment(uuid,uuid,uuid,text,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.resolve_owner_cbe_bank_submitted_payment(uuid,uuid,uuid,text,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.customer_receiver_display_name(uuid)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.set_owner_receiver_customer_display_name(uuid,uuid,uuid,text)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.approve_owner_manual_payment_for_immediate_credit(uuid,uuid,bigint,uuid,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.owner_can_record_stopped_credit(uuid,uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.record_owner_stopped_credit(uuid,uuid,boolean)')::oid, 0::oid)

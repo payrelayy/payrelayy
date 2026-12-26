@@ -3610,6 +3610,55 @@ describe('Owner dashboard browser authentication boundary', () => {
     expect(number.maxLength).toBe(24);
   });
 
+  it('shows full receiver details and applies a bot-name edit to the active revision', async () => {
+    const receiver = {
+      accountHolderName: 'Official Bank Receiver',
+      accountReference: '1000000006789',
+      accountReferenceMasked: '***6789',
+      activeFrom: '2026-12-26T12:00:00.000Z',
+      protectedReference: true,
+      providerCode: 'cbe_bank',
+      providerDisplayName: 'CBE Bank',
+      receiverRevisionId: '33333333-3333-4333-8333-333333333333',
+      receiverStatus: 'active',
+      revision: 1,
+      rotationReason: 'initial_configuration',
+    };
+    let history: Array<typeof receiver & { customerDisplayName?: string }> = [receiver];
+    let activeTest = false;
+    let submitted: Record<string, unknown> | undefined;
+    const browser = ownerBrowserHarness(503, {
+      confirm: true,
+      fetchOverride: (url, init) => {
+        if (!activeTest) return undefined;
+        if (url === '/v1/owner/receiver-accounts') return response(200, { receivers: history });
+        if (url === '/v1/owner/receiver-accounts/display-name') {
+          submitted = JSON.parse(String(init.body)) as Record<string, unknown>;
+          history = [{ ...receiver, customerDisplayName: String(submitted.customerDisplayName) }];
+          return response(200, { customerDisplayName: submitted.customerDisplayName });
+        }
+        return undefined;
+      },
+    });
+    await browser.signIn();
+    browser.evaluate("kemerbetAgentProfileLoadState = 'loaded'; kemerbetRecoveryLaneKnown = true;");
+    activeTest = true;
+    browser.element('#receiver-provider').value = 'cbe_bank';
+    await browser.call('loadReceivers');
+    expect(browser.element('#receiver-account-reference').value).toBe('1000000006789');
+    expect(browser.element('#receiver-holder-name').value).toBe('Official Bank Receiver');
+    expect(browser.element('#receiver-display-name-form').hidden).toBe(false);
+    browser.element('#receiver-customer-name').value = 'Short Customer Name';
+    await browser.call('saveReceiverCustomerDisplayName');
+    expect(submitted).toMatchObject({
+      confirmation: 'owner_confirmed_receiver_display_name',
+      customerDisplayName: 'Short Customer Name',
+      receiverRevisionId: receiver.receiverRevisionId,
+    });
+    expect(browser.element('#receiver-customer-name').value).toBe('Short Customer Name');
+    expect(browser.element('#receiver-holder-name').value).toBe('Official Bank Receiver');
+  });
+
   it('upgrades only the same active CBE Birr phone and accepts protected history', async () => {
     const initial = {
       accountHolderName: 'Synthetic Receiver',

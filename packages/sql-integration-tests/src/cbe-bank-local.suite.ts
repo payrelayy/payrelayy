@@ -91,6 +91,7 @@ export function registerCbeBankLocalSqlTests(
         '20261226110000_cbe_bank_stale_owner_resolution.sql',
         '20261226205000_receiver_review_immediate_presentation.sql',
         '20261227110000_isolated_owner_review_receiver_rotation.sql',
+        '20261227120000_cbe_bank_isolated_owner_review_receiver_rotation.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -459,6 +460,185 @@ export function registerCbeBankLocalSqlTests(
           [first.receiver_revision_id],
         );
         expect(oldReceiver.rows).toEqual([{ status: 'inactive' }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+    it('rotates the bank receiver past an isolated credit review without losing its claim or fence', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const firstReceiver = await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false where provider_code='cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled=true,
+          cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        const policy = await persistentPolicyFixture(client, getOwnerAuthUserId());
+        const submission = await candidate(client, getOwnerAdminId(), digest());
+        const lookup = await client.query<{ lease_token: string }>(
+          `select lease_token from app.claim_cbe_bank_lookup_job()`,
+        );
+        const occurred = (await client.query<{ at: Date }>(`select clock_timestamp() as at`))
+          .rows[0]!.at;
+        await client.query(
+          `select app.complete_cbe_bank_lookup_job($1::uuid,$2::uuid,'found',
+            $3::uuid,$4::integer,2500,$5::timestamptz,$6::text,null)`,
+          [
+            submission.candidate_id,
+            lookup.rows[0]!.lease_token,
+            firstReceiver.receiver_revision_id,
+            firstReceiver.revision,
+            occurred,
+            digest(),
+          ],
+        );
+        const settled = await client.query<{
+          deposit_intent_id: string;
+          execution_job_id: string;
+        }>(`select * from app.finalize_cbe_bank_verified_candidate($1::uuid)`, [
+          submission.candidate_id,
+        ]);
+        const rotateSql = `select receiver_revision_id from app.rotate_owner_cbe_bank_receiver(
+          $1::uuid,$2::uuid,'Replacement Bank Receiver',$3::text,$4::text,
+          '***4321','account_rotation')`;
+        const rotateArgs = [
+          getOwnerAuthUserId(),
+          randomUUID(),
+          `receiver-v1.cbe_bank.${'D'.repeat(16)}.${'E'.repeat(22)}.${'F'.repeat(18)}`,
+          digest(),
+        ];
+        await client.query('savepoint active_execution');
+        await expect(client.query(rotateSql, rotateArgs)).rejects.toThrow(/in-flight/u);
+        await client.query('rollback to savepoint active_execution');
+
+        await client.query(
+          `update app.deposit_jobs set status='leased',attempt_count=1,
+            lease_token=gen_random_uuid(),leased_by='synthetic-bank-worker',
+            lease_expires_at=clock_timestamp()+interval '5 minutes'
+          where id=$1::uuid`,
+          [settled.rows[0]!.execution_job_id],
+        );
+        const attempt = await client.query<{ id: string }>(
+          `insert into app.deposit_execution_attempts
+            (deposit_intent_id,deposit_job_id,platform_agent_account_id,attempt_number)
+          values($1::uuid,$2::uuid,$3::uuid,1) returning id`,
+          [settled.rows[0]!.deposit_intent_id, settled.rows[0]!.execution_job_id, policy.accountId],
+        );
+        await client.query(
+          `update app.deposit_execution_attempts
+          set status='final_action_fenced' where id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+        await client.query(
+          `update app.deposit_intents set status='execution_in_progress'
+          where id=$1::uuid`,
+          [settled.rows[0]!.deposit_intent_id],
+        );
+        await client.query(
+          `update app.deposit_execution_attempts
+          set status='reconciliation_required',exact_player_credit_match=false
+          where id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+        await client.query(
+          `update app.deposit_intents set status='execution_uncertain'
+          where id=$1::uuid`,
+          [settled.rows[0]!.deposit_intent_id],
+        );
+        await client.query(
+          `update app.deposit_jobs set status='succeeded',lease_token=null,
+          leased_by=null,lease_expires_at=null,last_error_code=null
+          where id=$1::uuid`,
+          [settled.rows[0]!.execution_job_id],
+        );
+        const reconciliation = await client.query<{ id: string }>(
+          `insert into app.deposit_jobs(deposit_intent_id,job_kind,job_key,max_attempts)
+          values($1::uuid,'reconcile_execution',$2::text,1) returning id`,
+          [settled.rows[0]!.deposit_intent_id, `bank-review:${randomUUID()}`],
+        );
+        await client.query(
+          `update app.deposit_intents set status='execution_reconciliation'
+          where id=$1::uuid`,
+          [settled.rows[0]!.deposit_intent_id],
+        );
+        await client.query('savepoint active_reconciliation');
+        await expect(client.query(rotateSql, rotateArgs)).rejects.toThrow(/in-flight/u);
+        await client.query('rollback to savepoint active_reconciliation');
+        await client.query(
+          `update app.deposit_jobs set status='leased',attempt_count=1,
+          lease_token=gen_random_uuid(),leased_by='synthetic-review-worker',
+          lease_expires_at=clock_timestamp()+interval '5 minutes' where id=$1::uuid`,
+          [reconciliation.rows[0]!.id],
+        );
+        await client.query(
+          `insert into app.execution_reconciliations
+          (deposit_execution_attempt_id,deposit_intent_id,platform_agent_account_id,
+           deposit_job_id,reconciliation_number,outcome,reason_code)
+          values($1::uuid,$2::uuid,$3::uuid,$4::uuid,1,'ambiguous','agent_history_ambiguous')`,
+          [
+            attempt.rows[0]!.id,
+            settled.rows[0]!.deposit_intent_id,
+            policy.accountId,
+            reconciliation.rows[0]!.id,
+          ],
+        );
+        await client.query(
+          `update app.deposit_jobs set status='succeeded',lease_token=null,
+          leased_by=null,lease_expires_at=null,last_error_code=null where id=$1::uuid`,
+          [reconciliation.rows[0]!.id],
+        );
+        await client.query(
+          `update app.deposit_execution_attempts
+          set status='review_required' where id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+        await client.query(
+          `update app.deposit_intents set status='execution_review'
+          where id=$1::uuid`,
+          [settled.rows[0]!.deposit_intent_id],
+        );
+        await client.query(
+          `insert into app.deposit_review_cases
+          (deposit_intent_id,review_kind,reason_code)
+          values($1::uuid,'execution','execution_uncertain')`,
+          [settled.rows[0]!.deposit_intent_id],
+        );
+        await client.query('savepoint unisolated_review');
+        await expect(client.query(rotateSql, rotateArgs)).rejects.toThrow(/in-flight/u);
+        await client.query('rollback to savepoint unisolated_review');
+        await client.query(
+          `update app.deposit_execution_attempts
+          set routine_review_isolated=true where id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+
+        const changed = await client.query<{ receiver_revision_id: string }>(rotateSql, rotateArgs);
+        expect(changed.rows).toHaveLength(1);
+        const preserved = await client.query<{
+          claim_count: number;
+          final_action_fenced: boolean;
+          isolated: boolean;
+          enabled: boolean;
+        }>(
+          `select (select count(*)::integer from app.deposit_payment_claims claim
+            where claim.deposit_intent_id=attempt.deposit_intent_id) as claim_count,
+            attempt.final_action_fenced_at is not null as final_action_fenced,
+            attempt.routine_review_isolated as isolated,
+            (select enabled from app.owner_provider_deposit_controls
+              where provider_code='cbe_bank') as enabled
+          from app.deposit_execution_attempts attempt where attempt.id=$1::uuid`,
+          [attempt.rows[0]!.id],
+        );
+        expect(preserved.rows).toEqual([
+          {
+            claim_count: 1,
+            final_action_fenced: true,
+            isolated: true,
+            enabled: true,
+          },
+        ]);
       } finally {
         await client.query('rollback');
       }

@@ -88,6 +88,14 @@ class FakeElement {
   }
 }
 
+function paymentActionLabels(card: FakeElement): string[] {
+  const actions = card.children.find(
+    (child): child is FakeElement =>
+      child instanceof FakeElement && child.className === 'request-actions',
+  );
+  return actions?.children.map((child) => (child as FakeElement).textContent) ?? [];
+}
+
 function response(status: number, body: unknown) {
   const value = {
     clone: () => value,
@@ -1635,7 +1643,7 @@ describe('Owner manual payment review', () => {
     expect(browser.element('#manual-payment-more').hidden).toBe(true);
   });
 
-  it('shows stopped CBE Bank actions and records an already made credit through the submitted payment', async () => {
+  it('shows only Approve and Reject for a stopped CBE Bank payment', async () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const payment = {
       candidateId,
@@ -1658,12 +1666,12 @@ describe('Owner manual payment review', () => {
       fetchOverride: (url, init) => {
         if (url === `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve`) {
           const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-          expect(body).toMatchObject({ decision: 'manually_credited', confirmed: true });
+          expect(body).toMatchObject({ decision: 'approve', confirmed: true });
           expect(init.headers).toMatchObject({ 'x-idempotency-key': body.requestId });
           return response(200, {
             resolution: {
               resolutionId: candidateId,
-              status: 'manually_credited',
+              status: 'approve',
             },
           });
         }
@@ -1675,15 +1683,8 @@ describe('Owner manual payment review', () => {
     await browser.signIn();
     expect(await browser.call('validCbeBankSubmittedPayment', payment)).toBe(true);
     const card = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', payment);
-    expect(JSON.stringify(card)).toContain('Manually credited');
-    expect(JSON.stringify(card)).toContain('Approve');
-    expect(JSON.stringify(card)).toContain('Reject');
-    await browser.call(
-      'resolveCbeBankStoppedPayment',
-      payment,
-      'manually_credited',
-      new FakeElement(),
-    );
+    expect(paymentActionLabels(card)).toEqual(['Approve', 'Reject']);
+    await browser.call('resolveCbeBankStoppedPayment', payment, 'approve', new FakeElement());
     expect(
       browser.fetchCalls.some(
         ({ url }) => url === `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve`,
@@ -1713,23 +1714,20 @@ describe('Owner manual payment review', () => {
     };
     expect(await browser.call('validCbeBankSubmittedPayment', stale)).toBe(true);
     const staleCard = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', stale);
-    expect(JSON.stringify(staleCard)).toContain('Approve');
-    expect(JSON.stringify(staleCard)).toContain('Manually credited');
-    expect(JSON.stringify(staleCard)).toContain('Reject');
+    expect(paymentActionLabels(staleCard)).toEqual(['Approve', 'Reject']);
     const previouslyNotified = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', {
       ...stale,
       status: 'rejected',
       completedAt: '2026-12-26T11:00:00Z',
     });
-    expect(JSON.stringify(previouslyNotified)).toContain('Manually credited');
+    expect(paymentActionLabels(previouslyNotified)).toEqual(['Approve', 'Reject']);
     const unverifiedCard = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', {
       ...stale,
       paymentAt: null,
       amountMinor: null,
       reviewReason: 'payment_not_found',
     });
-    expect(JSON.stringify(unverifiedCard)).not.toContain('Manually credited');
-    expect(JSON.stringify(unverifiedCard)).not.toContain('request-actions');
+    expect(paymentActionLabels(unverifiedCard)).toEqual([]);
   });
 
   const pending = {

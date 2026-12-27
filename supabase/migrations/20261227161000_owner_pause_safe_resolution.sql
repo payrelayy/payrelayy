@@ -328,6 +328,11 @@ begin
       v_candidate.provider_code,v_candidate.submitted_at,v_payment_at) then
     raise exception 'The submitted payment is not held for pause review.';
   end if;
+  if exists (select 1 from app.receiver_sms_settlement_lineages lineage
+      where lineage.candidate_id=p_candidate_id) then
+    return app.record_owner_stopped_credit(
+      p_actor_auth_user_id,p_candidate_id,p_player_already_credited);
+  end if;
   v_decision := app.decide_owner_manual_payment_case(
     p_actor_auth_user_id,p_candidate_id,'approve',null);
   v_completed := app.complete_owner_manual_payment_case(

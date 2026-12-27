@@ -85,9 +85,7 @@ $$;
 alter function app.owner_payment_has_pause_history(text,timestamptz,timestamptz)
   owner to postgres;
 revoke all on function app.owner_payment_has_pause_history(text,timestamptz,timestamptz)
-  from public, anon, authenticated, service_role;
-grant execute on function app.owner_payment_has_pause_history(text,timestamptz,timestamptz)
-  to fetanagent_owner_control;
+  from public, anon, authenticated, service_role, fetanagent_owner_control_runtime;
 
 create function app.enforce_owner_pause_payment_admission()
 returns trigger language plpgsql security definer
@@ -236,7 +234,7 @@ begin
         set status='held_review',last_reason='owner_pause',
           updated_at=pg_catalog.clock_timestamp()
         where lookup.candidate_id=v_bank_job.candidate_id
-          and lookup.status='verified';
+          and lookup.status in ('queued','retry_wait','verified');
     end loop;
   end if;
   return new;

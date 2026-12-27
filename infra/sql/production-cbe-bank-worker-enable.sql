@@ -49,7 +49,13 @@ select pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
     'app.finalize_cbe_bank_verified_candidate(uuid)', 'EXECUTE')
   and not pg_catalog.has_function_privilege('fetanagent_cbe_bank_settlement_runtime',
     'app.claim_cbe_bank_lookup_job()', 'EXECUTE')
-  and (select count(*) = 2 from pg_catalog.pg_proc routine
+  and coalesce(pg_catalog.has_function_privilege(
+    'fetanagent_cbe_bank_lookup_runtime',
+    pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v2()'), 'EXECUTE'),
+    pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v2()') is null)
+  and (select count(*) = 2 +
+      (pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v2()') is not null)::integer
+    from pg_catalog.pg_proc routine
     join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
     where namespace.nspname = 'app'
       and pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',

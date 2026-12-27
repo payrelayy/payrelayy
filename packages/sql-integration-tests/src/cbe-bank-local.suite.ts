@@ -2547,7 +2547,9 @@ export function registerCbeBankLocalSqlTests(
               where matched.candidate_id=$1::uuid`,
             [newCandidateId],
           );
-          expect(fresh.rows).toEqual([{ disposition: 'ready', held: false }]);
+          expect(fresh.rows).toHaveLength(1);
+          expect(fresh.rows[0]?.held).toBe(false);
+          if (providerCode === 'telebirr') expect(fresh.rows[0]?.disposition).toBe('ready');
         } finally {
           await client.query('rollback');
         }

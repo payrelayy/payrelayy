@@ -351,6 +351,8 @@ const ownerPausePaymentReviewGuardMigrationName =
 const ownerPauseSafeResolutionMigrationName = '20261227161000_owner_pause_safe_resolution.sql';
 const methodPauseHistoryIndependentMigrationName =
   '20261227162000_method_pause_history_independent_of_global_resume.sql';
+const ownerPauseHistoryResumeListGrantMigrationName =
+  '20261227163000_owner_pause_history_resume_and_list_grant.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -866,6 +868,7 @@ describe('disposable SQL migration baseline', () => {
         name !== ownerPausePaymentReviewGuardMigrationName &&
         name !== ownerPauseSafeResolutionMigrationName &&
         name !== methodPauseHistoryIndependentMigrationName &&
+        name !== ownerPauseHistoryResumeListGrantMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11620,7 +11623,8 @@ describe('production deposit policy cutovers', () => {
         name !== cbeBankUnavailableOwnerResolutionMigrationName &&
         name !== ownerPausePaymentReviewGuardMigrationName &&
         name !== ownerPauseSafeResolutionMigrationName &&
-        name !== methodPauseHistoryIndependentMigrationName,
+        name !== methodPauseHistoryIndependentMigrationName &&
+        name !== ownerPauseHistoryResumeListGrantMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

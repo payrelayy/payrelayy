@@ -97,6 +97,7 @@ export function registerCbeBankLocalSqlTests(
         '20261227160000_owner_pause_payment_review_guard.sql',
         '20261227161000_owner_pause_safe_resolution.sql',
         '20261227162000_method_pause_history_independent_of_global_resume.sql',
+        '20261227163000_owner_pause_history_resume_and_list_grant.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -2465,6 +2466,77 @@ export function registerCbeBankLocalSqlTests(
         );
         expect(result.rows).toEqual([{ held_during: true, held_after: false }]);
       } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('recognizes a method turned On by global resume and restores the Owner payment-list read', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const now = (
+          await client.query<{ at: Date }>('select clock_timestamp() as at')
+        ).rows[0]!.at.getTime();
+        const offAt = new Date(now - 90_000);
+        const resumeAt = new Date(now - 60_000);
+        const paidDuringOff = new Date(now - 75_000);
+        const paidAfterResume = new Date(now - 40_000);
+        const submittedAt = new Date(now - 30_000);
+        await client.query(
+          `insert into app.owner_provider_deposit_control_requests
+            (request_id,provider_code,requested_enabled,actor_admin_id,recorded_at)
+            values($1::uuid,'cbe_birr',false,$2::uuid,$3::timestamptz)`,
+          [randomUUID(), getOwnerAdminId(), offAt],
+        );
+        await client.query(
+          `insert into app.owner_deposit_availability_requests
+            (request_id,requested_enabled,actor_admin_id,recorded_at)
+            values($1::uuid,true,$2::uuid,$3::timestamptz)`,
+          [randomUUID(), getOwnerAdminId(), resumeAt],
+        );
+        await client.query(
+          `update app.owner_provider_deposit_controls
+            set enabled=true,changed_at=$1::timestamptz
+            where provider_code='cbe_birr'`,
+          [resumeAt],
+        );
+        const released = await client.query<{
+          held_during: boolean;
+          held_after: boolean;
+        }>(
+          `select
+             app.owner_payment_has_pause_history('cbe_birr',$1,$2) as held_during,
+             app.owner_payment_has_pause_history('cbe_birr',$1,$3) as held_after`,
+          [submittedAt, paidDuringOff, paidAfterResume],
+        );
+        expect(released.rows).toEqual([{ held_during: true, held_after: false }]);
+        await client.query(
+          `update app.owner_provider_deposit_controls
+            set enabled=false,changed_at=$1::timestamptz
+            where provider_code='cbe_birr'`,
+          [offAt],
+        );
+        const stillOff = await client.query<{ held: boolean }>(
+          `select app.owner_payment_has_pause_history('cbe_birr',$1,$2) as held`,
+          [submittedAt, paidAfterResume],
+        );
+        expect(stillOff.rows).toEqual([{ held: true }]);
+        const access = await client.query<{ allowed: boolean; public_allowed: boolean }>(
+          `select
+            has_function_privilege('fetanagent_owner_control_runtime',
+              'app.owner_payment_has_pause_history(text,timestamptz,timestamptz)','EXECUTE') as allowed,
+            has_function_privilege('authenticated',
+              'app.owner_payment_has_pause_history(text,timestamptz,timestamptz)','EXECUTE') as public_allowed`,
+        );
+        expect(access.rows).toEqual([{ allowed: true, public_allowed: false }]);
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        const runtimeRead = await client.query<{ held: boolean }>(
+          `select app.owner_payment_has_pause_history('cbe_birr',$1,$2) as held`,
+          [submittedAt, paidAfterResume],
+        );
+        expect(runtimeRead.rows).toEqual([{ held: true }]);
+      } finally {
+        await client.query('reset session authorization').catch(() => undefined);
         await client.query('rollback');
       }
     });

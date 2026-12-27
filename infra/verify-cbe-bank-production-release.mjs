@@ -17,6 +17,7 @@ const [
   stopSql,
   productionConfig,
   productionMain,
+  localWorker,
 ] = await Promise.all([
   read('infra/compose.production.yaml'),
   read('.github/workflows/production-runtime.yml'),
@@ -30,6 +31,7 @@ const [
   read('infra/sql/production-cbe-bank-route-stop.sql'),
   read('apps/cbe-bank-worker/src/production-config.ts'),
   read('apps/cbe-bank-worker/src/production-main.ts'),
+  read('apps/cbe-bank-worker/src/index.ts'),
 ]);
 
 const helperDigest = createHash('sha256').update(helper).digest('hex');
@@ -69,6 +71,13 @@ assert.match(productionConfig, /app\.claim_cbe_bank_lookup_job\(\)/u);
 assert.match(productionConfig, /app\.settle_next_cbe_bank_verified\(\)/u);
 assert.match(productionConfig, /pg_catalog\.has_function_privilege/u);
 assert.match(productionMain, /role !== 'lookup' && role !== 'settlement'/u);
+for (const worker of [productionConfig, localWorker]) {
+  assert.match(
+    worker,
+    /coalesce\(pg_catalog\.has_function_privilege\(current_user,\s*pg_catalog\.to_regprocedure\(\$3::text\),'EXECUTE'\),false\)::integer/u,
+  );
+  assert.doesNotMatch(worker, /\(pg_catalog\.to_regprocedure\(\$3::text\) is not null\)::integer/u);
+}
 
 assert.match(deployWorkflow, /for target in admin customer-web api bot cbe-bank-worker/u);
 assert.match(
@@ -90,13 +99,10 @@ assert.match(
 
 assert.match(enableSql, /when 'fetanagent_cbe_bank_lookup_runtime' then 4/u);
 assert.match(enableSql, /when 'fetanagent_cbe_bank_settlement_runtime' then 1/u);
+assert.match(enableSql, /count\(\*\) = 2 \+ coalesce\(pg_catalog\.has_function_privilege\(/u);
 assert.match(
   enableSql,
-  /count\(\*\) = 2 \+\s+\(pg_catalog\.to_regprocedure\('app\.claim_cbe_bank_lookup_job_v2\(\)'\) is not null\)::integer/u,
-);
-assert.match(
-  enableSql,
-  /coalesce\(pg_catalog\.has_function_privilege\(\s*'fetanagent_cbe_bank_lookup_runtime',\s*pg_catalog\.to_regprocedure\('app\.claim_cbe_bank_lookup_job_v2\(\)'\), 'EXECUTE'\)/u,
+  /pg_catalog\.to_regprocedure\('app\.claim_cbe_bank_lookup_job_v2\(\)'\), 'EXECUTE'\),\s*false\)::integer/u,
 );
 assert.match(
   enableSql,

@@ -3384,7 +3384,14 @@ export function buildOwnerControlApp(
     '/v1/owner/cbe-bank-submitted-payments/:candidateId/resolve',
     async (request, reply) => {
       try {
-        const body = exactObject(request.body, ['decision', 'requestId', 'confirmed']);
+        const body =
+          exactObject(request.body, ['decision', 'requestId', 'confirmed']) ??
+          exactObject(request.body, [
+            'decision',
+            'requestId',
+            'confirmed',
+            'playerAlreadyCredited',
+          ]);
         if (
           !body ||
           !UUID_V4_PATTERN.test(request.params.candidateId) ||
@@ -3405,6 +3412,19 @@ export function buildOwnerControlApp(
         )
           return reply.code(400).send({ error: 'invalid_request' });
         const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.manualPayments?.isPauseReview)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const pauseReview = await dependencies.runtime.manualPayments.isPauseReview(
+          actor,
+          'cbe_bank',
+          request.params.candidateId,
+        );
+        if (
+          pauseReview &&
+          (body.decision === 'approve' ||
+            (body.decision === 'manually_credited' && body.playerAlreadyCredited !== true))
+        )
+          return reply.code(400).send({ error: 'invalid_request' });
         if (!dependencies.runtime.manualPayments?.resolveCbeBankStoppedPayment)
           return reply.code(503).send({ error: 'owner_control_unavailable' });
         const resolution = await dependencies.runtime.manualPayments.resolveCbeBankStoppedPayment(
@@ -3431,14 +3451,24 @@ export function buildOwnerControlApp(
     '/v1/owner/cbe-bank-submitted-payments/:candidateId/resolve-unavailable',
     async (request, reply) => {
       try {
-        const body = exactObject(request.body, [
-          'decision',
-          'requestId',
-          'amountMinor',
-          'receiverAccountId',
-          'bankHistoryConfirmed',
-          'confirmed',
-        ]);
+        const body =
+          exactObject(request.body, [
+            'decision',
+            'requestId',
+            'amountMinor',
+            'receiverAccountId',
+            'bankHistoryConfirmed',
+            'confirmed',
+          ]) ??
+          exactObject(request.body, [
+            'decision',
+            'requestId',
+            'amountMinor',
+            'receiverAccountId',
+            'bankHistoryConfirmed',
+            'confirmed',
+            'playerAlreadyCredited',
+          ]);
         if (
           !body ||
           !UUID_V4_PATTERN.test(request.params.candidateId) ||
@@ -3470,6 +3500,15 @@ export function buildOwnerControlApp(
         )
           return reply.code(400).send({ error: 'invalid_request' });
         const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.manualPayments?.isPauseReview)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const pauseReview = await dependencies.runtime.manualPayments.isPauseReview(
+          actor,
+          'cbe_bank',
+          request.params.candidateId,
+        );
+        if (pauseReview && body.decision === 'approve' && body.playerAlreadyCredited !== true)
+          return reply.code(400).send({ error: 'invalid_request' });
         if (!dependencies.runtime.manualPayments?.resolveCbeBankUnavailablePayment)
           return reply.code(503).send({ error: 'owner_control_unavailable' });
         const resolution =
@@ -3595,13 +3634,22 @@ export function buildOwnerControlApp(
     '/v1/owner/submitted-payments/:candidateId/approve',
     async (request, reply) => {
       try {
-        const body = exactObject(request.body, [
-          'amountMinor',
-          'receiverAccountId',
-          'bankPaymentConfirmed',
-          'requestId',
-          'confirmed',
-        ]);
+        const body =
+          exactObject(request.body, [
+            'amountMinor',
+            'receiverAccountId',
+            'bankPaymentConfirmed',
+            'requestId',
+            'confirmed',
+          ]) ??
+          exactObject(request.body, [
+            'amountMinor',
+            'receiverAccountId',
+            'bankPaymentConfirmed',
+            'requestId',
+            'confirmed',
+            'playerAlreadyCredited',
+          ]);
         if (
           !body ||
           !UUID_V4_PATTERN.test(request.params.candidateId) ||
@@ -3625,17 +3673,31 @@ export function buildOwnerControlApp(
         )
           return reply.code(400).send({ error: 'invalid_request' });
         const actor = await ownerSubject(request.raw.rawHeaders);
-        if (!dependencies.runtime.manualPayments?.approveForImmediateCredit)
+        if (
+          !dependencies.runtime.manualPayments?.approveForImmediateCredit ||
+          !dependencies.runtime.manualPayments.recordPausedWalletCredit ||
+          !dependencies.runtime.manualPayments.isPauseReview
+        )
           return reply.code(503).send({ error: 'owner_control_unavailable' });
-        const approved = await dependencies.runtime.manualPayments.approveForImmediateCredit(
+        const pauseReview = await dependencies.runtime.manualPayments.isPauseReview(
           actor,
+          'wallet',
           request.params.candidateId,
-          {
-            amountMinor: body.amountMinor as string | null,
-            receiverAccountId: body.receiverAccountId as string | null,
-            bankPaymentConfirmed: body.bankPaymentConfirmed as boolean,
-          },
         );
+        if (pauseReview && body.playerAlreadyCredited !== true)
+          return reply.code(400).send({ error: 'invalid_request' });
+        const approval = pauseReview
+          ? dependencies.runtime.manualPayments.recordPausedWalletCredit.bind(
+              dependencies.runtime.manualPayments,
+            )
+          : dependencies.runtime.manualPayments.approveForImmediateCredit.bind(
+              dependencies.runtime.manualPayments,
+            );
+        const approved = await approval(actor, request.params.candidateId, {
+          amountMinor: body.amountMinor as string | null,
+          receiverAccountId: body.receiverAccountId as string | null,
+          bankPaymentConfirmed: body.bankPaymentConfirmed as boolean,
+        });
         return reply.header('Cache-Control', 'no-store').code(200).send({ approved });
       } catch (error) {
         if (error instanceof OwnerAuthenticationRejectedError)
@@ -3875,6 +3937,50 @@ export function buildOwnerControlApp(
         if (error instanceof OwnerManualPaymentConflictError)
           return reply.code(409).send({ error: 'payment_not_ready' });
         request.log.warn('Owner stopped-credit record is unavailable.');
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      }
+    },
+  );
+
+  app.post<{ Params: { candidateId: string } }>(
+    '/v1/owner/stopped-credits/:candidateId/reject',
+    async (request, reply) => {
+      try {
+        const body = exactObject(request.body, ['requestId', 'confirmedNoCredit']);
+        if (
+          !body ||
+          !UUID_V4_PATTERN.test(request.params.candidateId) ||
+          typeof body.requestId !== 'string' ||
+          !UUID_V4_PATTERN.test(body.requestId) ||
+          body.confirmedNoCredit !== true ||
+          Object.keys(request.query as object).length !== 0 ||
+          exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
+          !privatePilotMutationOrigins.has(
+            exactRawHeader(request.raw.rawHeaders, 'origin') ?? '',
+          ) ||
+          exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
+            'owner-manual-payment-v1' ||
+          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId
+        )
+          return reply.code(400).send({ error: 'invalid_request' });
+        const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.manualPayments?.rejectPausedStoppedWalletPayment)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const completed =
+          await dependencies.runtime.manualPayments.rejectPausedStoppedWalletPayment(
+            actor,
+            request.params.candidateId,
+            body.requestId,
+          );
+        return reply.header('Cache-Control', 'no-store').code(200).send({ completed });
+      } catch (error) {
+        if (error instanceof OwnerAuthenticationRejectedError)
+          return reply.code(403).send({ error: 'forbidden' });
+        if (error instanceof OwnerManualPaymentRejectedError)
+          return reply.code(400).send({ error: 'invalid_request' });
+        if (error instanceof OwnerManualPaymentConflictError)
+          return reply.code(409).send({ error: 'payment_not_ready' });
+        request.log.warn('Owner paused-payment rejection is unavailable.');
         return reply.code(503).send({ error: 'owner_control_unavailable' });
       }
     },

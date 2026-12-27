@@ -68,6 +68,7 @@ export interface OwnerSubmittedPayment {
   readonly canReject: boolean;
   readonly canRecordStoppedCredit: boolean;
   readonly canRecordFencedOutsideCredit: boolean;
+  readonly pauseReview: boolean;
 }
 
 export interface OwnerReceiverSmsInboxItem {
@@ -116,6 +117,7 @@ export interface OwnerCbeBankSubmittedPayment {
   readonly statusDetail: string;
   readonly reviewReason: string | null;
   readonly completedAt: string | null;
+  readonly pauseReview: boolean;
 }
 
 export interface OwnerCbeBankManualCredit {
@@ -473,7 +475,9 @@ export class PostgresOwnerManualPayments {
           reference_masked, submitted_at, player_id, payment_at,
           amount_minor::text as amount_minor, receiver_account_id,
           receiver_account_masked, receiver_ciphertext, receiver_fingerprint,
-          payment_status, status_detail, review_reason, completed_at
+          payment_status, status_detail, review_reason, completed_at,
+          app.owner_payment_has_pause_history(
+            'cbe_bank',submitted_at,payment_at) as pause_review
         from app.list_owner_cbe_bank_submitted_payments(
           $1::uuid,$2::text,$3::integer,$4::integer)`,
         [actor, status, limit, offset],
@@ -497,7 +501,8 @@ export class PostgresOwnerManualPayments {
             (typeof row.amount_minor !== 'string' ||
               !/^[1-9][0-9]*$/u.test(row.amount_minor) ||
               BigInt(row.amount_minor) > 1000000000000n)) ||
-          (status === 'pending' && row.completed_at !== null)
+          (status === 'pending' && row.completed_at !== null) ||
+          typeof row.pause_review !== 'boolean'
         )
           throw new OwnerManualPaymentUnavailableError();
         return {
@@ -538,6 +543,7 @@ export class PostgresOwnerManualPayments {
           statusDetail: row.status_detail,
           reviewReason: row.review_reason as string | null,
           completedAt: date(row.completed_at, true),
+          pauseReview: row.pause_review as boolean,
         };
       });
     } catch (error) {
@@ -569,6 +575,32 @@ export class PostgresOwnerManualPayments {
       const row = object(object(result.rows[0]).resolution);
       if (row.status !== decision) throw new OwnerManualPaymentUnavailableError();
       return { resolutionId: uuid(row.resolutionId)!, status: decision };
+    } catch (error) {
+      translate(error);
+    }
+  }
+
+  async isPauseReview(
+    actor: string,
+    providerCode: 'wallet' | 'telebirr' | 'cbe_birr' | 'cbe_bank',
+    candidateId: string,
+  ): Promise<boolean> {
+    if (
+      !UUID.test(actor) ||
+      !UUID.test(candidateId) ||
+      !['wallet', 'telebirr', 'cbe_birr', 'cbe_bank'].includes(providerCode)
+    )
+      throw new OwnerManualPaymentRejectedError();
+    try {
+      const result = await this.database.query(
+        `select app.owner_candidate_requires_pause_review(
+          $1::uuid,$2::text,$3::uuid) as pause_review`,
+        [actor, providerCode, candidateId],
+      );
+      if (result.rows.length !== 1) throw new OwnerManualPaymentUnavailableError();
+      const value = object(result.rows[0]).pause_review;
+      if (typeof value !== 'boolean') throw new OwnerManualPaymentUnavailableError();
+      return value;
     } catch (error) {
       translate(error);
     }
@@ -761,6 +793,8 @@ export class PostgresOwnerManualPayments {
                 receiver_account_masked, player_id, payment_status, status_detail,
                 owner_case_status, rejection_reason, decided_at, completed_at,
                 can_approve, can_reject,
+                app.owner_payment_has_pause_history(
+                  provider_code,submitted_at,payment_at) as pause_review,
                 -- This expensive eligibility check applies only to signed SMS
                 -- payments in execution review; do not run it for every card.
                 case when payment_status = 'pending'
@@ -802,6 +836,7 @@ export class PostgresOwnerManualPayments {
           typeof row.can_reject !== 'boolean' ||
           typeof row.can_record_stopped_credit !== 'boolean' ||
           typeof row.can_record_fenced_outside_credit !== 'boolean' ||
+          typeof row.pause_review !== 'boolean' ||
           (row.can_approve && (status !== 'pending' || !row.can_reject)) ||
           (row.can_record_stopped_credit &&
             (status !== 'pending' ||
@@ -874,6 +909,7 @@ export class PostgresOwnerManualPayments {
           canReject: row.can_reject,
           canRecordStoppedCredit: row.can_record_stopped_credit,
           canRecordFencedOutsideCredit: row.can_record_fenced_outside_credit,
+          pauseReview: row.pause_review,
         };
       });
       // The submitted-payment projection and the fenced eligibility function
@@ -966,6 +1002,69 @@ export class PostgresOwnerManualPayments {
       const row = object(object(result.rows[0]).approved);
       if (row.status !== 'manually_credited') throw new OwnerManualPaymentUnavailableError();
       return { caseId: uuid(row.caseId)!, status: 'manually_credited' };
+    } catch (error) {
+      translate(error);
+    }
+  }
+
+  async recordPausedWalletCredit(
+    actor: string,
+    candidateId: string,
+    request: {
+      readonly amountMinor: string | null;
+      readonly receiverAccountId: string | null;
+      readonly bankPaymentConfirmed: boolean;
+    },
+  ): Promise<{ readonly caseId: string; readonly status: 'manually_credited' }> {
+    if (
+      !UUID.test(actor) ||
+      !UUID.test(candidateId) ||
+      (request.amountMinor !== null &&
+        (!/^[1-9][0-9]*$/u.test(request.amountMinor) || BigInt(request.amountMinor) > 2500000n)) ||
+      (request.receiverAccountId !== null && !UUID.test(request.receiverAccountId)) ||
+      typeof request.bankPaymentConfirmed !== 'boolean'
+    )
+      throw new OwnerManualPaymentRejectedError();
+    try {
+      const result = await this.database.query(
+        `select app.record_owner_paused_wallet_credit(
+          $1::uuid,$2::uuid,$3::bigint,$4::uuid,$5::boolean,$6::boolean
+        ) as completed`,
+        [
+          actor,
+          candidateId,
+          request.amountMinor,
+          request.receiverAccountId,
+          request.bankPaymentConfirmed,
+          true,
+        ],
+      );
+      if (result.rows.length !== 1) throw new OwnerManualPaymentUnavailableError();
+      const row = object(object(result.rows[0]).completed);
+      if (row.status !== 'manually_credited') throw new OwnerManualPaymentUnavailableError();
+      return { caseId: uuid(row.caseId)!, status: 'manually_credited' };
+    } catch (error) {
+      translate(error);
+    }
+  }
+
+  async rejectPausedStoppedWalletPayment(
+    actor: string,
+    candidateId: string,
+    requestId: string,
+  ): Promise<{ readonly caseId: string; readonly status: 'rejected' }> {
+    if (!UUID.test(actor) || !UUID.test(candidateId) || !UUID.test(requestId))
+      throw new OwnerManualPaymentRejectedError();
+    try {
+      const result = await this.database.query(
+        `select app.reject_owner_paused_stopped_wallet_payment(
+          $1::uuid,$2::uuid,$3::uuid,$4::boolean) as completed`,
+        [actor, candidateId, requestId, true],
+      );
+      if (result.rows.length !== 1) throw new OwnerManualPaymentUnavailableError();
+      const row = object(object(result.rows[0]).completed);
+      if (row.status !== 'rejected') throw new OwnerManualPaymentUnavailableError();
+      return { caseId: uuid(row.caseId)!, status: 'rejected' };
     } catch (error) {
       translate(error);
     }

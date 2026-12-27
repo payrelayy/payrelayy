@@ -74,6 +74,9 @@ export interface OwnerControlPostgresRuntime {
             | 'approveForImmediateCredit'
             | 'recordStoppedCredit'
             | 'recordFencedOutsideCredit'
+            | 'isPauseReview'
+            | 'recordPausedWalletCredit'
+            | 'rejectPausedStoppedWalletPayment'
           >
         >)
     | undefined;
@@ -610,6 +613,9 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
         + coalesce(has_function_privilege(current_user,
             to_regprocedure('app.list_owner_cbe_bank_submitted_payments(uuid,text,integer,integer)')::oid,
             'execute'), false)::integer
+        + (to_regprocedure('app.owner_candidate_requires_pause_review(uuid,text,uuid)') is not null)::integer
+        + (to_regprocedure('app.reject_owner_paused_stopped_wallet_payment(uuid,uuid,uuid,boolean)') is not null)::integer
+        + (to_regprocedure('app.record_owner_paused_wallet_credit(uuid,uuid,bigint,uuid,boolean,boolean)') is not null)::integer
       from pg_proc procedure
       join pg_namespace namespace on namespace.oid = procedure.pronamespace
       where namespace.nspname = 'app'
@@ -687,6 +693,9 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
           ,coalesce(to_regprocedure('app.resolve_owner_cbe_bank_stopped_payment(uuid,uuid,uuid,text,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.resolve_owner_cbe_bank_submitted_payment(uuid,uuid,uuid,text,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.resolve_owner_cbe_bank_unavailable_payment(uuid,uuid,uuid,text,bigint,uuid,boolean,boolean)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.owner_candidate_requires_pause_review(uuid,text,uuid)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.reject_owner_paused_stopped_wallet_payment(uuid,uuid,uuid,boolean)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.record_owner_paused_wallet_credit(uuid,uuid,bigint,uuid,boolean,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.customer_receiver_display_name(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.set_owner_receiver_customer_display_name(uuid,uuid,uuid,text)')::oid, 0::oid)

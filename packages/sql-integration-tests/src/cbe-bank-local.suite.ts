@@ -94,6 +94,8 @@ export function registerCbeBankLocalSqlTests(
         '20261227120000_cbe_bank_isolated_owner_review_receiver_rotation.sql',
         '20261227130000_cbe_bank_confirmed_wrong_receiver.sql',
         '20261227143000_cbe_bank_unavailable_owner_resolution.sql',
+        '20261227160000_owner_pause_payment_review_guard.sql',
+        '20261227161000_owner_pause_safe_resolution.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -2363,5 +2365,387 @@ export function registerCbeBankLocalSqlTests(
         await client.query('rollback');
       }
     });
+
+    it('holds a queued CBE Bank submission when Owner turns the method Off and keeps it held after On', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const bankReceiver = await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false
+          where provider_code='cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled=true,
+          cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        const submitted = await candidate(client, getOwnerAdminId(), digest());
+        await client.query(
+          `select app.set_owner_provider_deposit_control(
+            $1::uuid,$2::uuid,'cbe_bank',false)`,
+          [getOwnerAuthUserId(), randomUUID()],
+        );
+        const held = await client.query<{ status: string; last_reason: string }>(
+          `select status,last_reason from app.cbe_bank_lookup_jobs
+            where candidate_id=$1::uuid`,
+          [submitted.candidate_id],
+        );
+        expect(held.rows).toEqual([{ status: 'held_review', last_reason: 'owner_pause' }]);
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true where provider_code='cbe_bank'`);
+        const history = await client.query<{ held: boolean }>(
+          `select app.owner_payment_has_pause_history(
+            'cbe_bank',candidate.submitted_at,null) as held
+            from app.cbe_bank_deposit_candidates candidate where id=$1::uuid`,
+          [submitted.candidate_id],
+        );
+        expect(history.rows[0]?.held).toBe(true);
+        const resolved = await client.query<{ result: { status: string } }>(
+          `select app.resolve_owner_cbe_bank_unavailable_payment(
+            $1::uuid,$2::uuid,$3::uuid,'approve',30000,$4::uuid,true,true) as result`,
+          [
+            getOwnerAuthUserId(),
+            submitted.candidate_id,
+            randomUUID(),
+            bankReceiver.receiver_revision_id,
+          ],
+        );
+        expect(resolved.rows[0]?.result.status).toBe('approve');
+        const outcome = await client.query<{ decision: string; claims: string }>(
+          `select resolution.decision,
+            (select count(*)::text from app.cbe_bank_settlement_lineages lineage
+              where lineage.candidate_id=resolution.candidate_id) as claims
+            from app.owner_cbe_bank_unavailable_resolutions resolution
+            where resolution.candidate_id=$1::uuid`,
+          [submitted.candidate_id],
+        );
+        expect(outcome.rows).toEqual([{ decision: 'approve', claims: '0' }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it.each([
+      ['telebirr', 'method'],
+      ['cbe_birr', 'global'],
+    ] as const)(
+      'holds a %s SMS paid during a recorded %s Off period after resumption',
+      async (providerCode, pauseKind) => {
+        const client = getClient();
+        await client.query('begin');
+        try {
+          await client.query(`update app.owner_deposit_availability set enabled=true
+            where singleton`);
+          await client.query(
+            `update app.owner_provider_deposit_controls
+            set enabled=true,receiver_rotation_pending=false
+            where provider_code=$1::text`,
+            [providerCode],
+          );
+          await client.query(`update app.receiver_sms_route_control set enabled=true,
+            cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+          await client.query(`update app.feature_switches set mode='live'
+            where feature_key in ('payment_verification','deposit_execution',
+              'cbe_birr_authoritative_verification')`);
+          if (providerCode === 'cbe_birr') {
+            await client.query(
+              `insert into app.receiver_accounts (
+                provider_id,version,account_holder_name,account_reference_ciphertext,
+                account_reference_masked,account_reference_fingerprint,
+                protection_profile_version,encryption_key_version,fingerprint_key_version,
+                rotation_request_id,rotation_reason
+              ) select provider.id,1,'Synthetic CBE Receiver',$1::text,
+                  '***7002',$2::text,1,1,1,$3::uuid,'initial_configuration'
+                from app.payment_providers provider where provider.code = 'cbe_birr'`,
+              [
+                `receiver-v1.cbe_birr.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(16)}`,
+                digest(),
+                randomUUID(),
+              ],
+            );
+          }
+          const now = (
+            await client.query<{ at: Date }>('select clock_timestamp() as at')
+          ).rows[0]!.at.getTime();
+          const offAt = new Date(now - 35_000);
+          const paidAt = new Date(now - 25_000);
+          const onAt = new Date(now - 15_000);
+          if (pauseKind === 'method') {
+            for (const [enabled, at] of [
+              [false, offAt],
+              [true, onAt],
+            ] as const)
+              await client.query(
+                `insert into app.owner_provider_deposit_control_requests
+                (request_id,provider_code,requested_enabled,actor_admin_id,recorded_at)
+                values($1::uuid,$2::text,$3::boolean,$4::uuid,$5::timestamptz)`,
+                [randomUUID(), providerCode, enabled, getOwnerAdminId(), at],
+              );
+          } else {
+            for (const [enabled, at] of [
+              [false, offAt],
+              [true, onAt],
+            ] as const)
+              await client.query(
+                `insert into app.owner_deposit_availability_requests
+                (request_id,requested_enabled,actor_admin_id,recorded_at)
+                values($1::uuid,$2::boolean,$3::uuid,$4::timestamptz)`,
+                [randomUUID(), enabled, getOwnerAdminId(), at],
+              );
+          }
+          const fingerprint = digest();
+          const candidateId = await fixtureCandidate(
+            client,
+            fingerprint,
+            new Date(now).toISOString(),
+            providerCode,
+          );
+          await fixturePaymentEvent(
+            client,
+            fingerprint,
+            paidAt.toISOString(),
+            providerCode,
+            12500,
+            new Date(now).toISOString(),
+          );
+          const matched = await client.query<{ disposition: string; held: boolean }>(
+            `select matched.disposition,
+              app.owner_payment_has_pause_history(
+                candidate.provider_code,candidate.submitted_at,sms.occurred_at) as held
+              from app.receiver_sms_payment_matches matched
+              join app.receiver_sms_deposit_candidates candidate
+                on candidate.id=matched.candidate_id
+              join app.receiver_sms_payment_events sms
+                on sms.id=matched.payment_event_id
+              where matched.candidate_id=$1::uuid`,
+            [candidateId],
+          );
+          expect(matched.rows).toEqual([{ disposition: 'held_review', held: true }]);
+          const newFingerprint = digest();
+          const newCandidateId = await fixtureCandidate(
+            client,
+            newFingerprint,
+            new Date(now).toISOString(),
+            providerCode,
+          );
+          await fixturePaymentEvent(
+            client,
+            newFingerprint,
+            new Date(now).toISOString(),
+            providerCode,
+            12500,
+            new Date(now).toISOString(),
+          );
+          const fresh = await client.query<{ disposition: string; held: boolean }>(
+            `select matched.disposition,
+              app.owner_payment_has_pause_history(
+                candidate.provider_code,candidate.submitted_at,sms.occurred_at) as held
+              from app.receiver_sms_payment_matches matched
+              join app.receiver_sms_deposit_candidates candidate
+                on candidate.id=matched.candidate_id
+              join app.receiver_sms_payment_events sms
+                on sms.id=matched.payment_event_id
+              where matched.candidate_id=$1::uuid`,
+            [newCandidateId],
+          );
+          expect(fresh.rows).toHaveLength(1);
+          expect(fresh.rows[0]?.held).toBe(false);
+          if (providerCode === 'telebirr') expect(fresh.rows[0]?.disposition).toBe('ready');
+        } finally {
+          await client.query('rollback');
+        }
+      },
+    );
+
+    it.each(['method', 'global'] as const)(
+      'cancels a zero-attempt bank credit on %s Off and permits only a stopped Owner decision',
+      async (pauseKind) => {
+        const client = getClient();
+        await client.query('begin');
+        try {
+          const bankReceiver = await receiver(client, getOwnerAuthUserId());
+          await client.query(`update app.owner_provider_deposit_controls
+            set enabled=true,receiver_rotation_pending=false
+            where provider_code='cbe_bank'`);
+          await client.query(`update app.cbe_bank_route_control set enabled=true,
+            cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+          await client.query(`update app.feature_switches set mode='live'
+            where feature_key in ('payment_verification','deposit_execution')`);
+          await persistentPolicyFixture(client, getOwnerAuthUserId());
+          const submitted = await candidate(client, getOwnerAdminId(), digest());
+          const lookup = (
+            await client.query<{ lease_token: string }>(
+              `select lease_token from app.claim_cbe_bank_lookup_job()`,
+            )
+          ).rows[0]!;
+          const occurred = (await client.query<{ at: Date }>(`select clock_timestamp() as at`))
+            .rows[0]!.at;
+          await client.query(
+            `select app.complete_cbe_bank_lookup_job($1::uuid,$2::uuid,'found',
+              $3::uuid,$4::integer,30000,$5::timestamptz,$6::text,null)`,
+            [
+              submitted.candidate_id,
+              lookup.lease_token,
+              bankReceiver.receiver_revision_id,
+              bankReceiver.revision,
+              occurred,
+              digest(),
+            ],
+          );
+          const settled = (
+            await client.query<{
+              deposit_intent_id: string;
+              execution_job_id: string;
+            }>(`select * from app.finalize_cbe_bank_verified_candidate($1::uuid)`, [
+              submitted.candidate_id,
+            ])
+          ).rows[0]!;
+          if (pauseKind === 'method')
+            await client.query(
+              `select app.set_owner_provider_deposit_control(
+                $1::uuid,$2::uuid,'cbe_bank',false)`,
+              [getOwnerAuthUserId(), randomUUID()],
+            );
+          else
+            await client.query(
+              `select app.set_owner_deposit_availability($1::uuid,$2::uuid,false)`,
+              [getOwnerAuthUserId(), randomUUID()],
+            );
+          const stopped = await client.query<{
+            job_status: string;
+            attempt_count: number;
+            intent_status: string;
+            review_status: string;
+          }>(
+            `select job.status as job_status,job.attempt_count,
+              intent.status as intent_status,review.status as review_status
+              from app.deposit_jobs job
+              join app.deposit_intents intent on intent.id=job.deposit_intent_id
+              join app.deposit_review_cases review
+                on review.deposit_intent_id=intent.id
+              where job.id=$1::uuid`,
+            [settled.execution_job_id],
+          );
+          expect(stopped.rows).toEqual([
+            {
+              job_status: 'cancelled',
+              attempt_count: 0,
+              intent_status: 'execution_review',
+              review_status: 'open',
+            },
+          ]);
+          const canResolve = await client.query<{ allowed: boolean }>(
+            `select app.owner_can_resolve_cbe_bank_stopped_payment(
+              $1::uuid,$2::uuid) as allowed`,
+            [getOwnerAuthUserId(), submitted.candidate_id],
+          );
+          expect(canResolve.rows[0]?.allowed).toBe(true);
+          const resolved = await client.query<{ resolution: { status: string } }>(
+            `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true) as resolution`,
+            [getOwnerAuthUserId(), submitted.candidate_id, randomUUID()],
+          );
+          expect(resolved.rows[0]?.resolution.status).toBe('manually_credited');
+          const attempts = await client.query<{ count: string }>(
+            `select count(*)::text as count from app.deposit_execution_attempts
+              where deposit_intent_id=$1::uuid`,
+            [settled.deposit_intent_id],
+          );
+          expect(attempts.rows[0]?.count).toBe('0');
+        } finally {
+          await client.query('rollback');
+        }
+      },
+    );
+
+    it.each(['approve', 'reject'] as const)(
+      '%s resolves a paused wallet job without executing another credit',
+      async (decision) => {
+        const client = getClient();
+        await client.query('begin');
+        try {
+          await persistentPolicyFixture(client, getOwnerAuthUserId());
+          await client.query(`update app.owner_deposit_availability set enabled=true
+          where singleton`);
+          await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false
+          where provider_code='telebirr'`);
+          await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+          await client.query(`update app.receiver_sms_route_control set enabled=true,
+          cutover_at=clock_timestamp()-interval '1 day' where singleton`);
+          const fingerprint = digest();
+          const submitted = await fixtureCandidate(
+            client,
+            fingerprint,
+            new Date().toISOString(),
+            'telebirr',
+          );
+          await client.query(
+            `update app.inbound_events inbound set processed_at=candidate.submitted_at
+            from app.receiver_sms_deposit_candidates candidate
+            where inbound.id=candidate.origin_inbound_event_id
+              and candidate.id=$1::uuid`,
+            [submitted],
+          );
+          await fixturePaymentEvent(client, fingerprint, new Date().toISOString());
+          const match = await client.query<{ outcome: string }>(
+            `select app.settle_next_receiver_sms_match() as outcome`,
+          );
+          expect(match.rows).toEqual([{ outcome: 'queued' }]);
+          const settled = await client.query<{ execution_job_id: string }>(
+            `select * from app.finalize_receiver_sms_match($1::uuid)`,
+            [submitted],
+          );
+          expect(settled.rows).toHaveLength(1);
+          await client.query(
+            `select app.set_owner_provider_deposit_control(
+            $1::uuid,$2::uuid,'telebirr',false)`,
+            [getOwnerAuthUserId(), randomUUID()],
+          );
+          const stopped = await client.query<{ status: string; attempt_count: number }>(
+            `select status,attempt_count from app.deposit_jobs where id=$1::uuid`,
+            [settled.rows[0]!.execution_job_id],
+          );
+          expect(stopped.rows).toEqual([{ status: 'cancelled', attempt_count: 0 }]);
+          await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true where provider_code='telebirr'`);
+          await client.query('set session authorization fetanagent_owner_control_runtime');
+          if (decision === 'approve') {
+            await client.query('savepoint no_prior_credit');
+            await expect(
+              client.query(
+                `select app.record_owner_paused_wallet_credit(
+                $1::uuid,$2::uuid,null,null,true,false)`,
+                [getOwnerAuthUserId(), submitted],
+              ),
+            ).rejects.toThrow();
+            await client.query('rollback to savepoint no_prior_credit');
+            const result = await client.query<{ decision: { status: string } }>(
+              `select app.record_owner_paused_wallet_credit(
+              $1::uuid,$2::uuid,null,null,true,true) as decision`,
+              [getOwnerAuthUserId(), submitted],
+            );
+            expect(result.rows[0]?.decision.status).toBe('manually_credited');
+          } else {
+            const result = await client.query<{ decision: { status: string } }>(
+              `select app.reject_owner_paused_stopped_wallet_payment(
+              $1::uuid,$2::uuid,$3::uuid,true) as decision`,
+              [getOwnerAuthUserId(), submitted, randomUUID()],
+            );
+            expect(result.rows[0]?.decision.status).toBe('rejected');
+          }
+          await client.query('reset session authorization');
+          const attempts = await client.query<{ total: string }>(
+            `select count(*)::text as total from app.deposit_execution_attempts
+            where deposit_job_id=$1::uuid`,
+            [settled.rows[0]!.execution_job_id],
+          );
+          expect(attempts.rows[0]?.total).toBe('0');
+        } finally {
+          await client.query('reset session authorization').catch(() => undefined);
+          await client.query('rollback');
+        }
+      },
+    );
   });
 }

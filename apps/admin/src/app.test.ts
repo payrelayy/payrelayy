@@ -1310,6 +1310,7 @@ describe('Owner-control HTTP boundary', () => {
             listSms: async () => [],
             decide: async () => ({ caseId: candidateId, status: 'rejected' as const }),
             complete: async () => ({ caseId: candidateId, status: 'manually_credited' as const }),
+            isPauseReview: async () => false,
             resolveCbeBankStoppedPayment: async (actor, candidate, request, value) => {
               calls.push([actor, candidate, request, value]);
               return { resolutionId: candidateId, status: value };
@@ -1393,6 +1394,7 @@ describe('Owner-control HTTP boundary', () => {
             listSms: async () => [],
             decide: async () => ({ caseId: candidateId, status: 'rejected' as const }),
             complete: async () => ({ caseId: candidateId, status: 'manually_credited' as const }),
+            isPauseReview: async () => false,
             resolveCbeBankUnavailablePayment: async (
               actor,
               candidate,
@@ -1466,6 +1468,114 @@ describe('Owner-control HTTP boundary', () => {
     },
   );
 
+  it('requires an earlier Player credit before recording a pause-held bank approval', async () => {
+    const candidateId = '22222222-2222-4222-8222-222222222222';
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    const decisions: string[] = [];
+    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+      fetch: verifiedAuthFetch(),
+      runtime: runtime({
+        manualPayments: {
+          listCases: async () => [],
+          listSms: async () => [],
+          decide: async () => ({ caseId: candidateId, status: 'rejected' as const }),
+          complete: async () => ({ caseId: candidateId, status: 'manually_credited' as const }),
+          isPauseReview: async () => true,
+          resolveCbeBankStoppedPayment: async (_actor, _candidate, _request, decision) => {
+            decisions.push(decision);
+            return { resolutionId: candidateId, status: decision };
+          },
+        },
+      }),
+    });
+    try {
+      const url = `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve`;
+      const headers = {
+        authorization: `Bearer ${bearer}`,
+        'content-type': 'application/json',
+        origin: 'http://127.0.0.1:3002',
+        'x-fetanagent-owner-csrf': 'owner-manual-payment-v1',
+        'x-idempotency-key': requestId,
+      };
+      const payload = { decision: 'manually_credited', requestId, confirmed: true };
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url,
+            headers,
+            payload: { ...payload, decision: 'approve' },
+          })
+        ).statusCode,
+      ).toBe(400);
+      expect((await app.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(400);
+      const accepted = await app.inject({
+        method: 'POST',
+        url,
+        headers,
+        payload: { ...payload, playerAlreadyCredited: true },
+      });
+      expect(accepted.statusCode).toBe(200);
+      expect(decisions).toEqual(['manually_credited']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('routes a pause-held wallet approval to the earlier-credit record only', async () => {
+    const candidateId = '22222222-2222-4222-8222-222222222222';
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    const calls: string[] = [];
+    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+      fetch: verifiedAuthFetch(),
+      runtime: runtime({
+        manualPayments: {
+          listCases: async () => [],
+          listSms: async () => [],
+          decide: async () => ({ caseId: candidateId, status: 'rejected' as const }),
+          complete: async () => ({ caseId: candidateId, status: 'manually_credited' as const }),
+          isPauseReview: async () => true,
+          approveForImmediateCredit: async () => {
+            calls.push('ordinary');
+            return { caseId: candidateId, status: 'manually_credited' as const };
+          },
+          recordPausedWalletCredit: async () => {
+            calls.push('earlier_credit');
+            return { caseId: candidateId, status: 'manually_credited' as const };
+          },
+        },
+      }),
+    });
+    try {
+      const url = `/v1/owner/submitted-payments/${candidateId}/approve`;
+      const headers = {
+        authorization: `Bearer ${bearer}`,
+        'content-type': 'application/json',
+        origin: 'http://127.0.0.1:3002',
+        'x-fetanagent-owner-csrf': 'owner-manual-payment-v1',
+        'x-idempotency-key': requestId,
+      };
+      const payload = {
+        amountMinor: null,
+        receiverAccountId: null,
+        bankPaymentConfirmed: false,
+        requestId,
+        confirmed: true,
+      };
+      expect((await app.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(400);
+      const accepted = await app.inject({
+        method: 'POST',
+        url,
+        headers,
+        payload: { ...payload, playerAlreadyCredited: true },
+      });
+      expect(accepted.statusCode).toBe(200);
+      expect(calls).toEqual(['earlier_credit']);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('protects the full-ID list and single-action manual approval', async () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const requestId = '77777777-7777-4777-8777-777777777777';
@@ -1478,6 +1588,11 @@ describe('Owner-control HTTP boundary', () => {
           listSms: async () => [],
           decide: async () => ({ caseId: candidateId, status: 'rejected' as const }),
           complete: async () => ({ caseId: candidateId, status: 'manually_credited' as const }),
+          isPauseReview: async () => false,
+          recordPausedWalletCredit: async () => ({
+            caseId: candidateId,
+            status: 'manually_credited' as const,
+          }),
           listSubmittedPayments: async (actor, status) => {
             calls.push(['list', actor, status]);
             return [];

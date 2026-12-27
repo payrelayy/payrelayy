@@ -355,6 +355,8 @@ const ownerPauseHistoryResumeListGrantMigrationName =
   '20261227163000_owner_pause_history_resume_and_list_grant.sql';
 const ownerSubmittedHistoryReviewGateMigrationName =
   '20261227170000_owner_submitted_history_review_gate.sql';
+const ownerApprovedPaymentsPageFirstMigrationName =
+  '20261227173000_owner_approved_payments_page_first.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -872,6 +874,7 @@ describe('disposable SQL migration baseline', () => {
         name !== methodPauseHistoryIndependentMigrationName &&
         name !== ownerPauseHistoryResumeListGrantMigrationName &&
         name !== ownerSubmittedHistoryReviewGateMigrationName &&
+        name !== ownerApprovedPaymentsPageFirstMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11628,7 +11631,8 @@ describe('production deposit policy cutovers', () => {
         name !== ownerPauseSafeResolutionMigrationName &&
         name !== methodPauseHistoryIndependentMigrationName &&
         name !== ownerPauseHistoryResumeListGrantMigrationName &&
-        name !== ownerSubmittedHistoryReviewGateMigrationName,
+        name !== ownerSubmittedHistoryReviewGateMigrationName &&
+        name !== ownerApprovedPaymentsPageFirstMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

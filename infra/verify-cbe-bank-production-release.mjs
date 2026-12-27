@@ -99,13 +99,10 @@ assert.match(
 
 assert.match(enableSql, /when 'fetanagent_cbe_bank_lookup_runtime' then 4/u);
 assert.match(enableSql, /when 'fetanagent_cbe_bank_settlement_runtime' then 1/u);
+assert.match(enableSql, /count\(\*\) = 2 \+ coalesce\(pg_catalog\.has_function_privilege\(/u);
 assert.match(
   enableSql,
-  /count\(\*\) = 2 \+\s+\(pg_catalog\.to_regprocedure\('app\.claim_cbe_bank_lookup_job_v2\(\)'\) is not null\)::integer/u,
-);
-assert.match(
-  enableSql,
-  /coalesce\(pg_catalog\.has_function_privilege\(\s*'fetanagent_cbe_bank_lookup_runtime',\s*pg_catalog\.to_regprocedure\('app\.claim_cbe_bank_lookup_job_v2\(\)'\), 'EXECUTE'\)/u,
+  /pg_catalog\.to_regprocedure\('app\.claim_cbe_bank_lookup_job_v2\(\)'\), 'EXECUTE'\),\s*false\)::integer/u,
 );
 assert.match(
   enableSql,

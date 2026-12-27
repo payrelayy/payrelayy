@@ -17,6 +17,7 @@ const [
   stopSql,
   productionConfig,
   productionMain,
+  localWorker,
 ] = await Promise.all([
   read('infra/compose.production.yaml'),
   read('.github/workflows/production-runtime.yml'),
@@ -30,6 +31,7 @@ const [
   read('infra/sql/production-cbe-bank-route-stop.sql'),
   read('apps/cbe-bank-worker/src/production-config.ts'),
   read('apps/cbe-bank-worker/src/production-main.ts'),
+  read('apps/cbe-bank-worker/src/index.ts'),
 ]);
 
 const helperDigest = createHash('sha256').update(helper).digest('hex');
@@ -69,6 +71,13 @@ assert.match(productionConfig, /app\.claim_cbe_bank_lookup_job\(\)/u);
 assert.match(productionConfig, /app\.settle_next_cbe_bank_verified\(\)/u);
 assert.match(productionConfig, /pg_catalog\.has_function_privilege/u);
 assert.match(productionMain, /role !== 'lookup' && role !== 'settlement'/u);
+for (const worker of [productionConfig, localWorker]) {
+  assert.match(
+    worker,
+    /coalesce\(pg_catalog\.has_function_privilege\(current_user,\s*pg_catalog\.to_regprocedure\(\$3::text\),'EXECUTE'\),false\)::integer/u,
+  );
+  assert.doesNotMatch(worker, /\(pg_catalog\.to_regprocedure\(\$3::text\) is not null\)::integer/u);
+}
 
 assert.match(deployWorkflow, /for target in admin customer-web api bot cbe-bank-worker/u);
 assert.match(

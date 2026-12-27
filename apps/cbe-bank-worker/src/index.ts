@@ -58,6 +58,7 @@ async function connect(role: keyof typeof ROLES): Promise<Client> {
             'app.complete_cbe_bank_lookup_job(uuid,uuid,text,uuid,integer,bigint,timestamptz,text,text)',
           ]
         : ['app.settle_next_cbe_bank_verified()'];
+    // The migration may be installed before this grant is enabled after cutover.
     const optionalV2Claim = role === 'lookup' ? 'app.claim_cbe_bank_lookup_job_v2()' : null;
     const result = await client.query<{ safe: boolean }>(
       `
@@ -71,13 +72,11 @@ async function connect(role: keyof typeof ROLES): Promise<Client> {
           where namespace.nspname = 'app' and
             pg_catalog.has_function_privilege(current_user,routine.oid,'EXECUTE')) =
             pg_catalog.array_length($2::text[],1) +
-            (pg_catalog.to_regprocedure($3::text) is not null)::integer
+            coalesce(pg_catalog.has_function_privilege(current_user,
+              pg_catalog.to_regprocedure($3::text),'EXECUTE'),false)::integer
         and not exists (select 1 from pg_catalog.unnest($2::text[]) name
           where not pg_catalog.has_function_privilege(current_user,
-            pg_catalog.to_regprocedure(name),'EXECUTE'))
-        and ($3::text is null or pg_catalog.to_regprocedure($3::text) is null
-          or pg_catalog.has_function_privilege(current_user,
-            pg_catalog.to_regprocedure($3::text),'EXECUTE')) as safe`,
+            pg_catalog.to_regprocedure(name),'EXECUTE')) as safe`,
       [ROLES[role], functionNames, optionalV2Claim],
     );
     if (result.rows.length !== 1 || result.rows[0]?.safe !== true)

@@ -2460,11 +2460,7 @@ export function registerCbeBankLocalSqlTests(
           `select
             app.owner_payment_has_pause_history('telebirr',$1,$2) as held_during,
             app.owner_payment_has_pause_history('telebirr',$1,$3) as held_after`,
-          [
-            new Date(now),
-            new Date(now - 40_000),
-            new Date(now - 20_000),
-          ],
+          [new Date(now), new Date(now - 40_000), new Date(now - 20_000)],
         );
         expect(result.rows).toEqual([{ held_during: true, held_after: false }]);
       } finally {

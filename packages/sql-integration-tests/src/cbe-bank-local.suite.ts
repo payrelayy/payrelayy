@@ -2444,6 +2444,7 @@ export function registerCbeBankLocalSqlTests(
       const client = getClient();
       await client.query('begin');
       try {
+        await receiver(client, getOwnerAuthUserId());
         await client.query(`update app.owner_deposit_availability set enabled=true
           where singleton`);
         await client.query(`update app.owner_provider_deposit_controls
@@ -2630,6 +2631,7 @@ export function registerCbeBankLocalSqlTests(
       const client = getClient();
       await client.query('begin');
       try {
+        await receiver(client, getOwnerAuthUserId());
         const now = (
           await client.query<{ at: Date }>('select clock_timestamp() as at')
         ).rows[0]!.at.getTime();
@@ -2659,6 +2661,7 @@ export function registerCbeBankLocalSqlTests(
       const client = getClient();
       await client.query('begin');
       try {
+        await receiver(client, getOwnerAuthUserId());
         await client.query(`update app.owner_deposit_availability
           set enabled=false where singleton`);
         await client.query(`update app.owner_provider_deposit_controls
@@ -2745,6 +2748,7 @@ export function registerCbeBankLocalSqlTests(
       const client = getClient();
       await client.query('begin');
       try {
+        await receiver(client, getOwnerAuthUserId());
         await client.query(`update app.owner_deposit_availability
           set enabled=false where singleton`);
         await client.query(`update app.owner_provider_deposit_controls

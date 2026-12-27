@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 
 import type { ApiConfig } from '@fetanagent/config/api';
+import { lookupCbeBankV2Receipt, parseCbeBankV2Url } from '@fetanagent/cbe-bank-receipt';
 import {
   isTelegramDepositProofToken,
   projectCustomerDepositStatus,
@@ -126,6 +127,11 @@ const PREPARE_CBE_BANK_DESTINATION_SQL = `
 const GET_SAVED_PLAYER_SELECTION_SQL = `
   select selected_player_id
   from app.get_telegram_saved_player_selection($1::uuid)
+`;
+const CBE_BANK_V2_INTAKE_READY_SQL = `
+  select coalesce(pg_catalog.has_function_privilege(current_user,
+    pg_catalog.to_regprocedure('app.capture_telegram_cbe_bank_v2_candidate(uuid,text,text,text,text,smallint,smallint,text,text,text)'),
+    'EXECUTE'),false) as ready
 `;
 const SAVE_PLAYER_SELECTION_SQL = `
   select selected_player_id, request_replayed
@@ -1398,6 +1404,59 @@ async function handleSavedCbeBankProof(
   );
 }
 
+async function handleCbeBankV2Proof(
+  database: TelegramPlayerActionDatabase,
+  originInboundEventId: string,
+  action: Extract<TelegramPrivateActionEnvelope, { readonly kind: 'cbe_bank_v2_proof_command' }>,
+  config: EnabledPlayerActionConfig,
+): Promise<TelegramPrivateActionResult> {
+  if (
+    !config.telegramPlayerActionRuntime.cbeBankCandidateEnabled ||
+    !config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled ||
+    config.financialActionsMode !== 'live'
+  )
+    return { version: 1, outcome: 'deposit_unavailable' };
+  const playerId =
+    action.playerId ?? (await getSavedPlayerSelection(database, originInboundEventId));
+  if (playerId === null) return { version: 1, outcome: 'player_selection_missing' };
+  const readiness = (await database.query(CBE_BANK_V2_INTAKE_READY_SQL, [])).rows;
+  if (
+    readiness.length !== 1 ||
+    !readiness[0] ||
+    typeof readiness[0] !== 'object' ||
+    Object.keys(readiness[0]).join() !== 'ready' ||
+    typeof (readiness[0] as { ready?: unknown }).ready !== 'boolean'
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  if (!(readiness[0] as { ready: boolean }).ready)
+    return { version: 1, outcome: 'cbe_bank_v2_reference_needed' };
+  const token = parseCbeBankV2Url(action.receiptUrl);
+  if (!token) return { version: 1, outcome: 'cbe_bank_v2_invalid_receipt' };
+  const lookup = await lookupCbeBankV2Receipt(action.receiptUrl, {
+    ...(action.claimedReference ? { expectedReference: action.claimedReference } : {}),
+    timeoutMs: 3_000,
+  });
+  if (lookup.kind === 'invalid') return { version: 1, outcome: 'cbe_bank_v2_invalid_receipt' };
+  if (lookup.kind === 'review' && lookup.reason === 'conflicting_facts')
+    return { version: 1, outcome: 'cbe_bank_v2_reference_conflict' };
+  if (lookup.kind === 'review' && lookup.reason === 'bank_status')
+    return { version: 1, outcome: 'cbe_bank_v2_not_completed' };
+  if (lookup.kind !== 'found') return { version: 1, outcome: 'cbe_bank_v2_reference_needed' };
+  return captureTelegramCbeBankCandidate(
+    database,
+    originInboundEventId,
+    {
+      ...action,
+      kind: 'deposit_proof_command',
+      providerCode: 'cbe_bank',
+      playerId,
+      transactionReference: lookup.facts.reference,
+    },
+    config,
+    token,
+  );
+}
+
 async function handleCallback(
   database: TelegramPlayerActionDatabase,
   originInboundEventId: string,
@@ -2164,6 +2223,8 @@ export function createPostgresTelegramPlayerActionRuntime(
             return await handleSavedReceiverSmsProof(pool, inboundEventId, action, config);
           case 'saved_cbe_bank_proof_command':
             return await handleSavedCbeBankProof(pool, inboundEventId, action, config);
+          case 'cbe_bank_v2_proof_command':
+            return await handleCbeBankV2Proof(pool, inboundEventId, action, config);
           case 'player_registration_callback':
             return await handleCallback(pool, inboundEventId, action, config);
           case 'player_id_text':

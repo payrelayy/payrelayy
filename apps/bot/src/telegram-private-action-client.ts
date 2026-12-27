@@ -560,6 +560,15 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
     return value as unknown as TelegramPrivateActionResult;
   }
   if (
+    (value.outcome === 'cbe_bank_v2_reference_needed' ||
+      value.outcome === 'cbe_bank_v2_invalid_receipt' ||
+      value.outcome === 'cbe_bank_v2_reference_conflict' ||
+      value.outcome === 'cbe_bank_v2_not_completed') &&
+    keys.length === 2
+  ) {
+    return value as unknown as TelegramPrivateActionResult;
+  }
+  if (
     value.outcome === 'telebirr_routine_candidate_already_used' &&
     keys.length === 6 &&
     value.providerCode === 'telebirr' &&
@@ -674,7 +683,11 @@ export async function deliverTelegramPrivateAction(
         },
         body: rawBody,
         signal: AbortSignal.timeout(
-          action.kind === 'receiver_sms_screenshot_reference_probe' ? 1_500 : 5_000,
+          action.kind === 'receiver_sms_screenshot_reference_probe'
+            ? 1_500
+            : action.kind === 'cbe_bank_v2_proof_command'
+              ? 12_000
+              : 5_000,
         ),
       },
     );

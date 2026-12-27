@@ -28,6 +28,7 @@ const fixedNow = new Date('2026-08-09T12:00:00.000Z');
 const fixedTimestamp = Math.floor(fixedNow.getTime() / 1000).toString();
 const fixedNonce = 'n'.repeat(32);
 const callbackData = 'prc1.AAAAAAAAAAAAAAAAAAAAAA._____________________w';
+const v2ReceiptUrl = 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst';
 const referenceKeyProfile = JSON.stringify({
   encryptionKeyFingerprint: `sha256:${createHash('sha256')
     .update(Buffer.from('e'.repeat(64), 'hex'))
@@ -36,6 +37,44 @@ const referenceKeyProfile = JSON.stringify({
     .update(Buffer.from('f'.repeat(64), 'hex'))
     .digest('hex')}`,
   version: 1,
+});
+
+describe('CBE Bank v2 receipt action', () => {
+  it('accepts only the exact official URL and bounded optional Player and FT', () => {
+    const action = {
+      version: 1,
+      kind: 'cbe_bank_v2_proof_command',
+      updateId: '123456',
+      telegramUserId: '28379330',
+      privateChatId: '28379330',
+      preferredLocale: 'en',
+      receiptUrl: v2ReceiptUrl,
+    } as const;
+    for (const valid of [
+      action,
+      { ...action, playerId: 'PLAYER-DEMO-42' },
+      {
+        ...action,
+        claimedReference: 'FT26001ABCDE',
+      },
+    ]) {
+      expect(parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(valid)))).toEqual(valid);
+    }
+    for (const invalid of [
+      { ...action, receiptUrl: 'http://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst' },
+      { ...action, receiptUrl: 'https://mbreciept.cbe.com.et.evil/v2-abcdefghijklmnopqrst' },
+      { ...action, receiptUrl: `${v2ReceiptUrl}?next=https://example.com` },
+      { ...action, receiptUrl: `${v2ReceiptUrl}#fragment` },
+      { ...action, receiptUrl: 'https://mbreciept.cbe.com.et/v2-short' },
+      { ...action, playerId: '' },
+      { ...action, claimedReference: 'ft26001abcde' },
+      { ...action, amountMinor: '20000' },
+    ]) {
+      expect(
+        parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(invalid))),
+      ).toBeUndefined();
+    }
+  });
 });
 
 describe('bot-only deposit outcome actions', () => {

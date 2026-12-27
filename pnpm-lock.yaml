@@ -57,6 +57,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@fetanagent/cbe-bank-receipt':
+        specifier: workspace:*
+        version: link:../../packages/cbe-bank-receipt
       '@fetanagent/config':
         specifier: workspace:*
         version: link:../../packages/config

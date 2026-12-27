@@ -356,6 +356,9 @@ describe('Telegram Player-ID flow presentation', () => {
     if (combined.kind !== 'prompt') return;
     expect(combined.text).toContain('TeleBirr\nName: Bizuayehu Alemayehu Asefa');
     expect(combined.text).toContain('CBE Bank\nName: Bizuayehu Alemayehu\nNumber: 1000000006789');
+    expect(combined.text).toContain(
+      'For CBE Bank, you can send the official v2 receipt link or the full CBE SMS.',
+    );
     expect(
       isTelegramCombinedPaymentPromptReply({ from: { is_bot: true }, text: combined.text }),
     ).toBe(true);
@@ -370,8 +373,18 @@ describe('Telegram Player-ID flow presentation', () => {
     expect(bankOnly.kind).toBe('prompt');
     if (bankOnly.kind !== 'prompt') return;
     expect(bankOnly.text).toContain('CBE Bank\nName: Bizuayehu Alemayehu\n');
+    expect(bankOnly.text).toContain('official v2 receipt link or the full CBE SMS');
     expect(
       isTelegramCombinedPaymentPromptReply({ from: { is_bot: true }, text: bankOnly.text }),
+    ).toBe(true);
+    expect(
+      isTelegramCombinedPaymentPromptReply({
+        from: { is_bot: true },
+        text: bankOnly.text.replace(
+          '\nFor CBE Bank, you can send the official v2 receipt link or the full CBE SMS.',
+          '',
+        ),
+      }),
     ).toBe(true);
 
     const earlierCard = buildTelegramCombinedPaymentPrompt({
@@ -588,6 +601,51 @@ describe('Telegram Player-ID flow presentation', () => {
     ).toEqual(
       depositMenu('❌ This payment reference has already been used. It can’t be submitted again.'),
     );
+  });
+
+  it('asks for FT on an unreadable v2 source without calling the payment invalid', () => {
+    const result = presentTelegramPlayerIdFlowResult({
+      version: 1,
+      outcome: 'cbe_bank_v2_reference_needed',
+    });
+    expect(result).toMatchObject({
+      kind: 'menu',
+      menu: { text: expect.stringContaining('send its 12-character transaction ID beginning FT') },
+    });
+    expect(JSON.stringify(result)).not.toMatch(/invalid|not credited/iu);
+  });
+
+  it('rejects only a conclusively invalid v2 receipt result', () => {
+    expect(
+      presentTelegramPlayerIdFlowResult({ version: 1, outcome: 'cbe_bank_v2_invalid_receipt' }),
+    ).toMatchObject({
+      kind: 'menu',
+      menu: { text: expect.stringContaining('Deposit not credited') },
+    });
+  });
+
+  it('asks for a matching FT when the official v2 receipt disagrees with a typed FT', () => {
+    const result = presentTelegramPlayerIdFlowResult({
+      version: 1,
+      outcome: 'cbe_bank_v2_reference_conflict',
+    });
+    expect(result).toMatchObject({
+      kind: 'menu',
+      menu: { text: expect.stringContaining('FT you sent does not match') },
+    });
+    expect(JSON.stringify(result)).not.toMatch(/invalid|not credited|approved/iu);
+  });
+
+  it('does not call a readable non-completed v2 receipt invalid or approved', () => {
+    const result = presentTelegramPlayerIdFlowResult({
+      version: 1,
+      outcome: 'cbe_bank_v2_not_completed',
+    });
+    expect(result).toMatchObject({
+      kind: 'menu',
+      menu: { text: expect.stringContaining('not marked completed yet') },
+    });
+    expect(JSON.stringify(result)).not.toMatch(/invalid|not credited|approved/iu);
   });
 
   it('immediately explains a same-customer completed duplicate without exposing the reference', () => {

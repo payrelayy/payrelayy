@@ -2,6 +2,8 @@ import { createCipheriv, createHmac, randomBytes } from 'node:crypto';
 import { createDecipheriv, timingSafeEqual } from 'node:crypto';
 import { types as nodeUtilTypes } from 'node:util';
 
+export * from './cbe-bank-v2-token.js';
+
 const REFERENCE_PATTERN = /^[A-Za-z0-9._-]+$/u;
 const DIRECT_PROOF_REFERENCE_PATTERN = /^[A-Za-z0-9]+$/u;
 const SECRET_PATTERN = /^[0-9a-f]{64}$/u;

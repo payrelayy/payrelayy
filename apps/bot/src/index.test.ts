@@ -519,6 +519,97 @@ describe('Telegram admission, private action, and ingress composition', () => {
     ]);
   });
 
+  it('routes a queued v2 screenshot URL with its selected Player without converting it to an FT action', async () => {
+    await loadComposition(false, true, false, false, true, true, true);
+    runtime.mediaResult = {
+      kind: 'text',
+      text: 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+    };
+    runtime.captureSentMessages = true;
+    await runtime.startOptions!.onStart({ username: 'FetanAgentBot' });
+    await runtime.mediaWorkerProcess!({
+      version: 1,
+      outcome: 'deposit_media_delivery',
+      updateId: '123456',
+      leaseToken: 'e1287f1c-6b9d-41a6-9c21-d05486131def',
+      privateChatId: '123456789',
+      fileId: 'photo-id',
+      fileKind: 'photo',
+      fileSize: 100,
+      caption: null,
+      selectedPlayerId: 'PLAYER-DEMO-42',
+    });
+    expect(runtime.actionDeliveries).toContainEqual(
+      expect.objectContaining({
+        kind: 'cbe_bank_v2_proof_command',
+        receiptUrl: 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+        playerId: 'PLAYER-DEMO-42',
+      }),
+    );
+  });
+
+  it('uses a strict v2 caption when immediate photo reading is unreadable', async () => {
+    await loadComposition(false, true, false, false, true, false, true);
+    runtime.mediaResult = { kind: 'unreadable' };
+    const context = messageContext('');
+    await runtime.messageHandler!({
+      ...context,
+      message: {
+        photo: [{ file_id: 'photo-id', file_size: 100 }],
+        caption: 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+      },
+    });
+    expect(runtime.actionDeliveries).toContainEqual(
+      expect.objectContaining({
+        kind: 'cbe_bank_v2_proof_command',
+        receiptUrl: 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+      }),
+    );
+  });
+
+  it('uses a strict v2 caption when queued photo reading is unreadable', async () => {
+    await loadComposition(false, true, false, false, true, true, true);
+    runtime.mediaResult = { kind: 'unreadable' };
+    runtime.captureSentMessages = true;
+    await runtime.startOptions!.onStart({ username: 'FetanAgentBot' });
+    await runtime.mediaWorkerProcess!({
+      version: 1,
+      outcome: 'deposit_media_delivery',
+      updateId: '123456',
+      leaseToken: 'e1287f1c-6b9d-41a6-9c21-d05486131def',
+      privateChatId: '123456789',
+      fileId: 'photo-id',
+      fileKind: 'photo',
+      fileSize: 100,
+      caption: 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+      selectedPlayerId: 'PLAYER-DEMO-42',
+    });
+    expect(runtime.actionDeliveries).toContainEqual(
+      expect.objectContaining({
+        kind: 'cbe_bank_v2_proof_command',
+        receiptUrl: 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+        playerId: 'PLAYER-DEMO-42',
+      }),
+    );
+    expect(runtime.sentMessages.map((sent) => sent.text)).not.toContain(
+      'I couldn’t read that receipt. Try again or type the reference.',
+    );
+  });
+
+  it('does not use a malformed v2 caption when photo reading is unreadable', async () => {
+    await loadComposition(false, true, false, false, true, false, true);
+    runtime.mediaResult = { kind: 'unreadable' };
+    const context = messageContext('');
+    await runtime.messageHandler!({
+      ...context,
+      message: {
+        photo: [{ file_id: 'photo-id', file_size: 100 }],
+        caption: 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst?next=unsafe',
+      },
+    });
+    expect(runtime.actionDeliveries).toEqual([]);
+  });
+
   it('uses the deposit unavailable reply when a typed Bank FT cannot be accepted', async () => {
     await loadComposition(false, true, false, false, true, false, true);
     runtime.actionError = true;

@@ -3,7 +3,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { loadApiConfig } from '@fetanagent/config/api';
 import type { TelegramPrivateActionEnvelope } from '@fetanagent/contracts';
 import { protectReceiverAccountReference } from '@fetanagent/deposit-reference-protection';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createPostgresTelegramPlayerActionRuntime,
@@ -78,6 +78,224 @@ const rootAction: TelegramPrivateActionEnvelope = {
   privateChatId: '20',
   preferredLocale: 'en',
 };
+
+describe('CBE Bank v2 bank-source intake', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const receiptUrl = 'https://mbreciept.cbe.com.et/v2-AbCdEfGhIjKlMnOp';
+  const reference = 'FT26361ABCDE';
+  const config = {
+    ...actionConfig,
+    financialActionsMode: 'live' as const,
+    telegramPlayerActionRuntime: {
+      ...enabledActionRuntime,
+      deploymentTarget: 'production' as const,
+      cbeBankCandidateEnabled: true,
+      receiverSmsCandidateProductionEnabled: true,
+    },
+  };
+
+  function response(referenceNo = reference, status = 'COMPLETED'): Response {
+    return new Response(
+      JSON.stringify({
+        company: { vatReceiptNo: 'FT26361ZZZZZ' },
+        payment: {
+          referenceNo,
+          receiver: 'Example Receiver',
+          receiverAccount: '1****8468',
+          dateTime: 'Dec 27, 2026, 6:04 PM',
+          amount: '200.00 ETB',
+          status,
+        },
+      }),
+      { headers: { 'content-type': 'application/json' } },
+    );
+  }
+
+  it('resolves the bank FT and stores the FT plus v2 token only in protected form', async () => {
+    const fetchReceipt = vi.fn(async () => response());
+    vi.stubGlobal('fetch', fetchReceipt);
+    const calls: Array<{ query: string; values: readonly unknown[] }> = [];
+    const database: TelegramPlayerActionDatabase = {
+      async query(query, values) {
+        calls.push({ query, values });
+        if (query.includes('record_public_telegram_action_inbound_event'))
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date(),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        if (query.includes('as ready')) return { rows: [{ ready: true }] };
+        if (query.includes('capture_telegram_cbe_bank_v2_candidate'))
+          return {
+            rows: [
+              {
+                candidate_id: '22222222-2222-4222-8222-222222222222',
+                proof_status: 'pending_lookup',
+                submitted_at: new Date(),
+                request_replayed: false,
+                duplicate_state: 'none',
+              },
+            ],
+          };
+        throw new Error('unexpected statement');
+      },
+      async end() {},
+    };
+    const action: TelegramPrivateActionEnvelope = {
+      ...rootAction,
+      kind: 'cbe_bank_v2_proof_command',
+      receiptUrl,
+      playerId: 'PLAYER-DEMO-42',
+    };
+    await expect(
+      createPostgresTelegramPlayerActionRuntime(config, database).handle(
+        action,
+        Buffer.from(JSON.stringify(action)),
+      ),
+    ).resolves.toMatchObject({ outcome: 'cbe_bank_candidate_received' });
+    expect(fetchReceipt).toHaveBeenCalledWith(
+      'https://mbreciept.cbe.com.et/api/receipt/v2-AbCdEfGhIjKlMnOp',
+      expect.any(Object),
+    );
+    expect(calls[2]?.values).toHaveLength(10);
+    expect(JSON.stringify(calls)).not.toContain(reference);
+    expect(JSON.stringify(calls)).not.toContain('v2-AbCdEfGhIjKlMnOp');
+  });
+
+  it.each([
+    {
+      description: 'asks to correct a conflicting FT',
+      bankStatus: 'COMPLETED',
+      claimedReference: 'FT26361XXXXX',
+      outcome: 'cbe_bank_v2_reference_conflict',
+    },
+    {
+      description: 'reports a readable non-completed bank receipt',
+      bankStatus: 'PENDING',
+      claimedReference: undefined,
+      outcome: 'cbe_bank_v2_not_completed',
+    },
+  ])('$description before candidate intake', async ({ bankStatus, claimedReference, outcome }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => response(reference, bankStatus)),
+    );
+    const calls: string[] = [];
+    const database: TelegramPlayerActionDatabase = {
+      async query(query) {
+        calls.push(query);
+        if (query.includes('record_public_telegram_action_inbound_event'))
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date(),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        if (query.includes('capture_telegram_cbe_bank_v2_candidate'))
+          return { rows: [{ ready: true }] };
+        throw new Error('unexpected statement');
+      },
+      async end() {},
+    };
+    const action: TelegramPrivateActionEnvelope = {
+      ...rootAction,
+      kind: 'cbe_bank_v2_proof_command',
+      receiptUrl,
+      playerId: 'PLAYER-DEMO-42',
+      ...(claimedReference ? { claimedReference } : {}),
+    };
+    await expect(
+      createPostgresTelegramPlayerActionRuntime(config, database).handle(
+        action,
+        Buffer.from(JSON.stringify(action)),
+      ),
+    ).resolves.toEqual({ version: 1, outcome });
+    expect(calls).toHaveLength(2);
+  });
+
+  it.each([404, 502])('asks for the FT when the bank v2 endpoint returns %i', async (status) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status })),
+    );
+    const calls: string[] = [];
+    const database: TelegramPlayerActionDatabase = {
+      async query(query) {
+        calls.push(query);
+        if (query.includes('record_public_telegram_action_inbound_event'))
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date(),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        if (query.includes('capture_telegram_cbe_bank_v2_candidate'))
+          return { rows: [{ ready: true }] };
+        throw new Error('unexpected statement');
+      },
+      async end() {},
+    };
+    const action: TelegramPrivateActionEnvelope = {
+      ...rootAction,
+      kind: 'cbe_bank_v2_proof_command',
+      receiptUrl,
+      playerId: 'PLAYER-DEMO-42',
+    };
+    await expect(
+      createPostgresTelegramPlayerActionRuntime(config, database).handle(
+        action,
+        Buffer.from(JSON.stringify(action)),
+      ),
+    ).resolves.toEqual({ version: 1, outcome: 'cbe_bank_v2_reference_needed' });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('asks for the FT before the v2 database grant is installed', async () => {
+    const fetchReceipt = vi.fn(async () => response());
+    vi.stubGlobal('fetch', fetchReceipt);
+    const database: TelegramPlayerActionDatabase = {
+      async query(query) {
+        if (query.includes('record_public_telegram_action_inbound_event'))
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date(),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        if (query.includes('as ready')) return { rows: [{ ready: false }] };
+        throw new Error('unexpected statement');
+      },
+      async end() {},
+    };
+    const action: TelegramPrivateActionEnvelope = {
+      ...rootAction,
+      kind: 'cbe_bank_v2_proof_command',
+      receiptUrl,
+      playerId: 'PLAYER-DEMO-42',
+    };
+    await expect(
+      createPostgresTelegramPlayerActionRuntime(config, database).handle(
+        action,
+        Buffer.from(JSON.stringify(action)),
+      ),
+    ).resolves.toEqual({ version: 1, outcome: 'cbe_bank_v2_reference_needed' });
+    expect(fetchReceipt).not.toHaveBeenCalled();
+  });
+});
 
 describe('CBE Birr instruction-bound no-money intake', () => {
   const instructionId = '17830f40-ef8f-4fe4-ab6b-57187c93e81e';

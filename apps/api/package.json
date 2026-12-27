@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@fetanagent/cbe-bank-receipt": "workspace:*",
     "@fetanagent/config": "workspace:*",
     "@fetanagent/contracts": "workspace:*",
     "@fetanagent/deposit-reference-protection": "workspace:*",

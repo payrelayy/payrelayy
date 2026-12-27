@@ -304,7 +304,7 @@ alter table app.cbe_bank_review_holds
 alter table app.cbe_bank_review_holds
   add constraint cbe_bank_review_holds_reason_code_check check (reason_code in (
     'source_unavailable','receipt_unreadable','receipt_conflict','receiver_mismatch',
-    'old_receiver','payment_stale','payment_future','duplicate_reference',
+    'confirmed_wrong_receiver','old_receiver','payment_stale','payment_future','duplicate_reference',
     'policy_unavailable','settlement_failed','amount_out_of_range',
     'amount_conflict','payment_not_found','reference_reused','owner_pause'));
 do $bank_lookup_patch$

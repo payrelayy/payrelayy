@@ -2376,6 +2376,8 @@ export function registerCbeBankLocalSqlTests(
           where provider_code='cbe_bank'`);
         await client.query(`update app.cbe_bank_route_control set enabled=true,
           cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
         const submitted = await candidate(client, getOwnerAdminId(), digest());
         await client.query(
           `select app.set_owner_provider_deposit_control(
@@ -2441,6 +2443,26 @@ export function registerCbeBankLocalSqlTests(
           );
           await client.query(`update app.receiver_sms_route_control set enabled=true,
             cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+          await client.query(`update app.feature_switches set mode='live'
+            where feature_key in ('payment_verification','deposit_execution',
+              'cbe_birr_authoritative_verification')`);
+          if (providerCode === 'cbe_birr') {
+            await client.query(
+              `insert into app.receiver_accounts (
+                provider_id,version,account_holder_name,account_reference_ciphertext,
+                account_reference_masked,account_reference_fingerprint,
+                protection_profile_version,encryption_key_version,fingerprint_key_version,
+                rotation_request_id,rotation_reason
+              ) select provider.id,1,'Synthetic CBE Receiver',$1::text,
+                  '***7002',$2::text,1,1,1,$3::uuid,'initial_configuration'
+                from app.payment_providers provider where provider.code = 'cbe_birr'`,
+              [
+                `receiver-v1.cbe_birr.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(16)}`,
+                digest(),
+                randomUUID(),
+              ],
+            );
+          }
           const now = (
             await client.query<{ at: Date }>('select clock_timestamp() as at')
           ).rows[0]!.at.getTime();

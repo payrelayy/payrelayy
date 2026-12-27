@@ -728,7 +728,7 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             </div>
             <button class="secondary" id="payment-methods-refresh" type="button">Refresh</button>
           </div>
-          <p class="receipt-label">Pause new deposits here. Payments already submitted continue through normal processing. TeleBirr and CBE Birr can resume together when ready; CBE Bank has its own method control below.</p>
+          <p class="receipt-label">Pause new deposits here. Unfinished payments are held for Owner review. TeleBirr and CBE Birr can resume together when ready; CBE Bank has its own method control below.</p>
           <div class="request-card" id="deposit-availability-card">
             <h3>Accept deposits</h3>
             <p id="deposit-availability-status" role="status" aria-live="polite">Sign in to check.</p>

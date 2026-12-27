@@ -359,6 +359,7 @@ const ownerApprovedPaymentsPageFirstMigrationName =
   '20261227173000_owner_approved_payments_page_first.sql';
 const ownerReviewPaymentsPageFirstMigrationName =
   '20261227174500_owner_review_payments_page_first.sql';
+const ownerReviewOrderedProbeMigrationName = '20261227180000_owner_review_ordered_probe.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -878,6 +879,7 @@ describe('disposable SQL migration baseline', () => {
         name !== ownerSubmittedHistoryReviewGateMigrationName &&
         name !== ownerApprovedPaymentsPageFirstMigrationName &&
         name !== ownerReviewPaymentsPageFirstMigrationName &&
+        name !== ownerReviewOrderedProbeMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11636,7 +11638,8 @@ describe('production deposit policy cutovers', () => {
         name !== ownerPauseHistoryResumeListGrantMigrationName &&
         name !== ownerSubmittedHistoryReviewGateMigrationName &&
         name !== ownerApprovedPaymentsPageFirstMigrationName &&
-        name !== ownerReviewPaymentsPageFirstMigrationName,
+        name !== ownerReviewPaymentsPageFirstMigrationName &&
+        name !== ownerReviewOrderedProbeMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

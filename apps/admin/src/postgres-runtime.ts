@@ -74,6 +74,9 @@ export interface OwnerControlPostgresRuntime {
             | 'approveForImmediateCredit'
             | 'recordStoppedCredit'
             | 'recordFencedOutsideCredit'
+            | 'isPauseReview'
+            | 'recordPausedWalletCredit'
+            | 'rejectPausedStoppedWalletPayment'
           >
         >)
     | undefined;

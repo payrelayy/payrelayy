@@ -167,6 +167,8 @@ describe('Owner manual payment boundary', () => {
                         ? 'Payment not credited'
                         : 'Receipt lookup retrying',
                   review_reason: null,
+
+                  pause_review: false,
                   completed_at: status === 'pending' ? null : new Date('2026-12-23T10:01:00Z'),
                 },
               ],
@@ -195,6 +197,7 @@ describe('Owner manual payment boundary', () => {
                 ? 'Payment not credited'
                 : 'Receipt lookup retrying',
           reviewReason: null,
+          pauseReview: false,
           completedAt: status === 'pending' ? null : '2026-12-23T10:01:00.000Z',
         },
       ]);
@@ -331,6 +334,8 @@ describe('Owner manual payment boundary', () => {
                   can_reject: status === 'pending',
                   can_record_stopped_credit: false,
                   can_record_fenced_outside_credit: false,
+
+                  pause_review: false,
                 },
               ],
             };
@@ -380,6 +385,8 @@ describe('Owner manual payment boundary', () => {
                 can_reject: false,
                 can_record_stopped_credit: false,
                 can_record_fenced_outside_credit: false,
+
+                pause_review: false,
               },
             ],
           };
@@ -521,6 +528,8 @@ describe('Owner manual payment boundary', () => {
               can_reject: true,
               can_record_stopped_credit: false,
               can_record_fenced_outside_credit: false,
+
+              pause_review: false,
             },
           ],
         };
@@ -559,6 +568,8 @@ describe('Owner manual payment boundary', () => {
       can_reject: true,
       can_record_stopped_credit: true,
       can_record_fenced_outside_credit: false,
+
+      pause_review: false,
     };
     const service = new PostgresOwnerManualPayments({
       query: async () => ({ rows: [row] }),

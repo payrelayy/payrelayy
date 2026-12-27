@@ -485,6 +485,8 @@ describe('Owner full payment identifiers', () => {
         canReject: false,
         canRecordStoppedCredit: false,
         canRecordFencedOutsideCredit: false,
+
+        pauseReview: false,
         rejectionReason: null,
         decidedAt: null,
         completedAt: null,
@@ -1430,6 +1432,8 @@ describe('Owner manual payment review', () => {
                   status: 'pending',
                   statusDetail: 'Owner review: old receiver',
                   reviewReason: 'old_receiver',
+
+                  pauseReview: false,
                   amountMinor: '23000',
                   paymentAt: '2026-12-23T09:59:00Z',
                   receiverAccountId: '55555555-5555-4555-8555-555555555555',
@@ -1479,6 +1483,8 @@ describe('Owner manual payment review', () => {
                           ? 'Automatic credit confirmed'
                           : 'Payment not credited',
                     reviewReason: null,
+
+                    pauseReview: false,
                     completedAt: status === 'pending' ? null : '2026-12-23T10:01:00Z',
                   },
                 ],
@@ -1527,6 +1533,8 @@ describe('Owner manual payment review', () => {
         canReject: false,
         canRecordStoppedCredit: false,
         canRecordFencedOutsideCredit: false,
+
+        pauseReview: false,
         rejectionReason: null,
         decidedAt: null,
         completedAt: null,
@@ -1547,6 +1555,8 @@ describe('Owner manual payment review', () => {
         status: 'approved',
         statusDetail: 'Automatic credit confirmed',
         reviewReason: null,
+
+        pauseReview: false,
         completedAt: null,
       };
     });
@@ -1622,6 +1632,8 @@ describe('Owner manual payment review', () => {
       canReject: false,
       canRecordStoppedCredit: false,
       canRecordFencedOutsideCredit: false,
+
+      pauseReview: false,
       rejectionReason: null,
       decidedAt: null,
       completedAt: null,
@@ -1659,6 +1671,8 @@ describe('Owner manual payment review', () => {
       status: 'pending',
       statusDetail: 'Automatic credit stopped before action; Owner review needed',
       reviewReason: 'credit_stopped_before_action',
+
+      pauseReview: false,
       completedAt: null,
     };
     const browser = ownerBrowserHarness(503, {
@@ -1710,6 +1724,8 @@ describe('Owner manual payment review', () => {
       status: 'pending',
       statusDetail: 'Owner review: payment stale',
       reviewReason: 'payment_stale',
+
+      pauseReview: false,
       completedAt: null,
     };
     expect(await browser.call('validCbeBankSubmittedPayment', stale)).toBe(true);
@@ -1726,6 +1742,8 @@ describe('Owner manual payment review', () => {
       paymentAt: null,
       amountMinor: null,
       reviewReason: 'payment_not_found',
+
+      pauseReview: false,
     });
     expect(paymentActionLabels(unverifiedCard)).toEqual([]);
   });
@@ -1746,6 +1764,8 @@ describe('Owner manual payment review', () => {
       status: 'pending',
       statusDetail: 'Owner review: source unavailable',
       reviewReason: 'source_unavailable',
+
+      pauseReview: false,
       completedAt: null,
     };
     const browser = ownerBrowserHarness(503, {
@@ -1785,6 +1805,8 @@ describe('Owner manual payment review', () => {
     const notReady = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', {
       ...payment,
       reviewReason: null,
+
+      pauseReview: false,
       statusDetail: 'Receipt lookup retrying',
     });
     expect(
@@ -1832,6 +1854,8 @@ describe('Owner manual payment review', () => {
     canReject: true,
     canRecordStoppedCredit: false,
     canRecordFencedOutsideCredit: false,
+
+    pauseReview: false,
     rejectionReason: null,
     decidedAt: null,
     completedAt: null,
@@ -2051,6 +2075,8 @@ describe('Owner manual payment review', () => {
       canApprove: false,
       canReject: false,
       canRecordFencedOutsideCredit: true,
+
+      pauseReview: false,
     };
     let recorded = false;
     const browser = ownerBrowserHarness(503, {

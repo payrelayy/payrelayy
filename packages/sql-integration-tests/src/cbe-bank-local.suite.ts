@@ -98,6 +98,7 @@ export function registerCbeBankLocalSqlTests(
         '20261227161000_owner_pause_safe_resolution.sql',
         '20261227162000_method_pause_history_independent_of_global_resume.sql',
         '20261227163000_owner_pause_history_resume_and_list_grant.sql',
+        '20261227183000_owner_global_wallet_resume_history.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -2439,7 +2440,7 @@ export function registerCbeBankLocalSqlTests(
       }
     });
 
-    it('keeps a method Off hold when all deposits resume before that method does', async () => {
+    it('keeps CBE Bank Off when all deposits resume before the bank method does', async () => {
       const client = getClient();
       await client.query('begin');
       try {
@@ -2447,7 +2448,7 @@ export function registerCbeBankLocalSqlTests(
           where singleton`);
         await client.query(`update app.owner_provider_deposit_controls
           set enabled=true,receiver_rotation_pending=false
-          where provider_code='telebirr'`);
+          where provider_code='cbe_bank'`);
         const now = (
           await client.query<{ at: Date }>('select clock_timestamp() as at')
         ).rows[0]!.at.getTime();
@@ -2468,13 +2469,13 @@ export function registerCbeBankLocalSqlTests(
           await client.query(
             `insert into app.owner_provider_deposit_control_requests
             (request_id,provider_code,requested_enabled,actor_admin_id,recorded_at)
-            values($1::uuid,'telebirr',$2::boolean,$3::uuid,$4::timestamptz)`,
+            values($1::uuid,'cbe_bank',$2::boolean,$3::uuid,$4::timestamptz)`,
             [randomUUID(), enabled, getOwnerAdminId(), new Date(now + offset)],
           );
         const result = await client.query<{ held_during: boolean; held_after: boolean }>(
           `select
-            app.owner_payment_has_pause_history('telebirr',$1,$2) as held_during,
-            app.owner_payment_has_pause_history('telebirr',$1,$3) as held_after`,
+            app.owner_payment_has_pause_history('cbe_bank',$1,$2) as held_during,
+            app.owner_payment_has_pause_history('cbe_bank',$1,$3) as held_after`,
           [new Date(now), new Date(now - 40_000), new Date(now - 20_000)],
         );
         expect(result.rows).toEqual([{ held_during: true, held_after: false }]);
@@ -2523,11 +2524,18 @@ export function registerCbeBankLocalSqlTests(
           [submittedAt, paidDuringOff, paidAfterResume],
         );
         expect(released.rows).toEqual([{ held_during: true, held_after: false }]);
+        const laterOffAt = new Date(now - 20_000);
+        await client.query(
+          `insert into app.owner_provider_deposit_control_requests
+            (request_id,provider_code,requested_enabled,actor_admin_id,recorded_at)
+            values($1::uuid,'cbe_birr',false,$2::uuid,$3::timestamptz)`,
+          [randomUUID(), getOwnerAdminId(), laterOffAt],
+        );
         await client.query(
           `update app.owner_provider_deposit_controls
             set enabled=false,changed_at=$1::timestamptz
             where provider_code='cbe_birr'`,
-          [offAt],
+          [laterOffAt],
         );
         const stillOff = await client.query<{ held: boolean }>(
           `select app.owner_payment_has_pause_history('cbe_birr',$1,$2) as held`,
@@ -2550,6 +2558,218 @@ export function registerCbeBankLocalSqlTests(
         expect(runtimeRead.rows).toEqual([{ held: true }]);
       } finally {
         await client.query('reset session authorization').catch(() => undefined);
+        await client.query('rollback');
+      }
+    });
+
+    it.each(['telebirr', 'cbe_birr'] as const)(
+      'keeps a historical %s global resume after a later method Off overwrites the control timestamp',
+      async (providerCode) => {
+        const client = getClient();
+        await client.query('begin');
+        try {
+          const now = (
+            await client.query<{ at: Date }>('select clock_timestamp() as at')
+          ).rows[0]!.at.getTime();
+          const initialOff = new Date(now - 90_000);
+          const globalOn = new Date(now - 60_000);
+          const laterOff = new Date(now - 30_000);
+          for (const at of [initialOff, laterOff])
+            await client.query(
+              `insert into app.owner_provider_deposit_control_requests
+                (request_id,provider_code,requested_enabled,actor_admin_id,recorded_at)
+                values($1::uuid,$2::text,false,$3::uuid,$4::timestamptz)`,
+              [randomUUID(), providerCode, getOwnerAdminId(), at],
+            );
+          await client.query(
+            `insert into app.owner_deposit_availability_requests
+              (request_id,requested_enabled,actor_admin_id,recorded_at)
+              values($1::uuid,true,$2::uuid,$3::timestamptz)`,
+            [randomUUID(), getOwnerAdminId(), globalOn],
+          );
+          await client.query(
+            `update app.owner_provider_deposit_controls
+              set enabled=false,changed_at=$1::timestamptz
+              where provider_code=$2::text`,
+            [laterOff, providerCode],
+          );
+          const states = await client.query<{
+            paid_before_resume: boolean;
+            paid_after_resume: boolean;
+            paid_after_later_off: boolean;
+            accepted_before_later_off: boolean;
+          }>(
+            `select
+              app.owner_payment_has_pause_history($1::text,$2,$3) as paid_before_resume,
+              app.owner_payment_has_pause_history($1::text,$2,$4) as paid_after_resume,
+              app.owner_payment_has_pause_history($1::text,$2,$5) as paid_after_later_off,
+              app.owner_payment_has_pause_history($1::text,$4,$4) as accepted_before_later_off`,
+            [
+              providerCode,
+              new Date(now),
+              new Date(now - 75_000),
+              new Date(now - 45_000),
+              new Date(now - 15_000),
+            ],
+          );
+          expect(states.rows).toEqual([
+            {
+              paid_before_resume: true,
+              paid_after_resume: false,
+              paid_after_later_off: true,
+              accepted_before_later_off: true,
+            },
+          ]);
+        } finally {
+          await client.query('rollback');
+        }
+      },
+    );
+
+    it('does not treat a global resume as a CBE Bank resume', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const now = (
+          await client.query<{ at: Date }>('select clock_timestamp() as at')
+        ).rows[0]!.at.getTime();
+        await client.query(
+          `insert into app.owner_provider_deposit_control_requests
+            (request_id,provider_code,requested_enabled,actor_admin_id,recorded_at)
+            values($1::uuid,'cbe_bank',false,$2::uuid,$3::timestamptz)`,
+          [randomUUID(), getOwnerAdminId(), new Date(now - 90_000)],
+        );
+        await client.query(
+          `insert into app.owner_deposit_availability_requests
+            (request_id,requested_enabled,actor_admin_id,recorded_at)
+            values($1::uuid,true,$2::uuid,$3::timestamptz)`,
+          [randomUUID(), getOwnerAdminId(), new Date(now - 60_000)],
+        );
+        const held = await client.query<{ held: boolean }>(
+          `select app.owner_payment_has_pause_history('cbe_bank',$1,$2) as held`,
+          [new Date(now), new Date(now - 45_000)],
+        );
+        expect(held.rows).toEqual([{ held: true }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('records wallet On transitions when the Owner resumes all methods', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await client.query(`update app.owner_deposit_availability
+          set enabled=false where singleton`);
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=false where provider_code in ('telebirr','cbe_birr')`);
+        await client.query(`create or replace function
+          app.owner_provider_deposit_readiness(p_provider_code text)
+          returns text language sql security definer set search_path=pg_catalog
+          as $$ select 'ready'::text $$`);
+        const requestId = randomUUID();
+        await client.query(`select app.set_owner_deposit_availability($1::uuid,$2::uuid,true)`, [
+          getOwnerAuthUserId(),
+          requestId,
+        ]);
+        const transitions = await client.query<{
+          provider_code: string;
+          enabled: boolean;
+          request_count: string;
+        }>(
+          `select control.provider_code,control.enabled,
+            (select count(*)::text from app.owner_provider_deposit_control_requests request
+              where request.provider_code=control.provider_code
+                and request.requested_enabled
+                and request.recorded_at=control.changed_at) as request_count
+            from app.owner_provider_deposit_controls control
+            order by control.provider_code`,
+        );
+        expect(transitions.rows).toEqual([
+          { provider_code: 'cbe_bank', enabled: false, request_count: '0' },
+          { provider_code: 'cbe_birr', enabled: true, request_count: '1' },
+          { provider_code: 'telebirr', enabled: true, request_count: '1' },
+        ]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it.each(['telebirr', 'cbe_birr'] as const)(
+      'turns on a rotated %s receiver for review intake without enabling automatic credit',
+      async (providerCode) => {
+        const client = getClient();
+        await client.query('begin');
+        try {
+          await client.query(
+            `update app.owner_provider_deposit_controls
+              set enabled=false,receiver_rotation_pending=true
+              where provider_code=$1::text`,
+            [providerCode],
+          );
+          await client.query(`create or replace function
+            app.owner_provider_deposit_readiness(p_provider_code text)
+            returns text language sql security definer set search_path=pg_catalog
+            as $$ select case when p_provider_code in ('telebirr','cbe_birr')
+              then 'new_receiver_sms_not_seen' else 'ready' end $$`);
+          const enabled = await client.query<{ enabled: boolean }>(
+            `select app.set_owner_provider_deposit_control(
+              $1::uuid,$2::uuid,$3::text,true) as enabled`,
+            [getOwnerAuthUserId(), randomUUID(), providerCode],
+          );
+          expect(enabled.rows).toEqual([{ enabled: true }]);
+          const accepting = await client.query<{ accepting: boolean }>(
+            `select accepting from app.public_provider_deposit_controls()
+              where provider_code=$1::text`,
+            [providerCode],
+          );
+          expect(accepting.rows).toEqual([{ accepting: true }]);
+          const provider = await client.query<{ id: string }>(
+            `select id from app.payment_providers where code=$1::text`,
+            [providerCode],
+          );
+          await client.query('savepoint final_action_guard');
+          await expect(
+            client.query(`select app.require_owner_provider_deposit_enabled($1::uuid)`, [
+              provider.rows[0]!.id,
+            ]),
+          ).rejects.toThrow();
+          await client.query('rollback to savepoint final_action_guard');
+        } finally {
+          await client.query('rollback');
+        }
+      },
+    );
+
+    it('resumes all wallets for receiver review while CBE Bank stays Off', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await client.query(`update app.owner_deposit_availability
+          set enabled=false where singleton`);
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=false,receiver_rotation_pending=true
+          where provider_code in ('telebirr','cbe_birr')`);
+        await client.query(`create or replace function
+          app.owner_provider_deposit_readiness(p_provider_code text)
+          returns text language sql security definer set search_path=pg_catalog
+          as $$ select case when p_provider_code in ('telebirr','cbe_birr')
+            then 'new_receiver_sms_not_seen' else 'ready' end $$`);
+        const resumed = await client.query<{ enabled: boolean }>(
+          `select app.set_owner_deposit_availability($1::uuid,$2::uuid,true) as enabled`,
+          [getOwnerAuthUserId(), randomUUID()],
+        );
+        expect(resumed.rows).toEqual([{ enabled: true }]);
+        const controls = await client.query<{ provider_code: string; accepting: boolean }>(
+          `select provider_code,accepting from app.public_provider_deposit_controls()
+            order by provider_code`,
+        );
+        expect(controls.rows).toEqual([
+          { provider_code: 'cbe_bank', accepting: false },
+          { provider_code: 'cbe_birr', accepting: true },
+          { provider_code: 'telebirr', accepting: true },
+        ]);
+      } finally {
         await client.query('rollback');
       }
     });

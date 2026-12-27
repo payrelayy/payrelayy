@@ -580,6 +580,29 @@ describe('Owner full payment identifiers', () => {
     expect(JSON.stringify(browser.element('#payment-methods-list'))).toContain('251000003456');
     expect(JSON.stringify(browser.element('#payment-methods-list'))).toContain('CBE Birr registry');
 
+    await browser.call(
+      'renderPaymentMethods',
+      [{ ...method, ownerEnabled: false, readiness: 'new_receiver_sms_not_seen' }],
+      catalog,
+    );
+    const reviewCard = browser.element('#payment-methods-list').children[0] as FakeElement;
+    const reviewActions = reviewCard.children.find(
+      (child): child is FakeElement =>
+        child instanceof FakeElement && child.className === 'request-actions',
+    );
+    expect((reviewActions?.children[0] as FakeElement).disabled).toBe(false);
+    await browser.call(
+      'renderPaymentMethods',
+      [{ ...method, ownerEnabled: false, readiness: 'credit_worker_offline' }],
+      catalog,
+    );
+    const offlineCard = browser.element('#payment-methods-list').children[0] as FakeElement;
+    const offlineActions = offlineCard.children.find(
+      (child): child is FakeElement =>
+        child instanceof FakeElement && child.className === 'request-actions',
+    );
+    expect((offlineActions?.children[0] as FakeElement).disabled).toBe(true);
+
     const retired = {
       accountHolderName: 'Former Receiver',
       accountReferenceMasked: '***9876',

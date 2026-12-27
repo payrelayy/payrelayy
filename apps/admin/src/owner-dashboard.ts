@@ -5094,10 +5094,14 @@ function catalogMethodReady(catalog, providerCode) {
     catalog.methods.some((method) => method.code === providerCode && method.implemented);
 }
 
-function methodAcceptsNewSubmissions(method) {
-  return method.ownerEnabled && (method.readiness === 'ready' ||
+function methodCanAcceptNewSubmissions(method) {
+  return method.readiness === 'ready' ||
     (['telebirr', 'cbe_birr'].includes(method.providerCode) &&
-      method.readiness === 'new_receiver_sms_not_seen'));
+      method.readiness === 'new_receiver_sms_not_seen');
+}
+
+function methodAcceptsNewSubmissions(method) {
+  return method.ownerEnabled && methodCanAcceptNewSubmissions(method);
 }
 
 function renderDepositAvailability(value, methods, catalog) {
@@ -5108,14 +5112,15 @@ function renderDepositAvailability(value, methods, catalog) {
   depositAvailabilityStatus.className = value.enabled && unavailable.length === 0
     ? 'status-ok' : 'request-meta';
   depositAvailabilityStatus.textContent = !value.enabled
-    ? 'Off — new deposits are paused. Submitted payments continue processing.'
+    ? 'Off — new deposits are paused. Unfinished payments are held for Owner review.'
     : unavailable.length === 0
       ? 'On — ' + methods.map((method) =>
           catalog?.methods.find((entry) => entry.code === method.providerCode)?.displayName ||
           (method.providerCode === 'cbe_birr' ? 'CBE Birr' :
             method.providerCode === 'cbe_bank' ? 'CBE Bank' : 'TeleBirr')).join(' and ') +
           ' accept new deposits.'
-      : 'On — ' + unavailable.length + ' method(s) unavailable. Check the details below.';
+      : 'On — ' + (methods.length - unavailable.length) + ' of ' + methods.length +
+        ' methods accept new deposits. Check the method cards below.';
   depositAvailabilityToggle.textContent = value.enabled ? 'Pause all deposits' : 'Turn on deposits';
   depositAvailabilityToggle.disabled = false;
 }
@@ -5163,7 +5168,7 @@ function renderPaymentMethods(methods, catalog) {
     toggle.type = 'button';
     toggle.textContent = method.ownerEnabled ? 'Turn off' : 'Turn on';
     toggle.disabled = !method.ownerEnabled &&
-      (method.readiness !== 'ready' || !registryReady);
+      (!methodCanAcceptNewSubmissions(method) || !registryReady);
     toggle.addEventListener('click', () => void setPaymentMethod(method, !method.ownerEnabled));
     const change = document.createElement('button');
     change.type = 'button';
@@ -5260,7 +5265,9 @@ async function setPaymentMethod(method, enabled) {
   const label = method.providerCode === 'cbe_birr' ? 'CBE Birr' :
     method.providerCode === 'cbe_bank' ? 'CBE Bank' : 'TeleBirr';
   const message = enabled
-    ? 'Turn on ' + label + '? The current receiver and payment checks must pass.'
+    ? method.readiness === 'new_receiver_sms_not_seen'
+      ? 'Turn on ' + label + '? Show the new receiver now and hold submissions for Owner review until a signed SMS verifies it.'
+      : 'Turn on ' + label + '? The current receiver and payment checks must pass.'
     : 'Turn off ' + label + ' now? New deposits and automatic Player credits will stop. Already-finalized credit steps may still finish and need review.';
   if (!window.confirm(message)) return;
   const requestId = crypto.randomUUID();

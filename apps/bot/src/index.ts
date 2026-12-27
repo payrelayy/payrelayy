@@ -476,6 +476,7 @@ async function deliverPlayerAction(
       action.kind === 'deposit_proof_status_command' || action.kind === 'deposit_status_command'
         ? TELEGRAM_DEPOSIT_STATUS_UNAVAILABLE_TEXT
         : action.kind === 'deposit_proof_command' ||
+            action.kind === 'cbe_bank_v2_proof_command' ||
             action.kind === 'saved_telebirr_proof_command' ||
             action.kind === 'saved_receiver_sms_proof_command' ||
             action.kind === 'saved_cbe_bank_proof_command' ||
@@ -730,6 +731,24 @@ bot.on('message', async (context) => {
         String(context.chat.id),
         TELEGRAM_TEMPORARY_MEDIA_TEXT,
       );
+      const captionV2Submission =
+        config.receiverSmsCandidateEnabled && config.cbeBankCandidateEnabled
+          ? reduceTelegramAutoReceiverSmsMediaSubmission(
+              {
+                ...metadata,
+                replyToMessage,
+                caption: 'caption' in context.message ? context.message.caption : undefined,
+                extractedText: '',
+                sourceKind: selection.media.kind === 'pdf' ? 'pdf_text' : 'ocr_text',
+              },
+              true,
+            )
+          : undefined;
+      const captionV2Fallback =
+        captionV2Submission?.kind === 'action' &&
+        captionV2Submission.action.kind === 'cbe_bank_v2_proof_command'
+          ? ({ kind: 'text', text: '' } as const)
+          : undefined;
       let extracted: Awaited<ReturnType<typeof extractTelegramProofMediaText>>;
       try {
         extracted = await extractSelectedProofMedia(
@@ -737,26 +756,32 @@ bot.on('message', async (context) => {
           Boolean('caption' in context.message && context.message.caption?.trim()),
         );
       } catch {
-        await cancelTelegramTemporaryMessage(temporaryMessageDependencies, temporary);
-        await context.reply(
-          'I couldn’t read that receipt. Try again or type the reference.',
-          await depositActionOptions(),
-        );
-        return;
+        if (!captionV2Fallback) {
+          await cancelTelegramTemporaryMessage(temporaryMessageDependencies, temporary);
+          await context.reply(
+            'I couldn’t read that receipt. Try again or type the reference.',
+            await depositActionOptions(),
+          );
+          return;
+        }
+        extracted = captionV2Fallback;
       }
       if (extracted.kind !== 'text') {
-        await cancelTelegramTemporaryMessage(temporaryMessageDependencies, temporary);
-        await context.reply(
-          extracted.kind === 'busy'
-            ? 'Receipt reading is busy. Try again or type the reference.'
-            : extracted.kind === 'too_large'
-              ? 'File too large. Send an image or PDF under 5 MB, or type the reference.'
-              : extracted.kind === 'unreadable'
-                ? unreadableReferenceText
-                : 'I couldn’t read that receipt. Try again or type the reference.',
-          await depositActionOptions(),
-        );
-        return;
+        if (!captionV2Fallback) {
+          await cancelTelegramTemporaryMessage(temporaryMessageDependencies, temporary);
+          await context.reply(
+            extracted.kind === 'busy'
+              ? 'Receipt reading is busy. Try again or type the reference.'
+              : extracted.kind === 'too_large'
+                ? 'File too large. Send an image or PDF under 5 MB, or type the reference.'
+                : extracted.kind === 'unreadable'
+                  ? unreadableReferenceText
+                  : 'I couldn’t read that receipt. Try again or type the reference.',
+            await depositActionOptions(),
+          );
+          return;
+        }
+        extracted = captionV2Fallback;
       }
       const mediaMetadata = {
         ...metadata,
@@ -1073,61 +1098,80 @@ async function processQueuedDepositMedia(
     fileId: delivery.fileId,
     fileSize: delivery.fileSize ?? undefined,
   };
-  let extracted: Awaited<ReturnType<typeof extractSelectedProofMedia>>;
-  try {
-    extracted = await extractSelectedProofMedia(media, Boolean(delivery.caption?.trim()));
-  } catch {
-    await reply(
-      'I couldn’t read that receipt. Try again or type the reference.',
-      (await depositActionOptions())?.reply_markup,
-    );
-    return;
-  }
-  if (extracted.kind !== 'text') {
-    await reply(
-      extracted.kind === 'busy'
-        ? 'Receipt reading is busy. Try again or type the reference.'
-        : extracted.kind === 'too_large'
-          ? 'File too large. Send an image or PDF under 5 MB, or type the reference.'
-          : extracted.kind === 'unreadable'
-            ? unreadableReferenceText
-            : 'I couldn’t read that receipt. Try again or type the reference.',
-      (await depositActionOptions())?.reply_markup,
-    );
-    return;
-  }
   const metadata = {
     updateId: Number(delivery.updateId),
     chat: { id: chatId, type: 'private' },
     from: { id: chatId, isBot: false, languageCode: 'en' },
     replyToMessage: undefined,
     caption: delivery.caption ?? undefined,
-    extractedText: extracted.text,
     sourceKind: delivery.fileKind === 'pdf' ? ('pdf_text' as const) : ('ocr_text' as const),
   };
+  const captionV2Submission =
+    config.cbeBankCandidateEnabled && config.receiverSmsCandidateEnabled
+      ? reduceTelegramAutoReceiverSmsMediaSubmission({ ...metadata, extractedText: '' }, true)
+      : undefined;
+  const captionV2Fallback =
+    captionV2Submission?.kind === 'action' &&
+    captionV2Submission.action.kind === 'cbe_bank_v2_proof_command'
+      ? ({ kind: 'text', text: '' } as const)
+      : undefined;
+  let extracted: Awaited<ReturnType<typeof extractSelectedProofMedia>>;
+  try {
+    extracted = await extractSelectedProofMedia(media, Boolean(delivery.caption?.trim()));
+  } catch {
+    if (!captionV2Fallback) {
+      await reply(
+        'I couldn’t read that receipt. Try again or type the reference.',
+        (await depositActionOptions())?.reply_markup,
+      );
+      return;
+    }
+    extracted = captionV2Fallback;
+  }
+  if (extracted.kind !== 'text') {
+    if (!captionV2Fallback) {
+      await reply(
+        extracted.kind === 'busy'
+          ? 'Receipt reading is busy. Try again or type the reference.'
+          : extracted.kind === 'too_large'
+            ? 'File too large. Send an image or PDF under 5 MB, or type the reference.'
+            : extracted.kind === 'unreadable'
+              ? unreadableReferenceText
+              : 'I couldn’t read that receipt. Try again or type the reference.',
+        (await depositActionOptions())?.reply_markup,
+      );
+      return;
+    }
+    extracted = captionV2Fallback;
+  }
   const mediaSubmission = reduceTelegramAutoReceiverSmsMediaSubmission(
-    metadata,
+    { ...metadata, extractedText: extracted.text },
     Boolean(config.cbeBankCandidateEnabled),
   );
   if (mediaSubmission?.kind === 'action') {
     if (
       mediaSubmission.action.kind !== 'saved_receiver_sms_proof_command' &&
-      mediaSubmission.action.kind !== 'saved_cbe_bank_proof_command'
+      mediaSubmission.action.kind !== 'saved_cbe_bank_proof_command' &&
+      mediaSubmission.action.kind !== 'cbe_bank_v2_proof_command'
     )
       throw new Error('Unexpected queued media action.');
     if (delivery.selectedPlayerId === null) {
       await reply(TELEGRAM_GUIDED_DEPOSIT_PROMPT_TEXT);
       return;
     }
-    const bankProof = mediaSubmission.action.kind === 'saved_cbe_bank_proof_command';
+    const bankProof =
+      mediaSubmission.action.kind === 'saved_cbe_bank_proof_command' ||
+      mediaSubmission.action.kind === 'cbe_bank_v2_proof_command';
     try {
       await deliverPlayerAction(
-        {
-          ...mediaSubmission.action,
-          kind: 'deposit_proof_command',
-          providerCode: bankProof ? 'cbe_bank' : mediaSubmission.action.providerCode,
-          playerId: delivery.selectedPlayerId,
-        },
+        mediaSubmission.action.kind === 'cbe_bank_v2_proof_command'
+          ? { ...mediaSubmission.action, playerId: delivery.selectedPlayerId }
+          : {
+              ...mediaSubmission.action,
+              kind: 'deposit_proof_command',
+              providerCode: bankProof ? 'cbe_bank' : mediaSubmission.action.providerCode,
+              playerId: delivery.selectedPlayerId,
+            },
         reply,
         { handle: undefined, retryOnFailure: true },
       );

@@ -15,6 +15,8 @@ const row = {
   reference_ciphertext: `v2.cbe_bank.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(16)}`,
   reference_fingerprint: 'a'.repeat(64),
   reference_masked: '***BCDE',
+  v2_token_ciphertext: null,
+  v2_token_fingerprint: null,
   receiver_revisions: [
     {
       id: receiverId,
@@ -34,6 +36,7 @@ describe('CBE Bank private PostgreSQL queues', () => {
     const database: CbeBankDatabase = {
       query: async (sql, values) => {
         calls.push({ sql, values });
+        if (sql.includes('v2_available')) return { rows: [{ v2_available: true }] };
         return { rows: sql.includes('claim_cbe_bank') ? [row] : [{ outcome: 'verified' }] };
       },
     };
@@ -43,6 +46,7 @@ describe('CBE Bank private PostgreSQL queues', () => {
       leaseToken,
       receivers: [{ id: receiverId, version: 1, active: true }],
     });
+    expect(calls[1]?.sql).toContain('claim_cbe_bank_lookup_job_v2');
     await queue.complete(candidateId, leaseToken, {
       kind: 'found',
       receiverId,
@@ -51,7 +55,7 @@ describe('CBE Bank private PostgreSQL queues', () => {
       occurredAt: '2026-12-23T11:00:00.000Z',
       pdfSha256: 'c'.repeat(64),
     });
-    expect(calls[1]?.values).toEqual([
+    expect(calls[2]?.values).toEqual([
       candidateId,
       leaseToken,
       'found',
@@ -62,17 +66,59 @@ describe('CBE Bank private PostgreSQL queues', () => {
       'c'.repeat(64),
       null,
     ]);
-    expect(calls[1]?.sql).not.toContain('finalize');
+    expect(calls[2]?.sql).not.toContain('finalize');
+  });
+
+  it('uses the legacy claim before the v2 migration and switches after it appears', async () => {
+    let v2Available = false;
+    const sql: string[] = [];
+    const queue = createCbeBankPostgresLookupQueue({
+      async query(query) {
+        sql.push(query);
+        if (query.includes('v2_available')) return { rows: [{ v2_available: v2Available }] };
+        return {
+          rows: [
+            v2Available
+              ? row
+              : (() => {
+                  const { v2_token_ciphertext, v2_token_fingerprint, ...legacy } = row;
+                  void v2_token_ciphertext;
+                  void v2_token_fingerprint;
+                  return legacy;
+                })(),
+          ],
+        };
+      },
+    });
+    expect(await queue.claim()).toMatchObject({ candidateId });
+    expect(sql[1]).toContain('claim_cbe_bank_lookup_job()');
+    v2Available = true;
+    expect(await queue.claim()).toMatchObject({ candidateId });
+    expect(sql[3]).toContain('claim_cbe_bank_lookup_job_v2()');
   });
 
   it('fails closed on malformed source rows and a settlement result outside its protocol', async () => {
+    await expect(
+      createCbeBankPostgresLookupQueue({
+        query: async (sql) =>
+          sql.includes('v2_available')
+            ? { rows: [{ v2_available: true }] }
+            : { rows: [{ ...row, v2_token_ciphertext: 'raw-token' }] },
+      }).claim(),
+    ).rejects.toThrow('unavailable');
     expect(
       createCbeBankPostgresLookupQueue({
-        query: async () => ({
-          rows: [
-            { ...row, receiver_revisions: [{ ...row.receiver_revisions[0], active: 'true' }] },
-          ],
-        }),
+        query: async (sql) =>
+          sql.includes('v2_available')
+            ? { rows: [{ v2_available: true }] }
+            : {
+                rows: [
+                  {
+                    ...row,
+                    receiver_revisions: [{ ...row.receiver_revisions[0], active: 'true' }],
+                  },
+                ],
+              },
       }).claim(),
     ).rejects.toThrow('unavailable');
     expect(

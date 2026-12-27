@@ -1,5 +1,5 @@
 import type { TelegramPrivateActionEnvelope } from '@fetanagent/contracts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   TelegramPrivateActionDeliveryError,
@@ -27,6 +27,32 @@ const config = {
 };
 
 describe('Telegram private-action bot client', () => {
+  it('allows bounded bank-link lookup and database capture time without changing other action deadlines', async () => {
+    const actualTimeout = AbortSignal.timeout;
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((milliseconds) => actualTimeout(milliseconds));
+    const fetch = async () => ({
+      status: 200,
+      json: async () => ({ version: 1, outcome: 'deposit_unavailable' }),
+    });
+    try {
+      await deliverTelegramPrivateAction(
+        {
+          ...action,
+          kind: 'cbe_bank_v2_proof_command',
+          receiptUrl: 'https://mbreciept.cbe.com.et/v2-AbCdEfGhIjKlMnOp',
+        },
+        config,
+        { fetch },
+      );
+      await deliverTelegramPrivateAction(action, config, { fetch });
+      expect(timeout.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([12_000, 5_000]);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('accepts only bounded durable media deliveries', async () => {
     const claim: TelegramPrivateActionEnvelope = { version: 1, kind: 'deposit_media_claim' };
     const delivery = {
@@ -851,6 +877,30 @@ describe('Telegram private-action bot client', () => {
       await expect(
         deliverTelegramPrivateAction(action, config, {
           fetch: async () => ({ status: 200, json: async () => unsafe }),
+        }),
+      ).rejects.toEqual(new TelegramPrivateActionDeliveryError(false));
+    }
+  });
+
+  it('accepts narrow v2 guidance outcomes without leaking receipt tokens', async () => {
+    for (const outcome of [
+      'cbe_bank_v2_reference_needed',
+      'cbe_bank_v2_invalid_receipt',
+      'cbe_bank_v2_reference_conflict',
+      'cbe_bank_v2_not_completed',
+    ] as const) {
+      const result = { version: 1, outcome } as const;
+      await expect(
+        deliverTelegramPrivateAction(action, config, {
+          fetch: async () => ({ status: 200, json: async () => result }),
+        }),
+      ).resolves.toEqual(result);
+      await expect(
+        deliverTelegramPrivateAction(action, config, {
+          fetch: async () => ({
+            status: 200,
+            json: async () => ({ ...result, receiptUrl: 'https://mbreciept.cbe.com.et/v2-secret' }),
+          }),
         }),
       ).rejects.toEqual(new TelegramPrivateActionDeliveryError(false));
     }

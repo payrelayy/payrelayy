@@ -25,6 +25,32 @@ const passingRow = {
 } as const;
 
 describe('Player-ID action catalog preflight', () => {
+  it('accepts the staged CBE Bank v2 intake before and after its private grant', async () => {
+    const queries: string[] = [];
+    await expect(
+      playerActionCatalogPreflightPassed(
+        {
+          async query(query) {
+            queries.push(query);
+            return { rows: [passingRow] };
+          },
+        },
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+      ),
+    ).resolves.toBe(true);
+    const sql = queries[0] ?? '';
+    const signature =
+      'app.capture_telegram_cbe_bank_v2_candidate(uuid,text,text,text,text,smallint,smallint,text,text,text)';
+    expect(sql).toContain(`(pg_catalog.to_regprocedure('${signature}') is not null)::integer`);
+    expect(sql).toContain(
+      `has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE')`,
+    );
+  });
   it('passes only one complete all-true catalog row', async () => {
     await expect(
       playerActionCatalogPreflightPassed({

@@ -111,6 +111,12 @@ const SAVED_RECEIVER_SMS_PROOF_KEYS = new Set([
   'providerCode',
   'transactionReference',
 ]);
+const CBE_BANK_V2_PROOF_KEYS = new Set([
+  ...ROOT_MENU_KEYS,
+  'receiptUrl',
+  'playerId',
+  'claimedReference',
+]);
 const SCREENSHOT_REFERENCE_PROBE_KEYS = new Set([
   'version',
   'kind',
@@ -157,6 +163,7 @@ const DEPOSIT_PROOF_STATUS_KEYS = new Set([...ROOT_MENU_KEYS, 'proofToken']);
 const ETB_AMOUNT_PATTERN = /^(?:[1-9][0-9]{0,7})(?:\.[0-9]{1,2})?$/u;
 const COMPACT_UUID_PATTERN = /^[A-Za-z0-9_-]{22}$/u;
 const DIRECT_PROOF_REFERENCE_PATTERN = /^[A-Za-z0-9]+$/u;
+const CBE_BANK_V2_URL_PATTERN = /^https:\/\/mbreciept\.cbe\.com\.et\/v2-[A-Za-z0-9_-]{16,64}$/u;
 const NOTIFICATION_UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const OUTCOME_CLAIM_KEYS = new Set(['version', 'kind']);
@@ -663,6 +670,29 @@ export function parseTelegramPrivateActionEnvelope(
             transactionReference: parsed.transactionReference,
           }
         : undefined;
+    }
+    case 'cbe_bank_v2_proof_command': {
+      if (!hasOnlyKeys(parsed, CBE_BANK_V2_PROOF_KEYS)) return undefined;
+      const identity = parseActionIdentity(parsed);
+      if (
+        !identity ||
+        typeof parsed.receiptUrl !== 'string' ||
+        !CBE_BANK_V2_URL_PATTERN.test(parsed.receiptUrl) ||
+        (parsed.playerId !== undefined && !validPlayerIdText(parsed.playerId)) ||
+        (parsed.claimedReference !== undefined &&
+          (typeof parsed.claimedReference !== 'string' ||
+            !/^FT[A-Z0-9]{10}$/u.test(parsed.claimedReference)))
+      )
+        return undefined;
+      return {
+        ...identity,
+        kind: 'cbe_bank_v2_proof_command',
+        receiptUrl: parsed.receiptUrl,
+        ...(parsed.playerId === undefined ? {} : { playerId: parsed.playerId }),
+        ...(parsed.claimedReference === undefined
+          ? {}
+          : { claimedReference: parsed.claimedReference }),
+      };
     }
     case 'player_registration_callback': {
       if (!hasOnlyKeys(parsed, CALLBACK_KEYS)) return undefined;

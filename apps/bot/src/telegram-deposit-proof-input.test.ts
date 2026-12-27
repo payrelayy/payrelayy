@@ -23,6 +23,11 @@ const metadata = {
 const reference = 'SYNTB00000001';
 const otherReference = 'SYNTB00000002';
 const prefix = '/deposit telebirr PLAYER-DEMO-42 ';
+const v2ReceiptUrl = 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst';
+const v2Sms =
+  'Dear Demo Receiver, you have received ETB 200.00 from account 1****2399 ' +
+  `to your account 1****8468. Thanks for Banking with CBE. ${v2ReceiptUrl} ` +
+  'for feedback: https://forms.gle/example';
 const paymentPrompt = {
   from: { is_bot: true },
   text: buildTelegramTelebirrPaymentPrompt({
@@ -51,13 +56,104 @@ describe('Telegram amount-free payment proof input', () => {
     }
     expect(
       reduceTelegramAutoDepositProofInput('https://mbreciept.cbe.com.et/v2-example', 'sms', true),
-    ).toEqual({ kind: 'ask_ft' });
+    ).toEqual({ kind: 'invalid_input' });
     expect(reduceTelegramAutoDepositProofInput(reference, 'sms', false)).toEqual({
       kind: 'invalid_input',
     });
   });
 
-  it('routes an identified bank FT through the saved Player action without treating a link as proof', () => {
+  it('passes one official v2 receipt URL from customer SMS without treating the feedback URL as evidence', () => {
+    expect(reduceTelegramAutoDepositProofInput(v2Sms, 'sms', true)).toEqual({
+      kind: 'cbe_bank_v2',
+      receiptUrl: v2ReceiptUrl,
+    });
+    expect(
+      reduceTelegramAutoReceiverSmsTextSubmission(
+        { ...metadata, command: v2Sms, replyToMessage: undefined },
+        true,
+      ),
+    ).toMatchObject({
+      kind: 'action',
+      action: { kind: 'cbe_bank_v2_proof_command', receiptUrl: v2ReceiptUrl },
+    });
+    expect(
+      reduceTelegramAutoReceiverSmsMediaSubmission(
+        {
+          ...metadata,
+          caption: undefined,
+          extractedText: v2Sms,
+          sourceKind: 'ocr_text',
+          replyToMessage: undefined,
+        },
+        true,
+      ),
+    ).toMatchObject({
+      kind: 'action',
+      action: { kind: 'cbe_bank_v2_proof_command', receiptUrl: v2ReceiptUrl },
+    });
+    expect(
+      reduceTelegramAutoReceiverSmsTextSubmission(
+        { ...metadata, command: v2ReceiptUrl, replyToMessage: paymentPrompt },
+        true,
+      ),
+    ).toMatchObject({
+      kind: 'action',
+      action: {
+        kind: 'cbe_bank_v2_proof_command',
+        receiptUrl: v2ReceiptUrl,
+        playerId: 'PLAYER-DEMO-42',
+      },
+    });
+    expect(
+      reduceTelegramDepositProofSubmission(
+        { ...metadata, command: `/deposit cbe_bank PLAYER-DEMO-42 ${v2ReceiptUrl}` },
+        true,
+        true,
+      ),
+    ).toMatchObject({
+      kind: 'action',
+      action: {
+        kind: 'cbe_bank_v2_proof_command',
+        receiptUrl: v2ReceiptUrl,
+        playerId: 'PLAYER-DEMO-42',
+      },
+    });
+  });
+
+  it('keeps a supplied FT as a bank-match condition and rejects multiple or malformed v2 links', () => {
+    expect(
+      reduceTelegramAutoDepositProofInput(`FT26001ABCDE ${v2ReceiptUrl}`, 'sms', true),
+    ).toEqual({
+      kind: 'cbe_bank_v2',
+      receiptUrl: v2ReceiptUrl,
+      claimedReference: 'FT26001ABCDE',
+    });
+    expect(
+      reduceTelegramAutoDepositProofInput(
+        'https://mbreciept.cbe.com.et/v2-FT26001ABCDE________',
+        'sms',
+        true,
+      ),
+    ).toEqual({
+      kind: 'cbe_bank_v2',
+      receiptUrl: 'https://mbreciept.cbe.com.et/v2-FT26001ABCDE________',
+    });
+    expect(
+      reduceTelegramAutoDepositProofInput(
+        `${v2ReceiptUrl} https://mbreciept.cbe.com.et/v2-1234567890abcdefghijkl`,
+        'sms',
+        true,
+      ),
+    ).toEqual({ kind: 'selection_required' });
+    expect(reduceTelegramAutoDepositProofInput(`${v2ReceiptUrl}?next=evil`, 'sms', true)).toEqual({
+      kind: 'invalid_input',
+    });
+    expect(reduceTelegramAutoDepositProofInput(v2Sms, 'sms', false)).toEqual({
+      kind: 'invalid_input',
+    });
+  });
+
+  it('routes an identified bank FT through the saved Player action without accepting a malformed v2 URL', () => {
     expect(
       reduceTelegramAutoReceiverSmsTextSubmission(
         {
@@ -108,7 +204,7 @@ describe('Telegram amount-free payment proof input', () => {
         },
         true,
       ),
-    ).toEqual({ kind: 'ask_ft' });
+    ).toEqual({ kind: 'invalid_input' });
   });
 
   it('accepts an explicit bank command when enabled and still identifies the reference itself', () => {

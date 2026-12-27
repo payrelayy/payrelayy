@@ -610,7 +610,8 @@ export type TelegramDepositProofSubmission =
             | 'deposit_proof_command'
             | 'saved_telebirr_proof_command'
             | 'saved_receiver_sms_proof_command'
-            | 'saved_cbe_bank_proof_command';
+            | 'saved_cbe_bank_proof_command'
+            | 'cbe_bank_v2_proof_command';
         }
       >;
     }
@@ -642,6 +643,17 @@ export function reduceTelegramAutoReceiverSmsTextSubmission(
     return undefined;
   if (typeof proofText !== 'string') return { kind: 'invalid_input' };
   const input = reduceTelegramAutoDepositProofInput(proofText, 'sms', cbeBankEnabled);
+  if (input.kind === 'cbe_bank_v2')
+    return {
+      kind: 'action',
+      action: {
+        ...identity,
+        kind: 'cbe_bank_v2_proof_command',
+        receiptUrl: input.receiptUrl,
+        ...(playerId ? { playerId } : {}),
+        ...(input.claimedReference ? { claimedReference: input.claimedReference } : {}),
+      },
+    };
   if (input.kind !== 'candidate') return input;
   return playerId
     ? {
@@ -692,8 +704,19 @@ export function reduceTelegramAutoReceiverSmsMediaSubmission(
     metadata.sourceKind,
     cbeBankEnabled,
   );
-  if (input.kind !== 'candidate') return input;
   const playerId = parseTelegramTelebirrPaymentPromptReply(metadata.replyToMessage);
+  if (input.kind === 'cbe_bank_v2')
+    return {
+      kind: 'action',
+      action: {
+        ...identity,
+        kind: 'cbe_bank_v2_proof_command',
+        receiptUrl: input.receiptUrl,
+        ...(playerId ? { playerId } : {}),
+        ...(input.claimedReference ? { claimedReference: input.claimedReference } : {}),
+      },
+    };
+  if (input.kind !== 'candidate') return input;
   return playerId
     ? {
         kind: 'action',
@@ -834,6 +857,17 @@ export function reduceTelegramDepositProofSubmission(
       : autoDetectProvider
         ? reduceTelegramAutoDepositProofInput(proofText, 'sms', cbeBankEnabled)
         : reduceTelegramDepositProofInput(providerCode, proofText);
+  if (input.kind === 'cbe_bank_v2')
+    return {
+      kind: 'action',
+      action: {
+        ...identity,
+        kind: 'cbe_bank_v2_proof_command',
+        receiptUrl: input.receiptUrl,
+        playerId,
+        ...(input.claimedReference ? { claimedReference: input.claimedReference } : {}),
+      },
+    };
   if (input.kind !== 'candidate') return input;
   return {
     kind: 'action',

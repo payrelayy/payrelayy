@@ -3,7 +3,10 @@ import type {
   TelegramPrivateActionEnvelope,
   TelegramPrivateActionResult,
 } from '@fetanagent/contracts';
-import { protectDepositProofReference } from '@fetanagent/deposit-reference-protection';
+import {
+  protectCbeBankV2Token,
+  protectDepositProofReference,
+} from '@fetanagent/deposit-reference-protection';
 
 import { createTelegramActionSemanticHmac } from './telegram-action-capability.js';
 
@@ -27,6 +30,14 @@ export const CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL = `
   )
 `;
 
+export const CAPTURE_TELEGRAM_CBE_BANK_V2_CANDIDATE_SQL = `
+  select candidate_id, proof_status, submitted_at, request_replayed, duplicate_state
+  from app.capture_telegram_cbe_bank_v2_candidate(
+    $1::uuid,$2::text,$3::text,$4::text,$5::text,
+    $6::smallint,$7::smallint,$8::text,$9::text,$10::text
+  )
+`;
+
 export interface CbeBankCandidateDatabase {
   query(query: string, values: readonly unknown[]): Promise<{ readonly rows: readonly unknown[] }>;
 }
@@ -39,6 +50,7 @@ export async function captureTelegramCbeBankCandidate(
   originInboundEventId: string,
   action: Action,
   config: ApiConfig,
+  v2Token?: string,
 ): Promise<TelegramPrivateActionResult> {
   const runtime = config.telegramPlayerActionRuntime;
   if (
@@ -73,16 +85,32 @@ export async function captureTelegramCbeBankCandidate(
     profileVersion: runtime.depositProofReferenceProfileVersion,
     semanticHmacSecret: config.telegramActionCapability.semanticHmacSecret,
   });
-  const result = await database.query(CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL, [
-    originInboundEventId,
-    action.playerId,
-    protectedReference.ciphertext,
-    protectedReference.fingerprint,
-    protectedReference.masked,
-    protectedReference.keyVersion,
-    runtime.depositProofReferenceProfileVersion,
-    semanticHmac,
-  ]);
+  const protectedV2Token = v2Token
+    ? protectCbeBankV2Token({
+        token: v2Token,
+        referenceFingerprint: protectedReference.fingerprint,
+        secrets: {
+          encryptionSecret: runtime.depositProofReferenceEncryptionMasterSecret,
+          fingerprintSecret: runtime.depositProofReferenceFingerprintMasterSecret,
+        },
+      })
+    : undefined;
+  const result = await database.query(
+    protectedV2Token
+      ? CAPTURE_TELEGRAM_CBE_BANK_V2_CANDIDATE_SQL
+      : CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL,
+    [
+      originInboundEventId,
+      action.playerId,
+      protectedReference.ciphertext,
+      protectedReference.fingerprint,
+      protectedReference.masked,
+      protectedReference.keyVersion,
+      runtime.depositProofReferenceProfileVersion,
+      semanticHmac,
+      ...(protectedV2Token ? [protectedV2Token.ciphertext, protectedV2Token.fingerprint] : []),
+    ],
+  );
   const row = result.rows[0];
   if (
     result.rows.length !== 1 ||

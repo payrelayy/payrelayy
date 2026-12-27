@@ -8,7 +8,7 @@ import {
   extractTelebirrReferenceCandidates,
   type TelebirrCandidateSourceKind,
 } from '@fetanagent/telebirr-verification-foundation/candidate-extraction';
-import { extractCbeBankCandidate } from '@fetanagent/cbe-bank-receipt';
+import { extractCbeBankCandidate, extractCbeBankV2Urls } from '@fetanagent/cbe-bank-receipt';
 
 export const TELEGRAM_DEPOSIT_PROOF_COMMAND_MAX_BYTES =
   TELEBIRR_CANDIDATE_EXTRACTION_MAX_INPUT_BYTES;
@@ -33,6 +33,11 @@ export type TelegramAutoDepositProofInput =
       readonly kind: 'candidate';
       readonly providerCode: 'cbe_bank';
       readonly transactionReference: string;
+    }
+  | {
+      readonly kind: 'cbe_bank_v2';
+      readonly receiptUrl: string;
+      readonly claimedReference?: string;
     }
   | { readonly kind: 'ask_ft' };
 
@@ -204,8 +209,24 @@ export function reduceTelegramAutoDepositProofInput(
 ): TelegramAutoDepositProofInput {
   const existing = reduceTelegramAutoReceiverSmsProofInput(text, sourceKind);
   if (!cbeBankEnabled || !isBoundedTelegramDepositProofText(text)) return existing;
-  const bank = extractCbeBankCandidate(text);
+  const v2 = extractCbeBankV2Urls(text);
+  if (v2.kind === 'invalid') return { kind: 'invalid_input' };
+  if (v2.kind === 'ambiguous') return { kind: 'selection_required' };
+  // The opaque v2 token is not an FT. A token may happen to contain twelve FT-shaped bytes;
+  // only an FT stated separately by the customer should become a bank-match condition.
+  const bank = extractCbeBankCandidate(
+    v2.kind === 'one' ? text.replaceAll(v2.receiptUrl, ' ') : text,
+  );
   if (bank.kind === 'ambiguous') return { kind: 'selection_required' };
+  if (v2.kind === 'one') {
+    if (existing.kind === 'candidate' || existing.kind === 'selection_required')
+      return { kind: 'selection_required' };
+    return {
+      kind: 'cbe_bank_v2',
+      receiptUrl: v2.receiptUrl,
+      ...(bank.kind === 'reference' ? { claimedReference: bank.reference } : {}),
+    };
+  }
   if (bank.kind === 'reference') {
     return existing.kind === 'candidate' && existing.transactionReference !== bank.reference
       ? { kind: 'selection_required' }

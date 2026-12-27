@@ -31,6 +31,8 @@ const PREVIOUS_TELEBIRR_PROOF_OPTIONS_TEXT = 'You can also paste the receipt lin
 const CURRENT_TELEBIRR_PROOF_OPTIONS_TEXT =
   'You can also send the full message, receipt link, JPG/PNG screenshot, or PDF (up to 5 MB).';
 const PAYMENT_PROOF_INSTRUCTION_TEXT = 'After paying, send your receipt or reference here.';
+const CBE_BANK_V2_PROOF_HINT_TEXT =
+  'For CBE Bank, you can send the official v2 receipt link or the full CBE SMS.';
 const RECEIVER_NUMBER_COPY_HINT_TEXT = 'ℹ️የስልክ ቁጥሩን በመጫን ብቻ Copy ማድረግ ትችላለህ።';
 const RECENT_PAYMENT_PROOF_INSTRUCTION_TEXT =
   'After paying, send reference, SMS, receipt link, screenshot or PDF here.';
@@ -262,6 +264,9 @@ function renderTelegramCombinedPaymentPrompt(
     conciseProofText
       ? PAYMENT_PROOF_INSTRUCTION_TEXT
       : 'After paying, send one reference, SMS, receipt link, screenshot or PDF (max 5 MB) here.',
+    ...(input.receivers.some((receiver) => receiver.providerCode === 'cbe_bank')
+      ? [CBE_BANK_V2_PROOF_HINT_TEXT]
+      : []),
   ].join('\n');
 }
 
@@ -304,17 +309,19 @@ export function parseTelegramCombinedPaymentPromptReply(value: unknown): string 
       true,
     );
     const previousPrompt = renderTelegramCombinedPaymentPrompt(input, false, true, true);
-    return replyText === currentPrompt ||
-      replyText === priorPromptWithCopyHint ||
-      replyText === previousPrompt ||
-      replyText ===
-        previousPrompt.replace(
-          PAYMENT_PROOF_INSTRUCTION_TEXT,
-          RECENT_PAYMENT_PROOF_INSTRUCTION_TEXT,
-        ) ||
-      replyText === renderTelegramCombinedPaymentPrompt(input, false, true, false) ||
-      replyText === renderTelegramCombinedPaymentPrompt(input, false, false, false) ||
-      replyText === renderTelegramCombinedPaymentPrompt(input, true, false, false)
+    const recognizedCards = [
+      currentPrompt,
+      priorPromptWithCopyHint,
+      previousPrompt,
+      previousPrompt.replace(PAYMENT_PROOF_INSTRUCTION_TEXT, RECENT_PAYMENT_PROOF_INSTRUCTION_TEXT),
+      renderTelegramCombinedPaymentPrompt(input, false, true, false),
+      renderTelegramCombinedPaymentPrompt(input, false, false, false),
+      renderTelegramCombinedPaymentPrompt(input, true, false, false),
+    ];
+    return recognizedCards.some(
+      (card) =>
+        replyText === card || replyText === card.replace(`\n${CBE_BANK_V2_PROOF_HINT_TEXT}`, ''),
+    )
       ? playerId
       : undefined;
   } catch {

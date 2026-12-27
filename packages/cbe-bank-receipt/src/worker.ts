@@ -1,10 +1,16 @@
 import {
+  unprotectCbeBankV2Token,
   unprotectDepositProofReference,
   unprotectReceiverAccountReference,
   type DepositReferenceProtectionSecrets,
 } from '@fetanagent/deposit-reference-protection';
 
-import { lookupCbeBankReceipt, type CbeBankLookup } from './lookup.js';
+import {
+  lookupCbeBankReceipt,
+  type CbeBankLookup,
+  type CbeBankReceiverRevision,
+} from './lookup.js';
+import { lookupCbeBankV2Receipt, type CbeBankV2Lookup } from './v2.js';
 
 export interface CbeBankLookupJob {
   readonly candidateId: string;
@@ -12,6 +18,8 @@ export interface CbeBankLookupJob {
   readonly referenceCiphertext: string;
   readonly referenceFingerprint: string;
   readonly referenceMasked: string;
+  readonly v2TokenCiphertext?: string | null;
+  readonly v2TokenFingerprint?: string | null;
   readonly receivers: readonly {
     readonly id: string;
     readonly version: number;
@@ -65,6 +73,81 @@ function completionFromLookup(result: CbeBankLookup): CbeBankLookupCompletion {
   return result;
 }
 
+function sameName(left: string, right: string): boolean {
+  const normalize = (value: string) =>
+    value
+      .normalize('NFKC')
+      .toLocaleLowerCase('en-US')
+      .replace(/[.'-]/gu, ' ')
+      .replace(/\s+/gu, ' ')
+      .trim();
+  return normalize(left) === normalize(right);
+}
+
+function validReceivers(receivers: readonly CbeBankReceiverRevision[]): boolean {
+  return (
+    receivers.length >= 1 &&
+    receivers.length <= 8 &&
+    receivers.filter((receiver) => receiver.active).length === 1 &&
+    new Set(receivers.map((receiver) => receiver.accountNumber.slice(-8))).size ===
+      receivers.length &&
+    receivers.every(
+      (receiver) =>
+        /^1000[0-9]{9}$/u.test(receiver.accountNumber) &&
+        receiver.id.length > 0 &&
+        Number.isSafeInteger(receiver.version) &&
+        receiver.version >= 1 &&
+        receiver.holderName.trim().length >= 3,
+    )
+  );
+}
+
+function completionFromV2(
+  result: CbeBankV2Lookup,
+  reference: string,
+  receivers: readonly CbeBankReceiverRevision[],
+): CbeBankLookupCompletion {
+  if (result.kind === 'found') {
+    if (result.facts.reference !== reference)
+      return { kind: 'review', reason: 'conflicting_facts' };
+    if (!validReceivers(receivers)) return { kind: 'review', reason: 'receiver_mismatch' };
+    const matches = receivers.filter(
+      (receiver) =>
+        receiver.accountNumber.slice(-4) === result.facts.receiverSuffix4 &&
+        sameName(receiver.holderName, result.facts.receiverName),
+    );
+    if (matches.length > 1) return { kind: 'review', reason: 'ambiguous' };
+    const receiver = matches[0];
+    if (!receiver)
+      return {
+        kind: 'review',
+        reason: receivers.some(
+          (known) => known.accountNumber.slice(-4) === result.facts.receiverSuffix4,
+        )
+          ? 'receiver_mismatch'
+          : 'confirmed_wrong_receiver',
+      };
+    return {
+      kind: receiver.active ? 'found' : 'old_receiver',
+      receiverId: receiver.id,
+      receiverVersion: receiver.version,
+      amountMinor: result.facts.amountMinor,
+      occurredAt: result.facts.occurredAt,
+      // The live SQL column retains this name; for v2 it stores the bank JSON digest.
+      pdfSha256: result.digest,
+    };
+  }
+  if (result.kind === 'review')
+    return {
+      kind: 'review',
+      reason:
+        result.reason === 'conflicting_facts' || result.reason === 'bank_status'
+          ? 'conflicting_facts'
+          : 'parse',
+    };
+  return result.kind === 'invalid' ? { kind: 'review', reason: 'parse' } : result;
+}
+
 /** Claims may run concurrently; the database owns leases and all settlement decisions. */
 export async function runCbeBankLookupBatch(input: {
   readonly queue: CbeBankLookupQueue;
@@ -74,6 +157,7 @@ export async function runCbeBankLookupBatch(input: {
   readonly concurrency?: number;
   readonly fetch?: typeof fetch;
   readonly lookup?: typeof lookupCbeBankReceipt;
+  readonly v2Lookup?: typeof lookupCbeBankV2Receipt;
   readonly onResult?: (result: {
     readonly referenceMasked: string;
     readonly kind: CbeBankLookupCompletion['kind'];
@@ -123,12 +207,33 @@ export async function runCbeBankLookupBatch(input: {
           holderName: receiver.holderName,
           active: receiver.active,
         }));
-        const result = await (input.lookup ?? lookupCbeBankReceipt)(
-          reference,
-          receivers,
-          input.fetch ? { fetch: input.fetch } : {},
-        );
-        completion = completionFromLookup(result);
+        if (job.v2TokenCiphertext != null || job.v2TokenFingerprint != null) {
+          if (
+            typeof job.v2TokenCiphertext !== 'string' ||
+            typeof job.v2TokenFingerprint !== 'string'
+          ) {
+            completion = { kind: 'review', reason: 'conflicting_facts' };
+          } else {
+            const token = unprotectCbeBankV2Token({
+              ciphertext: job.v2TokenCiphertext,
+              fingerprint: job.v2TokenFingerprint,
+              referenceFingerprint: job.referenceFingerprint,
+              secrets: input.referenceSecrets,
+            });
+            const result = await (input.v2Lookup ?? lookupCbeBankV2Receipt)(
+              `https://mbreciept.cbe.com.et/${token}`,
+              { expectedReference: reference, ...(input.fetch ? { fetch: input.fetch } : {}) },
+            );
+            completion = completionFromV2(result, reference, receivers);
+          }
+        } else {
+          const result = await (input.lookup ?? lookupCbeBankReceipt)(
+            reference,
+            receivers,
+            input.fetch ? { fetch: input.fetch } : {},
+          );
+          completion = completionFromLookup(result);
+        }
       } catch {
         completion = { kind: 'review', reason: 'receiver_mismatch' };
       }

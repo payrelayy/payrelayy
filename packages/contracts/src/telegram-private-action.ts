@@ -203,6 +203,15 @@ export type TelegramPrivateActionEnvelope =
       readonly transactionReference: string;
     })
   | (TelegramPrivateActionIdentity & {
+      /** A bank-hosted v2 URL is a lookup candidate; only protected bank facts can authorize credit. */
+      readonly kind: 'cbe_bank_v2_proof_command';
+      readonly receiptUrl: string;
+      /** Explicit Player selection, or omitted to use the existing saved-Player flow. */
+      readonly playerId?: string;
+      /** If the same message names an FT, the bank lookup must agree before intake. */
+      readonly claimedReference?: string;
+    })
+  | (TelegramPrivateActionIdentity & {
       readonly kind: 'player_registration_callback';
       /** Opaque, compact capability presentation; never log this raw value. */
       readonly callbackData: string;
@@ -659,6 +668,26 @@ export type TelegramPrivateActionResult =
         | 'other_account_pending'
         | 'closed'
         | 'recorded_elsewhere';
+    }
+  | {
+      readonly version: 1;
+      /** The official v2 source could not be read; request a canonical FT without rejecting payment. */
+      readonly outcome: 'cbe_bank_v2_reference_needed';
+    }
+  | {
+      readonly version: 1;
+      /** The official v2 token was conclusively absent or invalid; no payment claim was made. */
+      readonly outcome: 'cbe_bank_v2_invalid_receipt';
+    }
+  | {
+      readonly version: 1;
+      /** A customer-supplied FT differs from the official v2 payment reference; no claim was made. */
+      readonly outcome: 'cbe_bank_v2_reference_conflict';
+    }
+  | {
+      readonly version: 1;
+      /** The official v2 receipt is readable but its bank status is not completed. */
+      readonly outcome: 'cbe_bank_v2_not_completed';
     }
   | {
       readonly version: 1;

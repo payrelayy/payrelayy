@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  protectCbeBankV2Token,
   protectDepositProofReference,
   protectReceiverAccountReference,
 } from '@fetanagent/deposit-reference-protection';
@@ -44,7 +45,209 @@ function job(index: number): CbeBankLookupJob {
   };
 }
 
+function v2Job(index: number, receivers = [receiver]): CbeBankLookupJob {
+  const base = job(index);
+  const token = protectCbeBankV2Token({
+    token: 'v2-AbCdEfGhIjKlMnOpQrSt',
+    referenceFingerprint: base.referenceFingerprint,
+    secrets: referenceSecrets,
+  });
+  return {
+    ...base,
+    v2TokenCiphertext: token.ciphertext,
+    v2TokenFingerprint: token.fingerprint,
+    receivers,
+  };
+}
+
+function bankFacts(reference: string, receiverSuffix4 = '6789', receiverName = 'Example Receiver') {
+  return {
+    reference,
+    amountMinor: 20_000,
+    occurredAt: '2026-12-27T15:04:00.000Z',
+    receiverName,
+    receiverSuffix4,
+  };
+}
+
 describe('durable CBE Bank source worker', () => {
+  it('uses a protected v2 token and bank JSON facts without trying the PDF service', async () => {
+    const completed: CbeBankLookupCompletion[] = [];
+    let pdfCalls = 0;
+    const reference = 'FT260000001A';
+    await runCbeBankLookupBatch({
+      queue: {
+        claim: async () => v2Job(1),
+        complete: async (_candidateId, _leaseToken, result) => {
+          completed.push(result);
+        },
+      },
+      referenceSecrets,
+      receiverSecrets,
+      maxJobs: 1,
+      lookup: async () => {
+        pdfCalls++;
+        return { kind: 'unavailable' };
+      },
+      v2Lookup: async (url, options) => {
+        expect(url).toBe('https://mbreciept.cbe.com.et/v2-AbCdEfGhIjKlMnOpQrSt');
+        expect(options.expectedReference).toBe(reference);
+        return { kind: 'found', facts: bankFacts(reference), digest: 'a'.repeat(64) };
+      },
+    });
+    expect(pdfCalls).toBe(0);
+    expect(completed).toEqual([
+      {
+        kind: 'found',
+        receiverId: receiver.id,
+        receiverVersion: receiver.version,
+        amountMinor: 20_000,
+        occurredAt: '2026-12-27T15:04:00.000Z',
+        pdfSha256: 'a'.repeat(64),
+      },
+    ]);
+    expect(JSON.stringify(completed)).not.toMatch(/FT260000001A|v2-AbCdEf/u);
+  });
+
+  it('keeps a v2 receipt for a previous receiver out of automatic credit', async () => {
+    const newAccount = protectReceiverAccountReference({
+      provider: 'cbe_bank',
+      reference: '1000123450000',
+      secrets: receiverSecrets,
+    });
+    const current = {
+      ...receiver,
+      id: 'current',
+      ciphertext: newAccount.ciphertext,
+      fingerprint: newAccount.fingerprint,
+      masked: newAccount.masked,
+    };
+    const completed: CbeBankLookupCompletion[] = [];
+    await runCbeBankLookupBatch({
+      queue: {
+        claim: async () => v2Job(2, [current, { ...receiver, active: false }]),
+        complete: async (_candidateId, _leaseToken, result) => {
+          completed.push(result);
+        },
+      },
+      referenceSecrets,
+      receiverSecrets,
+      maxJobs: 1,
+      v2Lookup: async (_url, options) => ({
+        kind: 'found',
+        facts: bankFacts(options.expectedReference!),
+        digest: 'b'.repeat(64),
+      }),
+      lookup: async () => {
+        throw new Error('PDF fallback must not run');
+      },
+    });
+    expect(completed[0]).toMatchObject({
+      kind: 'old_receiver',
+      receiverId: receiver.id,
+      receiverVersion: receiver.version,
+    });
+  });
+
+  it('holds ambiguous or mismatched v2 receivers', async () => {
+    const collidingAccount = protectReceiverAccountReference({
+      provider: 'cbe_bank',
+      reference: '1000987656789',
+      secrets: receiverSecrets,
+    });
+    const historical = {
+      ...receiver,
+      id: 'old',
+      active: false,
+      ciphertext: collidingAccount.ciphertext,
+      fingerprint: collidingAccount.fingerprint,
+      masked: collidingAccount.masked,
+    };
+    for (const [receivers, suffix, name, reason] of [
+      [[receiver, historical], '6789', 'Example Receiver', 'ambiguous'],
+      [[receiver], '0000', 'Example Receiver', 'confirmed_wrong_receiver'],
+      [[receiver], '6789', 'Different Receiver', 'receiver_mismatch'],
+    ] as const) {
+      const completed: CbeBankLookupCompletion[] = [];
+      await runCbeBankLookupBatch({
+        queue: {
+          claim: async () => v2Job(3, [...receivers]),
+          complete: async (_candidateId, _leaseToken, result) => {
+            completed.push(result);
+          },
+        },
+        referenceSecrets,
+        receiverSecrets,
+        maxJobs: 1,
+        v2Lookup: async (_url, options) => ({
+          kind: 'found',
+          facts: bankFacts(options.expectedReference!, suffix, name),
+          digest: 'c'.repeat(64),
+        }),
+        lookup: async () => {
+          throw new Error('PDF fallback must not run');
+        },
+      });
+      expect(completed).toEqual([{ kind: 'review', reason }]);
+    }
+  });
+
+  it('holds conflicting FTs, unavailable v2 source, and protected-token tampering without PDF fallback', async () => {
+    const outcomes = [
+      { kind: 'found' as const, facts: bankFacts('FT260000009A'), digest: 'd'.repeat(64) },
+      { kind: 'review' as const, reason: 'conflicting_facts' as const },
+      { kind: 'review' as const, reason: 'bank_status' as const },
+      { kind: 'unavailable' as const },
+      { kind: 'not_found_yet' as const },
+    ];
+    const expected = [
+      { kind: 'review', reason: 'conflicting_facts' },
+      { kind: 'review', reason: 'conflicting_facts' },
+      { kind: 'review', reason: 'conflicting_facts' },
+      { kind: 'unavailable' },
+      { kind: 'not_found_yet' },
+    ];
+    for (const [index, outcome] of outcomes.entries()) {
+      const completed: CbeBankLookupCompletion[] = [];
+      await runCbeBankLookupBatch({
+        queue: {
+          claim: async () => v2Job(index + 4),
+          complete: async (_candidateId, _leaseToken, result) => {
+            completed.push(result);
+          },
+        },
+        referenceSecrets,
+        receiverSecrets,
+        maxJobs: 1,
+        v2Lookup: async () => outcome,
+        lookup: async () => {
+          throw new Error('PDF fallback must not run');
+        },
+      });
+      expect(completed).toEqual([expected[index]]);
+    }
+    const original = v2Job(9);
+    const completed: CbeBankLookupCompletion[] = [];
+    await runCbeBankLookupBatch({
+      queue: {
+        claim: async () => ({ ...original, v2TokenFingerprint: 'a'.repeat(64) }),
+        complete: async (_candidateId, _leaseToken, result) => {
+          completed.push(result);
+        },
+      },
+      referenceSecrets,
+      receiverSecrets,
+      maxJobs: 1,
+      v2Lookup: async () => {
+        throw new Error('Tampered token must not be used');
+      },
+      lookup: async () => {
+        throw new Error('PDF fallback must not run');
+      },
+    });
+    expect(completed[0]?.kind).toBe('review');
+  });
+
   it('bounds 100 local claims to four concurrent reads and never returns raw identifiers', async () => {
     const jobs = Array.from({ length: 100 }, (_, index) => job(index));
     const completed: CbeBankLookupCompletion[] = [];

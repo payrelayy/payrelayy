@@ -323,6 +323,20 @@ export function presentTelegramPlayerIdFlowResult(
       return result.matchStatus === 'already_used'
         ? depositReply(TELEGRAM_PAYMENT_ALREADY_USED_TEXT)
         : { kind: 'message', text: TELEGRAM_PAYMENT_RECEIVED_TEXT };
+    case 'cbe_bank_v2_reference_needed':
+      return depositReply(
+        'I couldn’t read the CBE Bank receipt right now. Please send its 12-character transaction ID beginning FT.',
+      );
+    case 'cbe_bank_v2_invalid_receipt':
+      return depositReply('❌ Deposit not credited. Check the receipt link or contact support.');
+    case 'cbe_bank_v2_reference_conflict':
+      return depositReply(
+        'The FT you sent does not match this CBE Bank receipt. Resend the receipt link without that FT, or send the matching FT.',
+      );
+    case 'cbe_bank_v2_not_completed':
+      return depositReply(
+        'This CBE Bank receipt is not marked completed yet. Check again later or contact support if CBE shows it completed.',
+      );
     case 'telebirr_routine_candidate_already_used':
       return depositReply(TELEGRAM_PAYMENT_ALREADY_USED_TEXT);
     case 'telebirr_live_verification_queued':

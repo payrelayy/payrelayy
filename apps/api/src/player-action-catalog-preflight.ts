@@ -59,6 +59,10 @@ const RECEIVER_SMS_CANDIDATE_FUNCTION =
   'app.capture_telegram_receiver_sms_candidate(uuid,text,text,text,text,text,smallint,smallint,text)';
 const CBE_BANK_CANDIDATE_FUNCTION =
   'app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text)';
+// Stage the API before granting the new v2 source intake. Both catalog states
+// must pass readiness while the existing FT route remains live.
+const CBE_BANK_V2_CANDIDATE_FUNCTION =
+  'app.capture_telegram_cbe_bank_v2_candidate(uuid,text,text,text,text,smallint,smallint,text,text,text)';
 const CBE_BANK_DESTINATION_FUNCTION = 'app.prepare_telegram_cbe_bank_destination(uuid,text)';
 // The runtime grant is added after the replacement API is healthy. During the
 // handoff this one function may exist with or without that direct grant.
@@ -86,17 +90,19 @@ function buildPlayerActionCatalogPreflightSql(
     ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
     ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
     ...(cbeBankCandidateEnabled
-      ? [CBE_BANK_CANDIDATE_FUNCTION, CBE_BANK_DESTINATION_FUNCTION]
+      ? [CBE_BANK_CANDIDATE_FUNCTION, CBE_BANK_V2_CANDIDATE_FUNCTION, CBE_BANK_DESTINATION_FUNCTION]
       : []),
+  ];
+  const optionalFunctions = [
+    ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
+    ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
+    ...(cbeBankCandidateEnabled ? [CBE_BANK_V2_CANDIDATE_FUNCTION] : []),
   ];
   const allowedFunctionSql = allowedFunctions
     .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)
     .join(',\n        ');
   // COALESCE is SQL syntax, so it cannot be qualified with pg_catalog.
-  const optionalGrantCountSql = [
-    ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
-    ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
-  ]
+  const optionalGrantCountSql = [...optionalFunctions]
     .map(
       (signature) =>
         ` + coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
@@ -104,10 +110,7 @@ function buildPlayerActionCatalogPreflightSql(
     .join('');
   // A staged function may exist before its runtime grant. Hardening must
   // inspect every function that exists, while the exact surface counts grants.
-  const optionalPresentCountSql = [
-    ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
-    ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
-  ]
+  const optionalPresentCountSql = [...optionalFunctions]
     .map((signature) => ` + (pg_catalog.to_regprocedure('${signature}') is not null)::integer`)
     .join('');
   const mediaGrantCountSql = OPTIONAL_MEDIA_QUEUE_FUNCTIONS.map(
@@ -115,10 +118,7 @@ function buildPlayerActionCatalogPreflightSql(
       `coalesce(pg_catalog.has_function_privilege(current_user,
         pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
   ).join(' + ');
-  const requiredFunctionCount =
-    allowedFunctions.length -
-    OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS.length -
-    OPTIONAL_MEDIA_QUEUE_FUNCTIONS.length;
+  const requiredFunctionCount = allowedFunctions.length - optionalFunctions.length;
 
   /** Catalog-only and row-data-free. Every boolean must be true or readiness fails closed. */
   return `
@@ -289,7 +289,11 @@ function buildPlayerActionCatalogPreflightSql(
               ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
               ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
               ...(cbeBankCandidateEnabled
-                ? [CBE_BANK_CANDIDATE_FUNCTION, CBE_BANK_DESTINATION_FUNCTION]
+                ? [
+                    CBE_BANK_CANDIDATE_FUNCTION,
+                    CBE_BANK_V2_CANDIDATE_FUNCTION,
+                    CBE_BANK_DESTINATION_FUNCTION,
+                  ]
                 : []),
             ]
               .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)

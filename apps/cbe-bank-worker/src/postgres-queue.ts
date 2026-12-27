@@ -10,6 +10,8 @@ const CIPHERTEXT =
   /^v2[.]cbe_bank[.][A-Za-z0-9_-]{16}[.][A-Za-z0-9_-]{22}[.][A-Za-z0-9_-]{11,43}$/u;
 const RECEIVER_CIPHERTEXT =
   /^receiver-v1[.]cbe_bank[.][A-Za-z0-9_-]{16}[.][A-Za-z0-9_-]{22}[.][A-Za-z0-9_-]{12,32}$/u;
+const V2_CIPHERTEXT =
+  /^cbe-bank-v2-token-v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{26,90}$/u;
 
 export interface CbeBankDatabase {
   query(query: string, values: readonly unknown[]): Promise<{ readonly rows: readonly unknown[] }>;
@@ -23,10 +25,16 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function jobFromRow(value: unknown): CbeBankLookupJob {
   const row = record(value);
+  const hasV2Columns =
+    row !== undefined &&
+    Object.hasOwn(row, 'v2_token_ciphertext') &&
+    Object.hasOwn(row, 'v2_token_fingerprint');
   if (
     !row ||
     Object.keys(row).sort().join() !==
-      'candidate_id,lease_token,receiver_revisions,reference_ciphertext,reference_fingerprint,reference_masked' ||
+      (hasV2Columns
+        ? 'candidate_id,lease_token,receiver_revisions,reference_ciphertext,reference_fingerprint,reference_masked,v2_token_ciphertext,v2_token_fingerprint'
+        : 'candidate_id,lease_token,receiver_revisions,reference_ciphertext,reference_fingerprint,reference_masked') ||
     typeof row.candidate_id !== 'string' ||
     !UUID.test(row.candidate_id) ||
     typeof row.lease_token !== 'string' ||
@@ -39,7 +47,14 @@ function jobFromRow(value: unknown): CbeBankLookupJob {
     !/^\*{3}[A-Z0-9]{4}$/u.test(row.reference_masked) ||
     !Array.isArray(row.receiver_revisions) ||
     row.receiver_revisions.length < 1 ||
-    row.receiver_revisions.length > 8
+    row.receiver_revisions.length > 8 ||
+    (hasV2Columns && (row.v2_token_ciphertext === null) !== (row.v2_token_fingerprint === null)) ||
+    (hasV2Columns &&
+      row.v2_token_ciphertext !== null &&
+      (typeof row.v2_token_ciphertext !== 'string' ||
+        !V2_CIPHERTEXT.test(row.v2_token_ciphertext) ||
+        typeof row.v2_token_fingerprint !== 'string' ||
+        !HEX.test(row.v2_token_fingerprint)))
   )
     throw new Error('CBE Bank lookup row is unavailable.');
   const receivers = row.receiver_revisions.map((value: unknown) => {
@@ -80,6 +95,12 @@ function jobFromRow(value: unknown): CbeBankLookupJob {
     referenceCiphertext: row.reference_ciphertext,
     referenceFingerprint: row.reference_fingerprint,
     referenceMasked: row.reference_masked,
+    ...(typeof row.v2_token_ciphertext === 'string' && typeof row.v2_token_fingerprint === 'string'
+      ? {
+          v2TokenCiphertext: row.v2_token_ciphertext,
+          v2TokenFingerprint: row.v2_token_fingerprint,
+        }
+      : {}),
     receivers,
   };
 }
@@ -88,7 +109,26 @@ function jobFromRow(value: unknown): CbeBankLookupJob {
 export function createCbeBankPostgresLookupQueue(database: CbeBankDatabase): CbeBankLookupQueue {
   return {
     async claim() {
-      const result = await database.query('select * from app.claim_cbe_bank_lookup_job()', []);
+      const version = await database.query(
+        `select coalesce(pg_catalog.has_function_privilege(current_user,
+          pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v2()'),
+          'EXECUTE'),false) as v2_available`,
+        [],
+      );
+      const state = record(version.rows[0]);
+      if (
+        version.rows.length !== 1 ||
+        !state ||
+        Object.keys(state).join() !== 'v2_available' ||
+        typeof state.v2_available !== 'boolean'
+      )
+        throw new Error('CBE Bank lookup source version is unavailable.');
+      const result = await database.query(
+        state.v2_available
+          ? 'select * from app.claim_cbe_bank_lookup_job_v2()'
+          : 'select * from app.claim_cbe_bank_lookup_job()',
+        [],
+      );
       if (result.rows.length === 0) return undefined;
       if (result.rows.length !== 1) throw new Error('CBE Bank lookup claim is unavailable.');
       return jobFromRow(result.rows[0]);

@@ -96,6 +96,7 @@ export function registerCbeBankLocalSqlTests(
         '20261227143000_cbe_bank_unavailable_owner_resolution.sql',
         '20261227160000_owner_pause_payment_review_guard.sql',
         '20261227161000_owner_pause_safe_resolution.sql',
+        '20261227162000_method_pause_history_independent_of_global_resume.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(

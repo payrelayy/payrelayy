@@ -2424,6 +2424,54 @@ export function registerCbeBankLocalSqlTests(
       }
     });
 
+    it('keeps a method Off hold when all deposits resume before that method does', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await client.query(`update app.owner_deposit_availability set enabled=true
+          where singleton`);
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false
+          where provider_code='telebirr'`);
+        const now = (
+          await client.query<{ at: Date }>('select clock_timestamp() as at')
+        ).rows[0]!.at.getTime();
+        for (const [enabled, offset] of [
+          [false, -70_000],
+          [true, -50_000],
+        ] as const)
+          await client.query(
+            `insert into app.owner_deposit_availability_requests
+            (request_id,requested_enabled,actor_admin_id,recorded_at)
+            values($1::uuid,$2::boolean,$3::uuid,$4::timestamptz)`,
+            [randomUUID(), enabled, getOwnerAdminId(), new Date(now + offset)],
+          );
+        for (const [enabled, offset] of [
+          [false, -60_000],
+          [true, -30_000],
+        ] as const)
+          await client.query(
+            `insert into app.owner_provider_deposit_control_requests
+            (request_id,provider_code,requested_enabled,actor_admin_id,recorded_at)
+            values($1::uuid,'telebirr',$2::boolean,$3::uuid,$4::timestamptz)`,
+            [randomUUID(), enabled, getOwnerAdminId(), new Date(now + offset)],
+          );
+        const result = await client.query<{ held_during: boolean; held_after: boolean }>(
+          `select
+            app.owner_payment_has_pause_history('telebirr',$1,$2) as held_during,
+            app.owner_payment_has_pause_history('telebirr',$1,$3) as held_after`,
+          [
+            new Date(now),
+            new Date(now - 40_000),
+            new Date(now - 20_000),
+          ],
+        );
+        expect(result.rows).toEqual([{ held_during: true, held_after: false }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
     it.each([
       ['telebirr', 'method'],
       ['cbe_birr', 'global'],

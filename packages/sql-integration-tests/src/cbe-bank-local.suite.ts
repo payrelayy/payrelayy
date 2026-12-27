@@ -92,6 +92,7 @@ export function registerCbeBankLocalSqlTests(
         '20261226205000_receiver_review_immediate_presentation.sql',
         '20261227110000_isolated_owner_review_receiver_rotation.sql',
         '20261227120000_cbe_bank_isolated_owner_review_receiver_rotation.sql',
+        '20261227130000_cbe_bank_confirmed_wrong_receiver.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -1202,6 +1203,94 @@ export function registerCbeBankLocalSqlTests(
           payment_status: 'rejected',
           status_detail: 'Receipt not verified; no automatic credit',
         });
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('rejects a confirmed unrelated bank receiver once without a payment claim', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled = true, receiver_rotation_pending = false
+          where provider_code = 'cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled = true,
+          cutover_at = clock_timestamp() - interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode = 'live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await persistentPolicyFixture(client, getOwnerAuthUserId());
+        const submitted = await candidate(client, getOwnerAdminId(), digest());
+        const claimed = await client.query<{ candidate_id: string; lease_token: string }>(
+          `select candidate_id,lease_token from app.claim_cbe_bank_lookup_job()`,
+        );
+        expect(claimed.rows[0]?.candidate_id).toBe(submitted.candidate_id);
+        const completed = await client.query<{ outcome: string }>(
+          `select app.complete_cbe_bank_lookup_job(
+            $1::uuid,$2::uuid,'review',null,null,null,null,null,
+            'confirmed_wrong_receiver') as outcome`,
+          [submitted.candidate_id, claimed.rows[0]!.lease_token],
+        );
+        expect(completed.rows[0]!.outcome).toBe('held_review');
+        const state = await client.query<{
+          status: string;
+          hold_reason: string;
+          duplicate_state: string;
+          observations: string;
+          claims: string;
+        }>(
+          `select job.status,hold.reason_code as hold_reason,
+            app.cbe_bank_duplicate_state($1::uuid) as duplicate_state,
+            (select count(*)::text from app.cbe_bank_receipt_observations observation
+              where observation.candidate_id=$1::uuid) as observations,
+            (select count(*)::text from app.cbe_bank_settlement_lineages lineage
+              where lineage.candidate_id=$1::uuid) as claims
+          from app.cbe_bank_lookup_jobs job
+          join app.cbe_bank_review_holds hold on hold.candidate_id=job.candidate_id
+          where job.candidate_id=$1::uuid`,
+          [submitted.candidate_id],
+        );
+        expect(state.rows).toEqual([
+          {
+            status: 'held_review',
+            hold_reason: 'confirmed_wrong_receiver',
+            duplicate_state: 'closed',
+            observations: '0',
+            claims: '0',
+          },
+        ]);
+        const ownerList = await client.query<{
+          candidate_id: string;
+          payment_status: string;
+          status_detail: string;
+        }>(
+          `select candidate_id,payment_status,status_detail
+          from app.list_owner_cbe_bank_submitted_payments($1::uuid,'rejected',25,0)`,
+          [getOwnerAuthUserId()],
+        );
+        expect(ownerList.rows).toContainEqual({
+          candidate_id: submitted.candidate_id,
+          payment_status: 'rejected',
+          status_detail: 'Receipt paid to a different receiver; no automatic credit',
+        });
+        const delivery = await client.query<{
+          notification_id: string;
+          notification_lease_token: string;
+          notification_outcome_code: string;
+        }>(`select notification_id,notification_lease_token,notification_outcome_code
+          from app.claim_telegram_deposit_outcome_notification()`);
+        expect(delivery.rows).toHaveLength(1);
+        expect(delivery.rows[0]!.notification_outcome_code).toBe('wrong_receiver');
+        await client.query(
+          `select app.complete_telegram_deposit_outcome_notification(
+            $1::uuid,$2::uuid,'sent',42)`,
+          [delivery.rows[0]!.notification_id, delivery.rows[0]!.notification_lease_token],
+        );
+        const repeat = await client.query(
+          'select * from app.claim_telegram_deposit_outcome_notification()',
+        );
+        expect(repeat.rows).toHaveLength(0);
       } finally {
         await client.query('rollback');
       }

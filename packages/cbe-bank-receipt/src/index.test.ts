@@ -260,11 +260,28 @@ describe('CBE Bank source lookup', () => {
     ).toEqual({ outcome: 'ambiguous', reason: 'conflicting_facts' });
   });
 
-  it('holds a reference or receiver mismatch, and an old receiver', async () => {
-    expect((await lookupCbeBankReceipt(REFERENCE, [RECEIVER], source('4321'))).kind).toBe('review');
+  it('classifies only a bank PDF for an unconfigured receiver as confirmed wrong', async () => {
+    expect(await lookupCbeBankReceipt(REFERENCE, [RECEIVER], source('7102'))).toEqual({
+      kind: 'review',
+      reason: 'confirmed_wrong_receiver',
+    });
     expect(
-      (await lookupCbeBankReceipt(REFERENCE, [RECEIVER], source('6789', 'FT26001ZZZZZ'))).kind,
-    ).toBe('review');
+      await lookupCbeBankReceipt(REFERENCE, [RECEIVER], source('6789', 'FT26001ZZZZZ')),
+    ).toEqual({ kind: 'review', reason: 'receiver_mismatch' });
+    const wrongName = {
+      fetch: async () =>
+        new Response(
+          syntheticPdf(receipt().replace('Example Receiver', 'Another Receiver').split('\n')),
+          { status: 200, headers: { 'content-type': 'application/pdf' } },
+        ),
+    };
+    expect(await lookupCbeBankReceipt(REFERENCE, [RECEIVER], wrongName)).toEqual({
+      kind: 'review',
+      reason: 'receiver_mismatch',
+    });
+  });
+
+  it('holds a payment to the previous receiver even if its PDF appears on the current URL', async () => {
     const oldSource = {
       fetch: async (url: string | URL | Request) =>
         new Response(
@@ -279,6 +296,21 @@ describe('CBE Bank source lookup', () => {
     expect((await lookupCbeBankReceipt(REFERENCE, [RECEIVER, OLD], oldSource)).kind).toBe(
       'old_receiver',
     );
+    const previousOnCurrentUrl = {
+      fetch: async (url: string | URL | Request) =>
+        new Response(
+          String(url).endsWith(RECEIVER.accountNumber.slice(-8))
+            ? syntheticPdf(receipt(REFERENCE, '4321').split('\n'))
+            : null,
+          String(url).endsWith(RECEIVER.accountNumber.slice(-8))
+            ? { status: 200, headers: { 'content-type': 'application/pdf' } }
+            : { status: 404 },
+        ),
+    };
+    expect(await lookupCbeBankReceipt(REFERENCE, [RECEIVER, OLD], previousOnCurrentUrl)).toEqual({
+      kind: 'review',
+      reason: 'receiver_mismatch',
+    });
   });
 
   it('creates no bank evidence when an altered FT or receiver suffix returns no PDF', async () => {

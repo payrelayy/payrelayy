@@ -35,7 +35,12 @@ export type CbeBankLookupCompletion =
   | { readonly kind: 'not_found_yet' | 'unavailable' }
   | {
       readonly kind: 'review';
-      readonly reason: 'ambiguous' | 'conflicting_facts' | 'receiver_mismatch' | 'parse';
+      readonly reason:
+        | 'ambiguous'
+        | 'conflicting_facts'
+        | 'receiver_mismatch'
+        | 'confirmed_wrong_receiver'
+        | 'parse';
     };
 
 export interface CbeBankLookupQueue {

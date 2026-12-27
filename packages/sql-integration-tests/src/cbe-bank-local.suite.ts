@@ -896,6 +896,19 @@ export function registerCbeBankLocalSqlTests(
       const client = getClient();
       await client.query('begin');
       try {
+        await client.query(`revoke execute on function
+          app.owner_payment_has_pause_history(text,timestamptz,timestamptz)
+          from fetanagent_owner_control_runtime`);
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        const beforeGrant = await client.query<Record<string, boolean>>(preflight!);
+        expect(beforeGrant.rows[0]).toMatchObject({
+          exact_app_execute_count: true,
+          all_other_app_functions_denied: true,
+        });
+        await client.query('reset session authorization');
+        await client.query(`grant execute on function
+          app.owner_payment_has_pause_history(text,timestamptz,timestamptz)
+          to fetanagent_owner_control_runtime`);
         for (const granted of [true, false]) {
           if (!granted) {
             await client.query(`revoke execute on function

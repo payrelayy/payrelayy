@@ -1378,6 +1378,94 @@ describe('Owner-control HTTP boundary', () => {
     },
   );
 
+  it.each(['approve', 'reject'] as const)(
+    'requires bank-history confirmation for unavailable CBE Bank %s',
+    async (decision) => {
+      const candidateId = '22222222-2222-4222-8222-222222222222';
+      const receiverAccountId = '55555555-5555-4555-8555-555555555555';
+      const requestId = '77777777-7777-4777-8777-777777777777';
+      const calls: unknown[] = [];
+      const app = buildOwnerControlApp(config(false, false, 'staging'), {
+        fetch: verifiedAuthFetch(),
+        runtime: runtime({
+          manualPayments: {
+            listCases: async () => [],
+            listSms: async () => [],
+            decide: async () => ({ caseId: candidateId, status: 'rejected' as const }),
+            complete: async () => ({ caseId: candidateId, status: 'manually_credited' as const }),
+            resolveCbeBankUnavailablePayment: async (
+              actor,
+              candidate,
+              request,
+              value,
+              amount,
+              receiver,
+              bankConfirmed,
+            ) => {
+              calls.push([actor, candidate, request, value, amount, receiver, bankConfirmed]);
+              return { resolutionId: candidateId, status: value };
+            },
+          },
+        }),
+      });
+      try {
+        const url = `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve-unavailable`;
+        const headers = {
+          authorization: `Bearer ${bearer}`,
+          'content-type': 'application/json',
+          origin: 'http://127.0.0.1:3002',
+          'x-fetanagent-owner-csrf': 'owner-manual-payment-v1',
+          'x-idempotency-key': requestId,
+        };
+        const payload = {
+          decision,
+          requestId,
+          amountMinor: decision === 'approve' ? '30000' : null,
+          receiverAccountId: decision === 'approve' ? receiverAccountId : null,
+          bankHistoryConfirmed: true,
+          confirmed: true,
+        };
+        expect(
+          (
+            await app.inject({
+              method: 'POST',
+              url,
+              payload: { ...payload, bankHistoryConfirmed: false },
+              headers,
+            })
+          ).statusCode,
+        ).toBe(400);
+        if (decision === 'approve')
+          expect(
+            (
+              await app.inject({
+                method: 'POST',
+                url,
+                payload: { ...payload, amountMinor: '100' },
+                headers,
+              })
+            ).statusCode,
+          ).toBe(400);
+        const result = await app.inject({ method: 'POST', url, payload, headers });
+        expect(result.statusCode).toBe(200);
+        expect(result.json()).toEqual({
+          resolution: { resolutionId: candidateId, status: decision },
+        });
+        expect(calls.at(-1)).toEqual([
+          authUserId,
+          candidateId,
+          requestId,
+          decision,
+          payload.amountMinor,
+          payload.receiverAccountId,
+          payload.bankHistoryConfirmed,
+        ]);
+      } finally {
+        await app.close();
+      }
+    },
+  );
+
   it('protects the full-ID list and single-action manual approval', async () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const requestId = '77777777-7777-4777-8777-777777777777';

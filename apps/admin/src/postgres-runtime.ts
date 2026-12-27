@@ -68,6 +68,7 @@ export interface OwnerControlPostgresRuntime {
             | 'listCbeBankReviewCases'
             | 'listCbeBankSubmittedPayments'
             | 'resolveCbeBankStoppedPayment'
+            | 'resolveCbeBankUnavailablePayment'
             | 'recordCbeBankManualCredit'
             | 'listCbeBankManualCredits'
             | 'approveForImmediateCredit'

@@ -222,6 +222,60 @@ describe('Owner manual payment boundary', () => {
     },
   );
 
+  it('passes a bank-history-confirmed amount to the terminal unavailable resolution only', async () => {
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    const receiverAccountId = '55555555-5555-4555-8555-555555555555';
+    const service = new PostgresOwnerManualPayments({
+      query: async (sql, values) => {
+        expect(sql).toContain('app.resolve_owner_cbe_bank_unavailable_payment');
+        expect(values).toEqual([
+          actor,
+          candidate,
+          requestId,
+          'approve',
+          '30000',
+          receiverAccountId,
+          true,
+          true,
+        ]);
+        return { rows: [{ resolution: { resolutionId: ownerCase, status: 'approve' } }] };
+      },
+    });
+    await expect(
+      service.resolveCbeBankUnavailablePayment(
+        actor,
+        candidate,
+        requestId,
+        'approve',
+        '30000',
+        receiverAccountId,
+        true,
+      ),
+    ).resolves.toEqual({ resolutionId: ownerCase, status: 'approve' });
+    await expect(
+      service.resolveCbeBankUnavailablePayment(
+        actor,
+        candidate,
+        requestId,
+        'approve',
+        '30000',
+        receiverAccountId,
+        false,
+      ),
+    ).rejects.toBeInstanceOf(OwnerManualPaymentRejectedError);
+    await expect(
+      service.resolveCbeBankUnavailablePayment(
+        actor,
+        candidate,
+        requestId,
+        'approve',
+        '30000',
+        null,
+        true,
+      ),
+    ).rejects.toBeInstanceOf(OwnerManualPaymentRejectedError);
+  });
+
   it.each(['pending', 'approved', 'rejected'] as const)(
     'opens the full CBE reference and receiver in a %s submission',
     async (status) => {

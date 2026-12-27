@@ -68,6 +68,7 @@ export interface OwnerControlPostgresRuntime {
             | 'listCbeBankReviewCases'
             | 'listCbeBankSubmittedPayments'
             | 'resolveCbeBankStoppedPayment'
+            | 'resolveCbeBankUnavailablePayment'
             | 'recordCbeBankManualCredit'
             | 'listCbeBankManualCredits'
             | 'approveForImmediateCredit'
@@ -553,6 +554,9 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
             to_regprocedure('app.resolve_owner_cbe_bank_submitted_payment(uuid,uuid,uuid,text,boolean)')::oid,
             'execute'), false)::integer
         + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.resolve_owner_cbe_bank_unavailable_payment(uuid,uuid,uuid,text,bigint,uuid,boolean,boolean)')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
             to_regprocedure('app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)')::oid,
             'execute'), false)::integer
         + coalesce(has_function_privilege(current_user,
@@ -682,6 +686,7 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
           ,coalesce(to_regprocedure('app.record_owner_cbe_bank_manual_credit(uuid,uuid,text,text,text,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.resolve_owner_cbe_bank_stopped_payment(uuid,uuid,uuid,text,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.resolve_owner_cbe_bank_submitted_payment(uuid,uuid,uuid,text,boolean)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.resolve_owner_cbe_bank_unavailable_payment(uuid,uuid,uuid,text,bigint,uuid,boolean,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.rotate_owner_cbe_bank_receiver(uuid,uuid,text,text,text,text,text)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.customer_receiver_display_name(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.set_owner_receiver_customer_display_name(uuid,uuid,uuid,text)')::oid, 0::oid)

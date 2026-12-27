@@ -574,6 +574,57 @@ export class PostgresOwnerManualPayments {
     }
   }
 
+  async resolveCbeBankUnavailablePayment(
+    actor: string,
+    candidateId: string,
+    requestId: string,
+    decision: 'approve' | 'reject',
+    amountMinor: string | null,
+    receiverAccountId: string | null,
+    bankHistoryConfirmed: boolean,
+  ): Promise<{ readonly resolutionId: string; readonly status: typeof decision }> {
+    if (
+      !UUID.test(actor) ||
+      !UUID.test(candidateId) ||
+      !UUID.test(requestId) ||
+      !['approve', 'reject'].includes(decision) ||
+      (decision === 'approve' &&
+        (!bankHistoryConfirmed ||
+          !UUID.test(receiverAccountId ?? '') ||
+          amountMinor === null ||
+          !/^[1-9][0-9]*$/u.test(amountMinor) ||
+          amountMinor.length > 7 ||
+          BigInt(amountMinor) < 2500n ||
+          BigInt(amountMinor) > 2500000n)) ||
+      (decision === 'reject' &&
+        (!bankHistoryConfirmed || amountMinor !== null || receiverAccountId !== null))
+    )
+      throw new OwnerManualPaymentRejectedError();
+    try {
+      const result = await this.database.query(
+        `select app.resolve_owner_cbe_bank_unavailable_payment(
+          $1::uuid,$2::uuid,$3::uuid,$4::text,$5::bigint,$6::uuid,$7::boolean,$8::boolean
+        ) as resolution`,
+        [
+          actor,
+          candidateId,
+          requestId,
+          decision,
+          amountMinor,
+          receiverAccountId,
+          bankHistoryConfirmed,
+          true,
+        ],
+      );
+      if (result.rows.length !== 1) throw new OwnerManualPaymentUnavailableError();
+      const row = object(object(result.rows[0]).resolution);
+      if (row.status !== decision) throw new OwnerManualPaymentUnavailableError();
+      return { resolutionId: uuid(row.resolutionId)!, status: decision };
+    } catch (error) {
+      translate(error);
+    }
+  }
+
   async systemOverview(actor: string): Promise<OwnerSystemOverview> {
     if (!UUID.test(actor)) throw new OwnerManualPaymentRejectedError();
     try {

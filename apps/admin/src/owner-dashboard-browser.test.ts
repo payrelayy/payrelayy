@@ -1730,6 +1730,88 @@ describe('Owner manual payment review', () => {
     expect(paymentActionLabels(unverifiedCard)).toEqual([]);
   });
 
+  it('shows Approve and Reject only after a bank lookup reaches source-unavailable review', async () => {
+    const candidateId = '22222222-2222-4222-8222-222222222222';
+    const payment = {
+      candidateId,
+      referenceMasked: '***BCDE',
+      reference: 'FT26001ABCDE',
+      submittedAt: '2026-12-27T10:00:00Z',
+      playerId: '12345678',
+      paymentAt: null,
+      amountMinor: null,
+      receiverAccountId: '55555555-5555-4555-8555-555555555555',
+      receiverAccountMasked: '***8468',
+      receiverAccount: '1000804108468',
+      status: 'pending',
+      statusDetail: 'Owner review: source unavailable',
+      reviewReason: 'source_unavailable',
+      completedAt: null,
+    };
+    const browser = ownerBrowserHarness(503, {
+      confirm: true,
+      fetchOverride: (url, init) => {
+        if (url === `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve-unavailable`) {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          expect(body).toMatchObject({
+            decision: 'approve',
+            amountMinor: '30000',
+            receiverAccountId: payment.receiverAccountId,
+            bankHistoryConfirmed: true,
+            confirmed: true,
+          });
+          return response(200, { resolution: { resolutionId: candidateId, status: 'approve' } });
+        }
+        if (url.startsWith('/v1/owner/cbe-bank-submitted-payments?'))
+          return response(200, { payments: [] });
+        return undefined;
+      },
+    });
+    await browser.signIn();
+    const card = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', payment);
+    const form = card.children.find(
+      (child): child is FakeElement =>
+        child instanceof FakeElement && child.className === 'manual-completion-form',
+    );
+    expect(form).toBeDefined();
+    const actions = form!.children.find(
+      (child): child is FakeElement =>
+        child instanceof FakeElement && child.className === 'request-actions',
+    );
+    expect(actions?.children.map((child) => (child as FakeElement).textContent)).toEqual([
+      'Approve',
+      'Reject',
+    ]);
+    const notReady = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', {
+      ...payment,
+      reviewReason: null,
+      statusDetail: 'Receipt lookup retrying',
+    });
+    expect(
+      notReady.children.some(
+        (child) => child instanceof FakeElement && child.className === 'manual-completion-form',
+      ),
+    ).toBe(false);
+    const inputs = new FakeElement();
+    inputs.elements.amountEtb = new FakeElement();
+    inputs.elements.amountEtb.value = '300.00';
+    inputs.elements.bankHistoryConfirmed = new FakeElement();
+    inputs.elements.bankHistoryConfirmed.checked = true;
+    await browser.call(
+      'resolveCbeBankUnavailablePayment',
+      payment,
+      'approve',
+      inputs,
+      new FakeElement(),
+    );
+    expect(
+      browser.fetchCalls.some(
+        ({ url }) =>
+          url === `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve-unavailable`,
+      ),
+    ).toBe(true);
+  });
+
   const pending = {
     caseId: null,
     candidateId: '22222222-2222-4222-8222-222222222222',

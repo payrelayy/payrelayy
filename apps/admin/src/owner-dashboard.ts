@@ -7877,6 +7877,114 @@ function canResolveCbeBankSubmittedPayment(value) {
       Number(value.amountMinor) >= 2500 && Number(value.amountMinor) <= 2500000);
 }
 
+function canResolveCbeBankUnavailablePayment(value) {
+  return ['pending','rejected'].includes(value.status) &&
+    value.reviewReason === 'source_unavailable';
+}
+
+async function resolveCbeBankUnavailablePayment(value, decision, form, button) {
+  if (!accessToken || receiverSmsOldBusy ||
+      !canResolveCbeBankUnavailablePayment(value)) return;
+  let amountMinor = null;
+  let receiverAccountId = null;
+  let bankHistoryConfirmed = false;
+  if (decision === 'approve') {
+    amountMinor = parseEtbMinor(form.elements.amountEtb.value.trim());
+    receiverAccountId = value.receiverAccountId;
+    bankHistoryConfirmed = form.elements.bankHistoryConfirmed.checked;
+    if (!amountMinor || Number(amountMinor) < 2500 || Number(amountMinor) > 2500000 ||
+        !receiverAccountId || !/^1000[0-9]{9}$/.test(value.receiverAccount || '') ||
+        !bankHistoryConfirmed) {
+      setNotice('Confirm the bank-history amount and the full receiving account before approval.');
+      return;
+    }
+  } else {
+    bankHistoryConfirmed = form.elements.bankHistoryNoPaymentConfirmed.checked;
+    if (!/^1000[0-9]{9}$/.test(value.receiverAccount || '') ||
+        !bankHistoryConfirmed) {
+      setNotice('Check the full receiving account and confirm no matching payment in CBE bank history before rejection.');
+      return;
+    }
+  }
+  const prompt = decision === 'approve'
+    ? 'Approve this CBE Bank payment from your own bank history? FetanAgent will reserve the FT and send the customer approval message. Credit the displayed Player in KemerBet immediately afterward.'
+    : 'Reject this CBE Bank payment after reviewing your bank history? Confirm that this Player has not been credited for it.';
+  if (!window.confirm(prompt)) return;
+  receiverSmsOldBusy = true;
+  button.disabled = true;
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/cbe-bank-submitted-payments/' +
+      encodeURIComponent(value.candidateId) + '/resolve-unavailable', {
+        method: 'POST', headers: manualPaymentHeaders(requestId),
+        body: JSON.stringify({ decision, requestId, amountMinor, receiverAccountId,
+          bankHistoryConfirmed, confirmed: true }),
+      });
+    if (!response.ok) throw new Error('cbe_bank_unavailable_resolution');
+    const payload = await response.json();
+    if (payload?.resolution?.status !== decision)
+      throw new Error('cbe_bank_unavailable_resolution');
+    manualPaymentStatusFilter.value = decision === 'approve' ? 'approved' : 'rejected';
+    setNotice(decision === 'approve'
+      ? 'Approved from bank history. Credit Player ID ' + value.playerId + ' with ' +
+        minorEtb(amountMinor) + ' in KemerBet now. The FT is reserved.'
+      : 'Rejection recorded. The FT is reserved.');
+  } catch (error) {
+    if (!isSignedOutError(error))
+      setNotice('Decision status is uncertain. Refresh the submitted payments before trying again.');
+  } finally {
+    receiverSmsOldBusy = false;
+    button.disabled = false;
+    if (accessToken) await loadSubmittedPaymentViews(true);
+  }
+}
+
+function cbeBankUnavailableForm(value) {
+  const section = document.createElement('form');
+  section.className = 'manual-completion-form';
+  section.addEventListener('submit',(event) => event.preventDefault());
+  const amountLabel = document.createElement('label');
+  amountLabel.textContent = 'Amount confirmed in CBE bank history (ETB)';
+  const amountInput = document.createElement('input');
+  amountInput.type = 'text';
+  amountInput.name = 'amountEtb';
+  amountInput.inputMode = 'decimal';
+  amountInput.placeholder = '300.00';
+  amountLabel.append(amountInput);
+  const bankLabel = document.createElement('label');
+  bankLabel.className = 'confirmation-row';
+  const bankCheck = document.createElement('input');
+  bankCheck.type = 'checkbox';
+  bankCheck.name = 'bankHistoryConfirmed';
+  const bankText = document.createElement('span');
+  bankText.textContent = 'I confirmed this exact incoming FT, amount, and displayed receiving account in my CBE bank history.';
+  bankLabel.append(bankCheck,bankText);
+  const noPaymentLabel = document.createElement('label');
+  noPaymentLabel.className = 'confirmation-row';
+  const noPaymentCheck = document.createElement('input');
+  noPaymentCheck.type = 'checkbox';
+  noPaymentCheck.name = 'bankHistoryNoPaymentConfirmed';
+  const noPaymentText = document.createElement('span');
+  noPaymentText.textContent = 'I checked my CBE bank history and found no incoming payment for this FT to the displayed account.';
+  noPaymentLabel.append(noPaymentCheck,noPaymentText);
+  const actions = document.createElement('div');
+  actions.className = 'request-actions';
+  const approve = document.createElement('button');
+  approve.type = 'button';
+  approve.textContent = 'Approve';
+  approve.addEventListener('click',() =>
+    void resolveCbeBankUnavailablePayment(value,'approve',section,approve));
+  const reject = document.createElement('button');
+  reject.type = 'button';
+  reject.className = 'danger';
+  reject.textContent = 'Reject';
+  reject.addEventListener('click',() =>
+    void resolveCbeBankUnavailablePayment(value,'reject',section,reject));
+  actions.append(approve,reject);
+  section.append(amountLabel,bankLabel,noPaymentLabel,actions);
+  return section;
+}
+
 async function resolveCbeBankStoppedPayment(value, decision, button) {
   if (!accessToken || receiverSmsOldBusy ||
       !canResolveCbeBankSubmittedPayment(value)) return;
@@ -7948,16 +8056,21 @@ function renderCbeBankSubmittedPayment(value) {
   });
   card.append(copy);
   if (value.status === 'pending' ||
-      (value.status === 'rejected' && value.reviewReason === 'payment_stale')) {
+      (value.status === 'rejected' &&
+        ['payment_stale','source_unavailable'].includes(value.reviewReason))) {
     const note = document.createElement('p');
     note.className = 'request-meta';
     note.textContent = value.reviewReason === 'credit_stopped_before_action'
       ? 'Automatic credit stopped before KemerBet action. Review this exact FT and Player before choosing an outcome.'
       : value.reviewReason === 'payment_stale'
         ? 'The bank receipt was verified, but the payment is outside the one-hour window. Automatic credit did not start. Check this FT and Player before choosing an outcome.'
+        : value.reviewReason === 'source_unavailable'
+          ? 'The public CBE receipt is unavailable. Confirm the exact FT, amount, and displayed receiving account in your CBE bank history before choosing an outcome. Your decision stops automatic lookup and reserves the FT; after approval, credit the Player in KemerBet immediately.'
         : 'Pending does not mean automatic credit has stopped. Check the exact FT and execution status before any manual KemerBet credit.';
     card.append(note);
-    if (canResolveCbeBankSubmittedPayment(value)) {
+    if (canResolveCbeBankUnavailablePayment(value)) {
+      card.append(cbeBankUnavailableForm(value));
+    } else if (canResolveCbeBankSubmittedPayment(value)) {
       const actions = document.createElement('div');
       actions.className = 'request-actions';
       for (const [decision,label,className] of [

@@ -30,7 +30,12 @@ export type CbeBankLookup =
   | { readonly kind: 'not_found_yet' }
   | {
       readonly kind: 'review';
-      readonly reason: 'ambiguous' | 'conflicting_facts' | 'receiver_mismatch' | 'parse';
+      readonly reason:
+        | 'ambiguous'
+        | 'conflicting_facts'
+        | 'receiver_mismatch'
+        | 'confirmed_wrong_receiver'
+        | 'parse';
     }
   | { readonly kind: 'unavailable' };
 
@@ -112,6 +117,8 @@ export async function lookupCbeBankReceipt(
   const fetchReceipt = dependencies.fetch ?? fetch;
   const extractText = dependencies.extractText ?? extractCbeBankPdfText;
   const found: Array<CbeBankLookup & { kind: 'found' | 'old_receiver' }> = [];
+  const unrelatedReceipts: string[] = [];
+  let knownReceiverMismatch = false;
   for (const receiver of receivers) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), RECEIPT_FETCH_TIMEOUT_MS);
@@ -137,12 +144,18 @@ export async function lookupCbeBankReceipt(
           reason: parsed.reason === 'conflicting_facts' ? 'conflicting_facts' : 'parse',
         };
       const facts = parsed.facts;
+      if (facts.reference !== reference) return { kind: 'review', reason: 'receiver_mismatch' };
       if (
-        facts.reference !== reference ||
         facts.receiverSuffix4 !== receiver.accountNumber.slice(-4) ||
         !sameName(facts.receiverName, receiver.holderName)
-      )
-        return { kind: 'review', reason: 'receiver_mismatch' };
+      ) {
+        // A previous configured account, or a name conflict on a known account,
+        // needs review. Only a receipt for no configured account is conclusive.
+        if (receivers.some((known) => known.accountNumber.slice(-4) === facts.receiverSuffix4))
+          knownReceiverMismatch = true;
+        else unrelatedReceipts.push(JSON.stringify(facts));
+        continue;
+      }
       const digest = createHash('sha256').update(bytes).digest('hex');
       found.push(
         receiver.active
@@ -168,6 +181,10 @@ export async function lookupCbeBankReceipt(
       controller.abort();
     }
   }
-  if (found.length > 1) return { kind: 'review', reason: 'ambiguous' };
+  if (knownReceiverMismatch) return { kind: 'review', reason: 'receiver_mismatch' };
+  if (found.length > 1 || (found.length > 0 && unrelatedReceipts.length > 0))
+    return { kind: 'review', reason: 'ambiguous' };
+  if (new Set(unrelatedReceipts).size > 1) return { kind: 'review', reason: 'conflicting_facts' };
+  if (unrelatedReceipts.length > 0) return { kind: 'review', reason: 'confirmed_wrong_receiver' };
   return found[0] ?? { kind: 'not_found_yet' };
 }

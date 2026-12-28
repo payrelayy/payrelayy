@@ -3979,6 +3979,7 @@ export function registerCbeBankLocalSqlTests(
         '20261228104100_cbe_bank_two_source_retry_activate.sql',
         '20261229100000_cbe_bank_retry_beneficiary_and_duplicate.sql',
         '20261229110000_cbe_bank_repeat_source_guidance.sql',
+        '20261229120000_cbe_bank_unlimited_repeat_guidance.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -4079,7 +4080,7 @@ export function registerCbeBankLocalSqlTests(
       return { claimed: claimed.rows[0]!, outcome: completed.rows[0]!.outcome };
     }
 
-    it('guides a repeated PDF after two unavailable reads without opening another payment', async () => {
+    it('guides every fresh PDF repeat while a two-read retry is queued, leased, or waiting', async () => {
       const client = getClient();
       await client.query('begin');
       try {
@@ -4114,6 +4115,57 @@ export function registerCbeBankLocalSqlTests(
             duplicate_state: 'pdf_alternate_needed',
           },
         ]);
+        const repeatPdf = async () => {
+          const inbound = await fixtureInboundEvent(client, fixture.actor.identityId);
+          const result = await client.query<{ candidate_id: string; duplicate_state: string }>(
+            `select candidate_id,duplicate_state
+            from app.capture_telegram_cbe_bank_candidate_with_explicit_retry(
+              $1::uuid,$2::text,$3::text,$4::text,'***BCDE',2::smallint,2::smallint,$5::text)`,
+            [
+              inbound,
+              fixture.playerId,
+              referenceCiphertext,
+              fixture.fingerprint,
+              `hmac-sha256-v1:${digest()}`,
+            ],
+          );
+          expect(result.rows).toEqual([
+            { candidate_id: fixture.candidateId, duplicate_state: 'pdf_alternate_needed' },
+          ]);
+        };
+        await repeatPdf();
+        await repeatPdf();
+        const lease = await client.query<{ lease_token: string }>(
+          `select lease_token from app.claim_cbe_bank_lookup_job_v3()`,
+        );
+        expect(lease.rows).toHaveLength(1);
+        await repeatPdf();
+        const firstRetryRead = await client.query<{ outcome: string }>(
+          `select app.complete_cbe_bank_lookup_job($1::uuid,$2::uuid,'unavailable',
+            null::uuid,null::integer,null::bigint,null::timestamptz,null::text,null::text)
+            as outcome`,
+          [fixture.candidateId, lease.rows[0]!.lease_token],
+        );
+        expect(firstRetryRead.rows[0]?.outcome).toBe('retry_wait');
+        await repeatPdf();
+        const audit = await client.query<{ retries: string; candidates: string; claims: string }>(
+          `select
+            (select count(*)::text from app.cbe_bank_explicit_source_retries retry
+              where retry.candidate_id=$1::uuid) as retries,
+            (select count(*)::text from app.cbe_bank_deposit_candidates candidate
+              where candidate.reference_fingerprint=$2::text) as candidates,
+            (select count(*)::text from app.deposit_payment_claims claim
+              join app.provider_payment_evidence evidence
+                on evidence.id=claim.provider_payment_evidence_id
+              where evidence.canonical_reference_fingerprint=$2::text) as claims`,
+          [fixture.candidateId, fixture.fingerprint],
+        );
+        expect(audit.rows).toEqual([{ retries: '1', candidates: '1', claims: '0' }]);
+        expect((await completeBankRead(client, fixture.candidateId, 'unavailable')).outcome).toBe(
+          'held_review',
+        );
+        await repeatPdf();
+        await repeatPdf();
         const unchanged = await client.query<{
           candidates: string;
           lookup_jobs: string;
@@ -4137,6 +4189,61 @@ export function registerCbeBankLocalSqlTests(
         expect(unchanged.rows).toEqual([
           { candidates: '1', lookup_jobs: '1', claims: '0', status: 'queued', source_kind: 'pdf' },
         ]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('keeps an aged unavailable payment in review without another bank read', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const fixture = await freshCutoverCandidate(client);
+        expect((await completeBankRead(client, fixture.candidateId, 'unavailable')).outcome).toBe(
+          'retry_wait',
+        );
+        expect((await completeBankRead(client, fixture.candidateId, 'unavailable')).outcome).toBe(
+          'held_review',
+        );
+        // Only the disposable fixture is aged; production candidate rows stay immutable.
+        await client.query(
+          `alter table app.cbe_bank_deposit_candidates
+            disable trigger cbe_bank_candidates_immutable`,
+        );
+        await client.query(
+          `update app.cbe_bank_deposit_candidates
+            set submitted_at=clock_timestamp()-interval '61 minutes'
+            where id=$1::uuid`,
+          [fixture.candidateId],
+        );
+        await client.query(
+          `alter table app.cbe_bank_deposit_candidates
+            enable trigger cbe_bank_candidates_immutable`,
+        );
+        const inbound = await fixtureInboundEvent(client, fixture.actor.identityId);
+        const result = await client.query<{ candidate_id: string; duplicate_state: string }>(
+          `select candidate_id,duplicate_state
+          from app.capture_telegram_cbe_bank_candidate_with_explicit_retry(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',2::smallint,2::smallint,$5::text)`,
+          [
+            inbound,
+            fixture.playerId,
+            referenceCiphertext,
+            fixture.fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+          ],
+        );
+        expect(result.rows).toEqual([
+          { candidate_id: fixture.candidateId, duplicate_state: 'owner_review' },
+        ]);
+        const unchanged = await client.query<{ status: string; explicit_retries: string }>(
+          `select job.status,
+            (select count(*)::text from app.cbe_bank_explicit_source_retries retry
+              where retry.candidate_id=job.candidate_id) as explicit_retries
+          from app.cbe_bank_lookup_jobs job where job.candidate_id=$1::uuid`,
+          [fixture.candidateId],
+        );
+        expect(unchanged.rows).toEqual([{ status: 'held_review', explicit_retries: '0' }]);
       } finally {
         await client.query('rollback');
       }
@@ -4202,9 +4309,32 @@ export function registerCbeBankLocalSqlTests(
         expect(repeatV2.rows).toEqual([
           { candidate_id: candidateId, duplicate_state: 'v2_alternate_needed' },
         ]);
+        const repeatV2Source = async (expectedState: string) => {
+          const inbound = await fixtureInboundEvent(client, actor.identityId);
+          const result = await client.query<{ candidate_id: string; duplicate_state: string }>(
+            `select candidate_id,duplicate_state
+            from app.capture_telegram_cbe_bank_v2_candidate_with_explicit_retry(
+              $1::uuid,$2::text,$3::text,$4::text,'***BCDE',2::smallint,2::smallint,$5::text,
+              $6::text,$7::text)`,
+            [
+              inbound,
+              playerId,
+              referenceCiphertext,
+              fingerprint,
+              `hmac-sha256-v1:${digest()}`,
+              tokenCiphertext,
+              tokenFingerprint,
+            ],
+          );
+          expect(result.rows).toEqual([
+            { candidate_id: candidateId, duplicate_state: expectedState },
+          ]);
+        };
+        await repeatV2Source('v2_alternate_needed');
         expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
           'retry_wait',
         );
+        await repeatV2Source('v2_alternate_needed');
         expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
           'held_review',
         );
@@ -4222,6 +4352,7 @@ export function registerCbeBankLocalSqlTests(
           ],
         );
         expect(switchToPdf.rows).toEqual([{ candidate_id: candidateId, duplicate_state: 'none' }]);
+        await repeatV2Source('v2_alternate_needed');
         expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
           'retry_wait',
         );
@@ -4247,6 +4378,7 @@ export function registerCbeBankLocalSqlTests(
         expect(bothFailed.rows).toEqual([
           { candidate_id: candidateId, duplicate_state: 'both_sources_unavailable' },
         ]);
+        await repeatV2Source('both_sources_unavailable');
         expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
           'retry_wait',
         );

@@ -378,7 +378,10 @@ export type TelegramPrivateActionResult =
         | 'manual_review'
         | 'not_credited'
         | 'not_verified'
-        | 'already_used';
+        | 'already_used'
+        | 'cbe_bank_pdf_alternate'
+        | 'cbe_bank_v2_alternate'
+        | 'cbe_bank_support_unavailable';
       readonly amountMinor: string | null;
       readonly referenceMasked: string;
     }
@@ -674,6 +677,11 @@ export type TelegramPrivateActionResult =
       readonly version: 1;
       /** The official v2 source could not be read; request a canonical FT without rejecting payment. */
       readonly outcome: 'cbe_bank_v2_reference_needed';
+    }
+  | {
+      readonly version: 1;
+      /** A matched FT already has a durable support notice, so do not send a second prompt. */
+      readonly outcome: 'cbe_bank_v2_support_queued';
     }
   | {
       readonly version: 1;

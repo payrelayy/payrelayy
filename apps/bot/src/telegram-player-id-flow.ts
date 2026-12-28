@@ -332,6 +332,9 @@ export function presentTelegramPlayerIdFlowResult(
       return depositReply(
         'I couldn’t read the CBE Bank receipt right now. Please send its 12-character transaction ID beginning FT.',
       );
+    case 'cbe_bank_v2_support_queued':
+      // The durable notifier sends the one support notice for this matched FT.
+      return { kind: 'deferred' };
     case 'cbe_bank_v2_invalid_receipt':
       return depositReply('❌ Deposit not credited. Check the receipt link or contact support.');
     case 'cbe_bank_v2_reference_conflict':

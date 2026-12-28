@@ -615,6 +615,15 @@ describe('Telegram Player-ID flow presentation', () => {
     expect(JSON.stringify(result)).not.toMatch(/invalid|not credited/iu);
   });
 
+  it('defers a matched v2 outage to its single durable support notice', () => {
+    expect(
+      presentTelegramPlayerIdFlowResult({
+        version: 1,
+        outcome: 'cbe_bank_v2_support_queued',
+      }),
+    ).toEqual({ kind: 'deferred' });
+  });
+
   it('tells a customer when a later v2 receipt cannot reopen an Owner-held FT', () => {
     const result = presentTelegramPlayerIdFlowResult({
       version: 1,

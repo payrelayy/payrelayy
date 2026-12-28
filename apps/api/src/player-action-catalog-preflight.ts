@@ -67,6 +67,14 @@ const CBE_BANK_V2_CANDIDATE_FUNCTION =
 // grant is activated only after this preflight is running in production.
 const CBE_BANK_V2_FOLLOWUP_FUNCTION =
   'app.capture_telegram_cbe_bank_v2_candidate_with_followup(uuid,text,text,text,text,smallint,smallint,text,text,text)';
+// Staged without runtime grants until the API and bank worker can safely
+// handle explicit two-attempt resubmission and its interim notifications.
+const CBE_BANK_EXPLICIT_FT_RETRY_FUNCTION =
+  'app.capture_telegram_cbe_bank_candidate_with_explicit_retry(uuid,text,text,text,text,smallint,smallint,text)';
+const CBE_BANK_EXPLICIT_V2_RETRY_FUNCTION =
+  'app.capture_telegram_cbe_bank_v2_candidate_with_explicit_retry(uuid,text,text,text,text,smallint,smallint,text,text,text)';
+const CBE_BANK_V2_UNAVAILABLE_SESSION_FUNCTION =
+  'app.record_telegram_cbe_bank_v2_unavailable_session(uuid,text,text,text)';
 const CBE_BANK_DESTINATION_FUNCTION = 'app.prepare_telegram_cbe_bank_destination(uuid,text)';
 // The runtime grant is added after the replacement API is healthy. During the
 // handoff this one function may exist with or without that direct grant.
@@ -98,6 +106,9 @@ function buildPlayerActionCatalogPreflightSql(
           CBE_BANK_CANDIDATE_FUNCTION,
           CBE_BANK_V2_CANDIDATE_FUNCTION,
           CBE_BANK_V2_FOLLOWUP_FUNCTION,
+          CBE_BANK_EXPLICIT_FT_RETRY_FUNCTION,
+          CBE_BANK_EXPLICIT_V2_RETRY_FUNCTION,
+          CBE_BANK_V2_UNAVAILABLE_SESSION_FUNCTION,
           CBE_BANK_DESTINATION_FUNCTION,
         ]
       : []),
@@ -106,7 +117,13 @@ function buildPlayerActionCatalogPreflightSql(
     ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
     ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
     ...(cbeBankCandidateEnabled
-      ? [CBE_BANK_V2_CANDIDATE_FUNCTION, CBE_BANK_V2_FOLLOWUP_FUNCTION]
+      ? [
+          CBE_BANK_V2_CANDIDATE_FUNCTION,
+          CBE_BANK_V2_FOLLOWUP_FUNCTION,
+          CBE_BANK_EXPLICIT_FT_RETRY_FUNCTION,
+          CBE_BANK_EXPLICIT_V2_RETRY_FUNCTION,
+          CBE_BANK_V2_UNAVAILABLE_SESSION_FUNCTION,
+        ]
       : []),
   ];
   const allowedFunctionSql = allowedFunctions
@@ -130,6 +147,14 @@ function buildPlayerActionCatalogPreflightSql(
         pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
   ).join(' + ');
   const requiredFunctionCount = allowedFunctions.length - optionalFunctions.length;
+  const bankRetryGrantParitySql = cbeBankCandidateEnabled
+    ? ` and ${[CBE_BANK_EXPLICIT_V2_RETRY_FUNCTION, CBE_BANK_V2_UNAVAILABLE_SESSION_FUNCTION]
+        .map(
+          (signature) =>
+            `coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${CBE_BANK_EXPLICIT_FT_RETRY_FUNCTION}')::oid, 'EXECUTE'), false) = coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)`,
+        )
+        .join(' and ')}`
+    : '';
 
   /** Catalog-only and row-data-free. Every boolean must be true or readiness fails closed. */
   return `
@@ -217,7 +242,7 @@ function buildPlayerActionCatalogPreflightSql(
       'EXECUTE'), false) = coalesce(pg_catalog.has_function_privilege(
       current_user, pg_catalog.to_regprocedure(
         'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)')::oid,
-      'EXECUTE'), false) as exact_function_surface_allowed,
+      'EXECUTE'), false)${bankRetryGrantParitySql} as exact_function_surface_allowed,
     (
       select count(*) = ${requiredFunctionCount}${optionalPresentCountSql} and pg_catalog.bool_and(
         routine.prosecdef and routine.prokind = 'f'
@@ -304,6 +329,9 @@ function buildPlayerActionCatalogPreflightSql(
                     CBE_BANK_CANDIDATE_FUNCTION,
                     CBE_BANK_V2_CANDIDATE_FUNCTION,
                     CBE_BANK_V2_FOLLOWUP_FUNCTION,
+                    CBE_BANK_EXPLICIT_FT_RETRY_FUNCTION,
+                    CBE_BANK_EXPLICIT_V2_RETRY_FUNCTION,
+                    CBE_BANK_V2_UNAVAILABLE_SESSION_FUNCTION,
                     CBE_BANK_DESTINATION_FUNCTION,
                   ]
                 : []),

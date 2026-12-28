@@ -37,10 +37,20 @@ where role.rolname in (
   select 1 / 0 as rejected;
 \endif
 
+with lookup_claims as (
+  select
+    pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
+      'app.claim_cbe_bank_lookup_job()', 'EXECUTE') as legacy_claim,
+    coalesce(pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
+      pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v2()'),
+      'EXECUTE'), false) as v2_claim,
+    coalesce(pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
+      pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v3()'),
+      'EXECUTE'), false) as v3_claim
+)
 select pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
-    'app.claim_cbe_bank_lookup_job()', 'EXECUTE')
-  and pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
     'app.complete_cbe_bank_lookup_job(uuid,uuid,text,uuid,integer,bigint,timestamptz,text,text)', 'EXECUTE')
+  and (claims.legacy_claim or claims.v2_claim or claims.v3_claim)
   and not pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
     'app.settle_next_cbe_bank_verified()', 'EXECUTE')
   and pg_catalog.has_function_privilege('fetanagent_cbe_bank_settlement_runtime',
@@ -49,10 +59,16 @@ select pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
     'app.finalize_cbe_bank_verified_candidate(uuid)', 'EXECUTE')
   and not pg_catalog.has_function_privilege('fetanagent_cbe_bank_settlement_runtime',
     'app.claim_cbe_bank_lookup_job()', 'EXECUTE')
-  and (select count(*) = 2 + coalesce(pg_catalog.has_function_privilege(
-      'fetanagent_cbe_bank_lookup_runtime',
-      pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v2()'), 'EXECUTE'),
-      false)::integer
+  and not coalesce(pg_catalog.has_function_privilege(
+      'fetanagent_cbe_bank_settlement_runtime',
+      pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v2()'),
+      'EXECUTE'), false)
+  and not coalesce(pg_catalog.has_function_privilege(
+      'fetanagent_cbe_bank_settlement_runtime',
+      pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v3()'),
+      'EXECUTE'), false)
+  and (select count(*) = 1 + claims.legacy_claim::integer
+      + claims.v2_claim::integer + claims.v3_claim::integer
     from pg_catalog.pg_proc routine
     join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
     where namespace.nspname = 'app'
@@ -64,6 +80,7 @@ select pg_catalog.has_function_privilege('fetanagent_cbe_bank_lookup_runtime',
       and pg_catalog.has_function_privilege('fetanagent_cbe_bank_settlement_runtime',
         routine.oid, 'EXECUTE'))
   as separate_capabilities
+from lookup_claims claims
 \gset
 \if :separate_capabilities
 \else

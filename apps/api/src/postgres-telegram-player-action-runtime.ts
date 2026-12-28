@@ -37,6 +37,7 @@ import type { TelegramPrivateActionNonceStore } from './telegram-private-action.
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HMAC_VALUE_PATTERN = /^hmac-sha256-v1:[0-9a-f]{64}$/;
+const CBE_BANK_V2_TECHNICAL_RETRY_DELAY_MS = 250;
 
 const RECORD_INBOUND_SQL = `
   select inbound_event_id, received_at, inbound_event_already_recorded
@@ -135,6 +136,24 @@ const CBE_BANK_V2_INTAKE_READY_SQL = `
     coalesce(pg_catalog.has_function_privilege(current_user,
       pg_catalog.to_regprocedure('app.capture_telegram_cbe_bank_v2_candidate_with_followup(uuid,text,text,text,text,smallint,smallint,text,text,text)'),
       'EXECUTE'),false) as followup_ready
+`;
+const CBE_BANK_EXPLICIT_RETRY_READY_SQL = `
+  select coalesce(pg_catalog.has_function_privilege(current_user,
+    pg_catalog.to_regprocedure('app.capture_telegram_cbe_bank_candidate_with_explicit_retry(uuid,text,text,text,text,smallint,smallint,text)'),
+    'EXECUTE'),false) as ft_ready,
+    coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.capture_telegram_cbe_bank_v2_candidate_with_explicit_retry(uuid,text,text,text,text,smallint,smallint,text,text,text)'),
+      'EXECUTE'),false) as v2_ready
+`;
+const CBE_BANK_V2_UNAVAILABLE_SESSION_READY_SQL = `
+  select coalesce(pg_catalog.has_function_privilege(current_user,
+    pg_catalog.to_regprocedure('app.record_telegram_cbe_bank_v2_unavailable_session(uuid,text,text,text)'),
+    'EXECUTE'),false) as session_ready
+`;
+const RECORD_CBE_BANK_V2_UNAVAILABLE_SESSION_SQL = `
+  select recorded, support_required from app.record_telegram_cbe_bank_v2_unavailable_session(
+    $1::uuid,$2::text,$3::text,$4::text
+  )
 `;
 const SAVE_PLAYER_SELECTION_SQL = `
   select selected_player_id, request_replayed
@@ -302,6 +321,14 @@ function isPgRejection(error: unknown): boolean {
   return isRecord(error) && error.code === 'P0001';
 }
 
+function isRolledBackPgContention(error: unknown): boolean {
+  // PostgreSQL returned a transaction-aborting error, so the session RPC did
+  // not commit a support notice. A transport error has an uncertain outcome.
+  return (
+    isRecord(error) && (error.code === '55P03' || error.code === '40P01' || error.code === '40001')
+  );
+}
+
 function shouldQueueSignedPlayerFind(error: unknown): boolean {
   return (
     isPgRejection(error) &&
@@ -365,6 +392,9 @@ async function handleDepositOutcomeClaim(
       'not_credited',
       'not_verified',
       'already_used',
+      'cbe_bank_pdf_alternate',
+      'cbe_bank_v2_alternate',
+      'cbe_bank_support_unavailable',
     ].includes(row.notification_outcome_code as string) ||
     !(
       row.notification_amount_minor === null ||
@@ -396,7 +426,10 @@ async function handleDepositOutcomeClaim(
       | 'manual_review'
       | 'not_credited'
       | 'not_verified'
-      | 'already_used',
+      | 'already_used'
+      | 'cbe_bank_pdf_alternate'
+      | 'cbe_bank_v2_alternate'
+      | 'cbe_bank_support_unavailable',
     amountMinor: row.notification_amount_minor as string | null,
     referenceMasked: row.notification_reference_masked,
   };
@@ -1052,6 +1085,19 @@ async function getSavedPlayerSelection(
   return row.selected_player_id;
 }
 
+async function getCbeBankExplicitRetryReadiness(
+  database: TelegramPlayerActionDatabase,
+): Promise<{ readonly ft: boolean; readonly v2: boolean }> {
+  const row = oneRow((await database.query(CBE_BANK_EXPLICIT_RETRY_READY_SQL, [])).rows);
+  if (
+    typeof row.ft_ready !== 'boolean' ||
+    typeof row.v2_ready !== 'boolean' ||
+    row.ft_ready !== row.v2_ready
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return { ft: row.ft_ready, v2: row.v2_ready };
+}
+
 async function handleSavePlayerSelection(
   database: TelegramPlayerActionDatabase,
   originInboundEventId: string,
@@ -1414,9 +1460,12 @@ async function handleCbeBankV2Proof(
   config: EnabledPlayerActionConfig,
 ): Promise<TelegramPrivateActionResult> {
   if (
+    !config.telegramPlayerActionRuntime.enabled ||
     !config.telegramPlayerActionRuntime.cbeBankCandidateEnabled ||
     !config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled ||
-    config.financialActionsMode !== 'live'
+    config.telegramPlayerActionRuntime.deploymentTarget !== 'production' ||
+    config.financialActionsMode !== 'live' ||
+    !config.telegramActionCapability.enabled
   )
     return { version: 1, outcome: 'deposit_unavailable' };
   const playerId =
@@ -1436,16 +1485,70 @@ async function handleCbeBankV2Proof(
     return { version: 1, outcome: 'cbe_bank_v2_reference_needed' };
   const token = parseCbeBankV2Url(action.receiptUrl);
   if (!token) return { version: 1, outcome: 'cbe_bank_v2_invalid_receipt' };
-  const lookup = await lookupCbeBankV2Receipt(action.receiptUrl, {
+  const lookupOptions = {
     ...(action.claimedReference ? { expectedReference: action.claimedReference } : {}),
     timeoutMs: 3_000,
-  });
+  };
+  let lookup = await lookupCbeBankV2Receipt(action.receiptUrl, lookupOptions);
+  // A transient bank failure gets one more bounded read before asking for an
+  // FT. A bank 404/410 or a readable but invalid receipt is not an outage.
+  if (lookup.kind === 'unavailable') {
+    await new Promise<void>((resolve) => setTimeout(resolve, CBE_BANK_V2_TECHNICAL_RETRY_DELAY_MS));
+    lookup = await lookupCbeBankV2Receipt(action.receiptUrl, lookupOptions);
+  }
+  if (lookup.kind === 'unavailable') {
+    const sessionReady = oneRow(
+      (await database.query(CBE_BANK_V2_UNAVAILABLE_SESSION_READY_SQL, [])).rows,
+    ).session_ready;
+    if (typeof sessionReady !== 'boolean') throw new TelegramPlayerActionRuntimeUnavailableError();
+    if (sessionReady) {
+      const tokenFingerprint = createHmac(
+        'sha256',
+        Buffer.from(config.telegramActionCapability.semanticHmacSecret, 'hex'),
+      )
+        .update('fetanagent:cbe-bank:v2-unavailable-session:v1\n', 'utf8')
+        .update(token, 'utf8')
+        .digest('hex');
+      const claimedReferenceFingerprint = action.claimedReference
+        ? protectDepositProofReference({
+            provider: 'cbe_bank',
+            reference: action.claimedReference,
+            secrets: {
+              encryptionSecret:
+                config.telegramPlayerActionRuntime.depositProofReferenceEncryptionMasterSecret,
+              fingerprintSecret:
+                config.telegramPlayerActionRuntime.depositProofReferenceFingerprintMasterSecret,
+            },
+          }).fingerprint
+        : null;
+      let sessionRows: readonly unknown[];
+      try {
+        sessionRows = (
+          await database.query(RECORD_CBE_BANK_V2_UNAVAILABLE_SESSION_SQL, [
+            originInboundEventId,
+            playerId,
+            tokenFingerprint,
+            claimedReferenceFingerprint,
+          ])
+        ).rows;
+      } catch (error) {
+        if (isRolledBackPgContention(error))
+          return { version: 1, outcome: 'cbe_bank_v2_reference_needed' };
+        throw error;
+      }
+      const session = oneRow(sessionRows);
+      if (session.recorded !== true || typeof session.support_required !== 'boolean')
+        throw new TelegramPlayerActionRuntimeUnavailableError();
+      if (session.support_required) return { version: 1, outcome: 'cbe_bank_v2_support_queued' };
+    }
+  }
   if (lookup.kind === 'invalid') return { version: 1, outcome: 'cbe_bank_v2_invalid_receipt' };
   if (lookup.kind === 'review' && lookup.reason === 'conflicting_facts')
     return { version: 1, outcome: 'cbe_bank_v2_reference_conflict' };
   if (lookup.kind === 'review' && lookup.reason === 'bank_status')
     return { version: 1, outcome: 'cbe_bank_v2_not_completed' };
   if (lookup.kind !== 'found') return { version: 1, outcome: 'cbe_bank_v2_reference_needed' };
+  const explicitRetry = await getCbeBankExplicitRetryReadiness(database);
   return captureTelegramCbeBankCandidate(
     database,
     originInboundEventId,
@@ -1459,6 +1562,7 @@ async function handleCbeBankV2Proof(
     config,
     token,
     (readiness[0] as { followup_ready: boolean }).followup_ready,
+    explicitRetry.v2,
   );
 }
 
@@ -1799,7 +1903,24 @@ async function handleDepositProof(
     return { version: 1, outcome: 'deposit_unavailable' };
   }
   if (action.providerCode === 'cbe_bank') {
-    return captureTelegramCbeBankCandidate(database, originInboundEventId, action, config);
+    const explicitRetry =
+      config.telegramPlayerActionRuntime.enabled &&
+      config.telegramPlayerActionRuntime.cbeBankCandidateEnabled &&
+      config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled &&
+      config.telegramPlayerActionRuntime.deploymentTarget === 'production' &&
+      config.financialActionsMode === 'live' &&
+      config.telegramActionCapability.enabled
+        ? await getCbeBankExplicitRetryReadiness(database)
+        : { ft: false, v2: false };
+    return captureTelegramCbeBankCandidate(
+      database,
+      originInboundEventId,
+      action,
+      config,
+      undefined,
+      false,
+      explicitRetry.ft,
+    );
   }
   if (config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled) {
     return captureTelegramReceiverSmsCandidate(database, originInboundEventId, action, config);

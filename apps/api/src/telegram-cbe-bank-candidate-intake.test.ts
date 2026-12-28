@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL,
+  CAPTURE_TELEGRAM_CBE_BANK_EXPLICIT_RETRY_SQL,
   CAPTURE_TELEGRAM_CBE_BANK_V2_CANDIDATE_SQL,
+  CAPTURE_TELEGRAM_CBE_BANK_V2_EXPLICIT_RETRY_SQL,
   CAPTURE_TELEGRAM_CBE_BANK_V2_FOLLOWUP_SQL,
   captureTelegramCbeBankCandidate,
 } from './telegram-cbe-bank-candidate-intake.js';
@@ -139,6 +141,44 @@ describe('Telegram CBE Bank candidate intake', () => {
     expect(calls[0]?.values).toHaveLength(10);
     expect(JSON.stringify(calls)).not.toContain(action.transactionReference);
     expect(JSON.stringify(calls)).not.toContain(token);
+  });
+
+  it('selects the guarded explicit-retry capture only after its grant preflight', async () => {
+    for (const token of [undefined, 'v2-AbCdEfGhIjKlMnOp'] as const) {
+      const calls: Array<{ query: string; values: readonly unknown[] }> = [];
+      const result = await captureTelegramCbeBankCandidate(
+        {
+          async query(query, values) {
+            calls.push({ query, values });
+            return {
+              rows: [
+                {
+                  candidate_id: candidateId,
+                  proof_status: 'pending_lookup',
+                  submitted_at: new Date(),
+                  request_replayed: false,
+                  duplicate_state: 'none',
+                },
+              ],
+            };
+          },
+        },
+        inboundId,
+        action,
+        config,
+        token,
+        true,
+        true,
+      );
+      expect(result).toMatchObject({ outcome: 'cbe_bank_candidate_received' });
+      expect(calls[0]?.query).toBe(
+        token
+          ? CAPTURE_TELEGRAM_CBE_BANK_V2_EXPLICIT_RETRY_SQL
+          : CAPTURE_TELEGRAM_CBE_BANK_EXPLICIT_RETRY_SQL,
+      );
+      expect(JSON.stringify(calls)).not.toContain(action.transactionReference);
+      if (token) expect(JSON.stringify(calls)).not.toContain(token);
+    }
   });
 
   it('retries a busy PDF lookup without creating a duplicate candidate', async () => {

@@ -29,12 +29,16 @@ function jobFromRow(value: unknown): CbeBankLookupJob {
     row !== undefined &&
     Object.hasOwn(row, 'v2_token_ciphertext') &&
     Object.hasOwn(row, 'v2_token_fingerprint');
+  const hasSourceKind = row !== undefined && Object.hasOwn(row, 'source_kind');
   if (
     !row ||
     Object.keys(row).sort().join() !==
-      (hasV2Columns
-        ? 'candidate_id,lease_token,receiver_revisions,reference_ciphertext,reference_fingerprint,reference_masked,v2_token_ciphertext,v2_token_fingerprint'
-        : 'candidate_id,lease_token,receiver_revisions,reference_ciphertext,reference_fingerprint,reference_masked') ||
+      (hasSourceKind
+        ? 'candidate_id,lease_token,receiver_revisions,reference_ciphertext,reference_fingerprint,reference_masked,source_kind,v2_token_ciphertext,v2_token_fingerprint'
+        : hasV2Columns
+          ? 'candidate_id,lease_token,receiver_revisions,reference_ciphertext,reference_fingerprint,reference_masked,v2_token_ciphertext,v2_token_fingerprint'
+          : 'candidate_id,lease_token,receiver_revisions,reference_ciphertext,reference_fingerprint,reference_masked') ||
+    (hasSourceKind && (!hasV2Columns || (row.source_kind !== 'pdf' && row.source_kind !== 'v2'))) ||
     typeof row.candidate_id !== 'string' ||
     !UUID.test(row.candidate_id) ||
     typeof row.lease_token !== 'string' ||
@@ -49,6 +53,8 @@ function jobFromRow(value: unknown): CbeBankLookupJob {
     row.receiver_revisions.length < 1 ||
     row.receiver_revisions.length > 8 ||
     (hasV2Columns && (row.v2_token_ciphertext === null) !== (row.v2_token_fingerprint === null)) ||
+    (hasSourceKind && row.source_kind === 'pdf' && row.v2_token_ciphertext !== null) ||
+    (hasSourceKind && row.source_kind === 'v2' && row.v2_token_ciphertext === null) ||
     (hasV2Columns &&
       row.v2_token_ciphertext !== null &&
       (typeof row.v2_token_ciphertext !== 'string' ||
@@ -101,6 +107,7 @@ function jobFromRow(value: unknown): CbeBankLookupJob {
           v2TokenFingerprint: row.v2_token_fingerprint,
         }
       : {}),
+    ...(hasSourceKind ? { sourceKind: row.source_kind as 'pdf' | 'v2' } : {}),
     receivers,
   };
 }
@@ -111,6 +118,9 @@ export function createCbeBankPostgresLookupQueue(database: CbeBankDatabase): Cbe
     async claim() {
       const version = await database.query(
         `select coalesce(pg_catalog.has_function_privilege(current_user,
+          pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v3()'),
+          'EXECUTE'),false) as v3_available,
+          coalesce(pg_catalog.has_function_privilege(current_user,
           pg_catalog.to_regprocedure('app.claim_cbe_bank_lookup_job_v2()'),
           'EXECUTE'),false) as v2_available`,
         [],
@@ -119,14 +129,17 @@ export function createCbeBankPostgresLookupQueue(database: CbeBankDatabase): Cbe
       if (
         version.rows.length !== 1 ||
         !state ||
-        Object.keys(state).join() !== 'v2_available' ||
+        Object.keys(state).join() !== 'v3_available,v2_available' ||
+        typeof state.v3_available !== 'boolean' ||
         typeof state.v2_available !== 'boolean'
       )
         throw new Error('CBE Bank lookup source version is unavailable.');
       const result = await database.query(
-        state.v2_available
-          ? 'select * from app.claim_cbe_bank_lookup_job_v2()'
-          : 'select * from app.claim_cbe_bank_lookup_job()',
+        state.v3_available
+          ? 'select * from app.claim_cbe_bank_lookup_job_v3()'
+          : state.v2_available
+            ? 'select * from app.claim_cbe_bank_lookup_job_v2()'
+            : 'select * from app.claim_cbe_bank_lookup_job()',
         [],
       );
       if (result.rows.length === 0) return undefined;

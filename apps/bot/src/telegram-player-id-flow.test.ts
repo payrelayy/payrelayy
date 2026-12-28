@@ -624,7 +624,7 @@ describe('Telegram Player-ID flow presentation', () => {
     ).toEqual({ kind: 'deferred' });
   });
 
-  it('tells a customer when a later v2 receipt cannot reopen an Owner-held FT', () => {
+  it('keeps the internal review state out of the customer reply for an Owner-held FT', () => {
     const result = presentTelegramPlayerIdFlowResult({
       version: 1,
       outcome: 'cbe_bank_candidate_received',
@@ -635,9 +635,10 @@ describe('Telegram Player-ID flow presentation', () => {
     });
     expect(result).toMatchObject({
       kind: 'menu',
-      menu: { text: expect.stringContaining('waiting for Owner review') },
+      menu: { text: expect.stringContaining('still being checked') },
     });
     expect(JSON.stringify(result)).not.toContain('already submitted');
+    expect(JSON.stringify(result)).not.toContain('Owner');
   });
 
   it('rejects only a conclusively invalid v2 receipt result', () => {

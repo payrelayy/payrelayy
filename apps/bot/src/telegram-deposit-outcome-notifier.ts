@@ -48,13 +48,13 @@ export function presentTelegramDepositOutcome(delivery: Delivery): string | null
     return null;
   }
   if (delivery.outcomeCode === 'cbe_bank_pdf_alternate') {
-    return '⚠️ I couldn’t open the CBE Bank receipt PDF. Please send the official v2 receipt link or paste the full CBE SMS containing it. Your submission is pending Owner review.';
+    return '⚠️ I couldn’t open the CBE Bank receipt PDF. Please send the official v2 receipt link or paste the full CBE SMS containing it. We’ll update you here.';
   }
   if (delivery.outcomeCode === 'cbe_bank_v2_alternate') {
-    return '⚠️ I couldn’t open the CBE Bank v2 receipt. Please send its 12-character transaction ID beginning FT. Your submission is pending Owner review.';
+    return '⚠️ I couldn’t open the CBE Bank v2 receipt. Please send its 12-character transaction ID beginning FT. We’ll update you here.';
   }
   if (delivery.outcomeCode === 'cbe_bank_support_unavailable') {
-    return '⚠️ CBE Bank verification is unavailable right now. Please contact support. Your submission remains pending Owner review.';
+    return '⚠️ CBE Bank verification is unavailable right now. Please contact support. We’ll update you here.';
   }
   if (delivery.outcomeCode === 'checking') {
     return '⏳ Still checking your payment. We’ll update you here.';

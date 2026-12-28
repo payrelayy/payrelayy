@@ -651,7 +651,9 @@ describe('Telegram admission, private action, and ingress composition', () => {
     );
     expect(runtime.actionDeliveries).toHaveLength(1);
     expect(attemptedReplies).toHaveLength(1);
-    expect(attemptedReplies).not.toContain('Deposits are unavailable right now. Need help? /support.');
+    expect(attemptedReplies).not.toContain(
+      'Deposits are unavailable right now. Need help? /support.',
+    );
   });
 
   it('reports an uncertain submission when a v2 proof action cannot be delivered', async () => {

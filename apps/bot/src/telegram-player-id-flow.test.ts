@@ -614,8 +614,8 @@ describe('Telegram Player-ID flow presentation', () => {
       outcome: 'cbe_bank_v2_reference_needed',
     });
     expect(result).toMatchObject({
-      kind: 'menu',
-      menu: { text: expect.stringContaining('send its 12-character transaction ID beginning FT') },
+      kind: 'message',
+      text: expect.stringContaining('send its 12-character transaction ID beginning FT'),
     });
     expect(JSON.stringify(result)).not.toMatch(/invalid|not credited/iu);
   });
@@ -678,8 +678,8 @@ describe('Telegram Player-ID flow presentation', () => {
       outcome: 'cbe_bank_v2_reference_conflict',
     });
     expect(result).toMatchObject({
-      kind: 'menu',
-      menu: { text: expect.stringContaining('FT you sent does not match') },
+      kind: 'message',
+      text: expect.stringContaining('FT you sent does not match'),
     });
     expect(JSON.stringify(result)).not.toMatch(/invalid|not credited|approved/iu);
   });

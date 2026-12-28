@@ -656,6 +656,34 @@ describe('Telegram admission, private action, and ingress composition', () => {
     );
   });
 
+  it('repeats the FT request without a Deposit button for repeated unavailable v2 links', async () => {
+    await loadComposition(false, true, false, false, true, false, true);
+    runtime.actionResult = { version: 1, outcome: 'cbe_bank_v2_reference_needed' };
+    const replies: Array<{ text: string; buttons: unknown[] | undefined }> = [];
+    for (let index = 0; index < 3; index += 1) {
+      const context = messageContext('https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst');
+      await runtime.messageHandler!({
+        ...context,
+        update: { update_id: 123456 + index },
+        reply: async (text: string, options?: { reply_markup?: { buttons: unknown[] } }) => {
+          replies.push({ text, buttons: options?.reply_markup?.buttons });
+        },
+      });
+    }
+    expect(runtime.actionDeliveries).toHaveLength(3);
+    expect(runtime.actionDeliveries).toEqual([
+      expect.objectContaining({ kind: 'cbe_bank_v2_proof_command' }),
+      expect.objectContaining({ kind: 'cbe_bank_v2_proof_command' }),
+      expect.objectContaining({ kind: 'cbe_bank_v2_proof_command' }),
+    ]);
+    expect(replies).toEqual(
+      Array.from({ length: 3 }, () => ({
+        text: 'I couldn’t read the CBE Bank receipt right now. Please send its 12-character transaction ID beginning FT.',
+        buttons: undefined,
+      })),
+    );
+  });
+
   it('reports an uncertain submission when a v2 proof action cannot be delivered', async () => {
     await loadComposition(false, true, false, false, true, false, true);
     runtime.actionError = true;

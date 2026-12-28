@@ -47,6 +47,15 @@ export function presentTelegramDepositOutcome(delivery: Delivery): string | null
   if (['held_review', 'older_pending', 'manual_review'].includes(delivery.outcomeCode)) {
     return null;
   }
+  if (delivery.outcomeCode === 'cbe_bank_pdf_alternate') {
+    return '⚠️ I couldn’t open the CBE Bank receipt PDF. Please send the official v2 receipt link or paste the full CBE SMS containing it. Your submission is pending Owner review.';
+  }
+  if (delivery.outcomeCode === 'cbe_bank_v2_alternate') {
+    return '⚠️ I couldn’t open the CBE Bank v2 receipt. Please send its 12-character transaction ID beginning FT. Your submission is pending Owner review.';
+  }
+  if (delivery.outcomeCode === 'cbe_bank_support_unavailable') {
+    return '⚠️ CBE Bank verification is unavailable right now. Please contact support. Your submission remains pending Owner review.';
+  }
   if (delivery.outcomeCode === 'checking') {
     return '⏳ Still checking your payment. We’ll update you here.';
   }
@@ -145,7 +154,13 @@ export async function processOneTelegramDepositOutcome(
     const sent = await dependencies.send(
       Number(claimed.privateChatId),
       message,
-      claimed.outcomeCode !== 'checking' && claimed.outcomeCode !== 'verified_waiting',
+      ![
+        'checking',
+        'verified_waiting',
+        'cbe_bank_pdf_alternate',
+        'cbe_bank_v2_alternate',
+        'cbe_bank_support_unavailable',
+      ].includes(claimed.outcomeCode),
     );
     if (!Number.isSafeInteger(sent.message_id) || sent.message_id <= 0) {
       throw new Error('Telegram returned no valid message ID.');

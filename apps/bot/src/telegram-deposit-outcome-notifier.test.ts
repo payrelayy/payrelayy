@@ -298,6 +298,43 @@ describe('Telegram deposit outcome notifier', () => {
     expect(checking).not.toContain('30.00');
   });
 
+  it.each([
+    [
+      'cbe_bank_pdf_alternate',
+      '⚠️ I couldn’t open the CBE Bank receipt PDF. Please send the official v2 receipt link or paste the full CBE SMS containing it. Your submission is pending Owner review.',
+    ],
+    [
+      'cbe_bank_v2_alternate',
+      '⚠️ I couldn’t open the CBE Bank v2 receipt. Please send its 12-character transaction ID beginning FT. Your submission is pending Owner review.',
+    ],
+    [
+      'cbe_bank_support_unavailable',
+      '⚠️ CBE Bank verification is unavailable right now. Please contact support. Your submission remains pending Owner review.',
+    ],
+  ] as const)(
+    'sends one interim %s request without suggesting another deposit',
+    async (outcomeCode, expected) => {
+      const send = vi.fn(async (_chatId: number, text: string, showDepositButton: boolean) => {
+        expect(text).toBe(expected);
+        expect(showDepositButton).toBe(false);
+        expect(text).not.toContain('30.00');
+        expect(text).not.toContain('1A2B');
+        expect(text).not.toContain('Deposit not credited');
+        return { message_id: 49 };
+      });
+      const actions: TelegramPrivateActionEnvelope[] = [];
+      await processOneTelegramDepositOutcome(
+        dependencies({ ...delivery, outcomeCode, amountMinor: null }, send, actions),
+      );
+      expect(send).toHaveBeenCalledOnce();
+      expect(actions[1]).toMatchObject({
+        kind: 'deposit_outcome_complete',
+        deliveryResult: 'sent',
+        telegramMessageId: 49,
+      });
+    },
+  );
+
   it('reports a same-account already-credited reference without a second credit claim', () => {
     const duplicate = presentTelegramDepositOutcome({
       ...delivery,

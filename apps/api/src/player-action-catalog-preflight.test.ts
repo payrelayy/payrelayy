@@ -25,7 +25,7 @@ const passingRow = {
 } as const;
 
 describe('Player-ID action catalog preflight', () => {
-  it('accepts staged CBE Bank v2 and follow-up intakes before and after their private grants', async () => {
+  it('accepts staged CBE Bank receipt and retry intakes before and after their private grants', async () => {
     const queries: string[] = [];
     await expect(
       playerActionCatalogPreflightPassed(
@@ -47,12 +47,18 @@ describe('Player-ID action catalog preflight', () => {
     for (const signature of [
       'app.capture_telegram_cbe_bank_v2_candidate(uuid,text,text,text,text,smallint,smallint,text,text,text)',
       'app.capture_telegram_cbe_bank_v2_candidate_with_followup(uuid,text,text,text,text,smallint,smallint,text,text,text)',
+      'app.capture_telegram_cbe_bank_candidate_with_explicit_retry(uuid,text,text,text,text,smallint,smallint,text)',
+      'app.capture_telegram_cbe_bank_v2_candidate_with_explicit_retry(uuid,text,text,text,text,smallint,smallint,text,text,text)',
+      'app.record_telegram_cbe_bank_v2_unavailable_session(uuid,text,text,text)',
     ]) {
       expect(sql).toContain(`(pg_catalog.to_regprocedure('${signature}') is not null)::integer`);
       expect(sql).toContain(
         `has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE')`,
       );
     }
+    expect(sql).toContain(
+      "pg_catalog.to_regprocedure('app.capture_telegram_cbe_bank_candidate_with_explicit_retry(uuid,text,text,text,text,smallint,smallint,text)')::oid, 'EXECUTE'), false) = coalesce",
+    );
   });
   it('passes only one complete all-true catalog row', async () => {
     await expect(

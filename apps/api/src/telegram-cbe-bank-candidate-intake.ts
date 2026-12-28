@@ -54,6 +54,24 @@ export const CAPTURE_TELEGRAM_CBE_BANK_V2_FOLLOWUP_SQL = `
   )
 `;
 
+// The new guarded routes are granted only after the API and lookup worker are
+// compatible. Until then the existing capture functions remain the live path.
+export const CAPTURE_TELEGRAM_CBE_BANK_EXPLICIT_RETRY_SQL = `
+  select candidate_id, proof_status, submitted_at, request_replayed, duplicate_state
+  from app.capture_telegram_cbe_bank_candidate_with_explicit_retry(
+    $1::uuid,$2::text,$3::text,$4::text,$5::text,
+    $6::smallint,$7::smallint,$8::text
+  )
+`;
+
+export const CAPTURE_TELEGRAM_CBE_BANK_V2_EXPLICIT_RETRY_SQL = `
+  select candidate_id, proof_status, submitted_at, request_replayed, duplicate_state
+  from app.capture_telegram_cbe_bank_v2_candidate_with_explicit_retry(
+    $1::uuid,$2::text,$3::text,$4::text,$5::text,
+    $6::smallint,$7::smallint,$8::text,$9::text,$10::text
+  )
+`;
+
 export interface CbeBankCandidateDatabase {
   query(query: string, values: readonly unknown[]): Promise<{ readonly rows: readonly unknown[] }>;
 }
@@ -68,6 +86,7 @@ export async function captureTelegramCbeBankCandidate(
   config: ApiConfig,
   v2Token?: string,
   v2FollowupAvailable = false,
+  explicitRetryAvailable = false,
 ): Promise<TelegramPrivateActionResult> {
   const runtime = config.telegramPlayerActionRuntime;
   if (
@@ -112,11 +131,15 @@ export async function captureTelegramCbeBankCandidate(
         },
       })
     : undefined;
-  const query = protectedV2Token
-    ? v2FollowupAvailable
-      ? CAPTURE_TELEGRAM_CBE_BANK_V2_FOLLOWUP_SQL
-      : CAPTURE_TELEGRAM_CBE_BANK_V2_CANDIDATE_SQL
-    : CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL;
+  const query = explicitRetryAvailable
+    ? protectedV2Token
+      ? CAPTURE_TELEGRAM_CBE_BANK_V2_EXPLICIT_RETRY_SQL
+      : CAPTURE_TELEGRAM_CBE_BANK_EXPLICIT_RETRY_SQL
+    : protectedV2Token
+      ? v2FollowupAvailable
+        ? CAPTURE_TELEGRAM_CBE_BANK_V2_FOLLOWUP_SQL
+        : CAPTURE_TELEGRAM_CBE_BANK_V2_CANDIDATE_SQL
+      : CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL;
   const values = [
     originInboundEventId,
     action.playerId,
@@ -136,8 +159,7 @@ export async function captureTelegramCbeBankCandidate(
       break;
     } catch (error) {
       if (
-        !protectedV2Token ||
-        !v2FollowupAvailable ||
+        !(explicitRetryAvailable || (protectedV2Token && v2FollowupAvailable)) ||
         !isLookupLockBusy(error) ||
         retries >= FOLLOWUP_LOCK_RETRY_DELAYS_MS.length
       ) {

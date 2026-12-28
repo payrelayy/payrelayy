@@ -71,13 +71,58 @@ function bankFacts(reference: string, receiverSuffix4 = '6789', receiverName = '
 }
 
 describe('durable CBE Bank source worker', () => {
+  it('honors an explicit source selector and fails closed on a missing v2 token', async () => {
+    const results: CbeBankLookupCompletion[] = [];
+    let pdfCalls = 0;
+    await runCbeBankLookupBatch({
+      queue: {
+        claim: async () => ({ ...job(1), sourceKind: 'pdf' }),
+        complete: async (_candidateId, _leaseToken, result) => {
+          results.push(result);
+        },
+      },
+      referenceSecrets,
+      receiverSecrets,
+      maxJobs: 1,
+      lookup: async () => {
+        pdfCalls++;
+        return { kind: 'unavailable' };
+      },
+      v2Lookup: async () => {
+        throw new Error('The PDF-selected job must not use v2');
+      },
+    });
+    expect(pdfCalls).toBe(1);
+    expect(results).toEqual([{ kind: 'unavailable' }]);
+
+    results.length = 0;
+    await runCbeBankLookupBatch({
+      queue: {
+        claim: async () => ({ ...job(2), sourceKind: 'v2' }),
+        complete: async (_candidateId, _leaseToken, result) => {
+          results.push(result);
+        },
+      },
+      referenceSecrets,
+      receiverSecrets,
+      maxJobs: 1,
+      lookup: async () => {
+        throw new Error('A v2-selected job must not use PDF');
+      },
+      v2Lookup: async () => {
+        throw new Error('A missing protected token must not be fetched');
+      },
+    });
+    expect(results).toEqual([{ kind: 'review', reason: 'conflicting_facts' }]);
+  });
+
   it('uses a protected v2 token and bank JSON facts without trying the PDF service', async () => {
     const completed: CbeBankLookupCompletion[] = [];
     let pdfCalls = 0;
     const reference = 'FT260000001A';
     await runCbeBankLookupBatch({
       queue: {
-        claim: async () => v2Job(1),
+        claim: async () => ({ ...v2Job(1), sourceKind: 'v2' }),
         complete: async (_candidateId, _leaseToken, result) => {
           completed.push(result);
         },

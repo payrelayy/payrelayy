@@ -507,6 +507,20 @@ describe('Telegram private-action bot client', () => {
         }),
       }),
     ).resolves.toEqual({ ...waiting, outcomeCode: 'manual_review' });
+    for (const outcomeCode of [
+      'cbe_bank_pdf_alternate',
+      'cbe_bank_v2_alternate',
+      'cbe_bank_support_unavailable',
+    ] as const) {
+      await expect(
+        deliverTelegramPrivateAction(claim, config, {
+          fetch: async () => ({
+            status: 200,
+            json: async () => ({ ...waiting, outcomeCode }),
+          }),
+        }),
+      ).resolves.toEqual({ ...waiting, outcomeCode });
+    }
     await expect(
       deliverTelegramPrivateAction(claim, config, {
         fetch: async () => ({
@@ -893,6 +907,7 @@ describe('Telegram private-action bot client', () => {
   it('accepts narrow v2 guidance outcomes without leaking receipt tokens', async () => {
     for (const outcome of [
       'cbe_bank_v2_reference_needed',
+      'cbe_bank_v2_support_queued',
       'cbe_bank_v2_invalid_receipt',
       'cbe_bank_v2_reference_conflict',
       'cbe_bank_v2_not_completed',

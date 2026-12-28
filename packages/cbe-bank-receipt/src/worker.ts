@@ -20,6 +20,8 @@ export interface CbeBankLookupJob {
   readonly referenceMasked: string;
   readonly v2TokenCiphertext?: string | null;
   readonly v2TokenFingerprint?: string | null;
+  /** The v3 claim selects the source even when a prior v2 token remains immutable. */
+  readonly sourceKind?: 'pdf' | 'v2';
   readonly receivers: readonly {
     readonly id: string;
     readonly version: number;
@@ -207,7 +209,10 @@ export async function runCbeBankLookupBatch(input: {
           holderName: receiver.holderName,
           active: receiver.active,
         }));
-        if (job.v2TokenCiphertext != null || job.v2TokenFingerprint != null) {
+        const hasV2Token = job.v2TokenCiphertext != null || job.v2TokenFingerprint != null;
+        if (job.sourceKind === 'pdf' && hasV2Token) {
+          completion = { kind: 'review', reason: 'conflicting_facts' };
+        } else if (job.sourceKind === 'v2' || (job.sourceKind === undefined && hasV2Token)) {
           if (
             typeof job.v2TokenCiphertext !== 'string' ||
             typeof job.v2TokenFingerprint !== 'string'

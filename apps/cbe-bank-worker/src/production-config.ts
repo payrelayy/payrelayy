@@ -106,12 +106,14 @@ export async function connectProduction(role: ProductionWorkerRole): Promise<Cli
     const functionNames =
       role === 'lookup'
         ? [
-            'app.claim_cbe_bank_lookup_job()',
             'app.complete_cbe_bank_lookup_job(uuid,uuid,text,uuid,integer,bigint,timestamptz,text,text)',
           ]
         : ['app.settle_next_cbe_bank_verified()'];
-    // The migration may be installed before this grant is enabled after cutover.
+    // The claim grants change atomically at cutover; exactly the permitted
+    // version set must be present, with at least one source claim for lookup.
+    const optionalLegacyClaim = role === 'lookup' ? 'app.claim_cbe_bank_lookup_job()' : null;
     const optionalV2Claim = role === 'lookup' ? 'app.claim_cbe_bank_lookup_job_v2()' : null;
+    const optionalV3Claim = role === 'lookup' ? 'app.claim_cbe_bank_lookup_job_v3()' : null;
     const result = await client.query<{ safe: boolean }>(
       `select current_user = $1::text and session_user = current_user
         and not exists (select 1 from pg_catalog.pg_class relation
@@ -124,11 +126,28 @@ export async function connectProduction(role: ProductionWorkerRole): Promise<Cli
             pg_catalog.has_function_privilege(current_user,routine.oid,'EXECUTE')) =
             pg_catalog.array_length($2::text[],1) +
             coalesce(pg_catalog.has_function_privilege(current_user,
-              pg_catalog.to_regprocedure($3::text),'EXECUTE'),false)::integer
+              pg_catalog.to_regprocedure($3::text),'EXECUTE'),false)::integer +
+            coalesce(pg_catalog.has_function_privilege(current_user,
+              pg_catalog.to_regprocedure($4::text),'EXECUTE'),false)::integer
+            + coalesce(pg_catalog.has_function_privilege(current_user,
+              pg_catalog.to_regprocedure($5::text),'EXECUTE'),false)::integer
+        and ($3::text is null or
+          coalesce(pg_catalog.has_function_privilege(current_user,
+            pg_catalog.to_regprocedure($3::text),'EXECUTE'),false) or
+          coalesce(pg_catalog.has_function_privilege(current_user,
+            pg_catalog.to_regprocedure($4::text),'EXECUTE'),false) or
+          coalesce(pg_catalog.has_function_privilege(current_user,
+            pg_catalog.to_regprocedure($5::text),'EXECUTE'),false))
         and not exists (select 1 from pg_catalog.unnest($2::text[]) name
           where not pg_catalog.has_function_privilege(current_user,
             pg_catalog.to_regprocedure(name),'EXECUTE')) as safe`,
-      [`fetanagent_cbe_bank_${role}_runtime`, functionNames, optionalV2Claim],
+      [
+        `fetanagent_cbe_bank_${role}_runtime`,
+        functionNames,
+        optionalLegacyClaim,
+        optionalV2Claim,
+        optionalV3Claim,
+      ],
     );
     if (result.rows.length !== 1 || result.rows[0]?.safe !== true) throw new Error();
     client.on('error', () => {

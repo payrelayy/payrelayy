@@ -293,6 +293,9 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
       'not_credited',
       'not_verified',
       'already_used',
+      'cbe_bank_pdf_alternate',
+      'cbe_bank_v2_alternate',
+      'cbe_bank_support_unavailable',
     ].includes(value.outcomeCode as string) &&
     (value.amountMinor === null ||
       (typeof value.amountMinor === 'string' &&
@@ -562,6 +565,7 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
   }
   if (
     (value.outcome === 'cbe_bank_v2_reference_needed' ||
+      value.outcome === 'cbe_bank_v2_support_queued' ||
       value.outcome === 'cbe_bank_v2_invalid_receipt' ||
       value.outcome === 'cbe_bank_v2_reference_conflict' ||
       value.outcome === 'cbe_bank_v2_not_completed') &&

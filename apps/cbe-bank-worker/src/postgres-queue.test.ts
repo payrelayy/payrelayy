@@ -36,7 +36,8 @@ describe('CBE Bank private PostgreSQL queues', () => {
     const database: CbeBankDatabase = {
       query: async (sql, values) => {
         calls.push({ sql, values });
-        if (sql.includes('v2_available')) return { rows: [{ v2_available: true }] };
+        if (sql.includes('v3_available'))
+          return { rows: [{ v3_available: false, v2_available: true }] };
         return { rows: sql.includes('claim_cbe_bank') ? [row] : [{ outcome: 'verified' }] };
       },
     };
@@ -75,7 +76,8 @@ describe('CBE Bank private PostgreSQL queues', () => {
     const queue = createCbeBankPostgresLookupQueue({
       async query(query) {
         sql.push(query);
-        if (query.includes('v2_available')) return { rows: [{ v2_available: v2Available }] };
+        if (query.includes('v3_available'))
+          return { rows: [{ v3_available: false, v2_available: v2Available }] };
         return {
           rows: [
             v2Available
@@ -97,20 +99,70 @@ describe('CBE Bank private PostgreSQL queues', () => {
     expect(sql[3]).toContain('claim_cbe_bank_lookup_job_v2()');
   });
 
+  it('uses the v3 source selector and rejects a mismatched protected token', async () => {
+    const sql: string[] = [];
+    const queue = createCbeBankPostgresLookupQueue({
+      async query(query) {
+        sql.push(query);
+        if (query.includes('v3_available'))
+          return { rows: [{ v3_available: true, v2_available: true }] };
+        return { rows: [{ ...row, source_kind: 'pdf' }] };
+      },
+    });
+    expect(await queue.claim()).toMatchObject({ candidateId, sourceKind: 'pdf' });
+    expect(sql[1]).toContain('claim_cbe_bank_lookup_job_v3()');
+    const selectedV2 = await createCbeBankPostgresLookupQueue({
+      async query(query) {
+        if (query.includes('v3_available'))
+          return { rows: [{ v3_available: true, v2_available: true }] };
+        return {
+          rows: [
+            {
+              ...row,
+              source_kind: 'v2',
+              v2_token_ciphertext: `cbe-bank-v2-token-v1.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(30)}`,
+              v2_token_fingerprint: 'c'.repeat(64),
+            },
+          ],
+        };
+      },
+    }).claim();
+    expect(selectedV2).toMatchObject({ candidateId, sourceKind: 'v2' });
+    expect(selectedV2?.v2TokenCiphertext).toMatch(/^cbe-bank-v2-token-v1/u);
+    await expect(
+      createCbeBankPostgresLookupQueue({
+        async query(query) {
+          if (query.includes('v3_available'))
+            return { rows: [{ v3_available: true, v2_available: true }] };
+          return {
+            rows: [
+              {
+                ...row,
+                source_kind: 'pdf',
+                v2_token_ciphertext: `cbe-bank-v2-token-v1.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(30)}`,
+                v2_token_fingerprint: 'c'.repeat(64),
+              },
+            ],
+          };
+        },
+      }).claim(),
+    ).rejects.toThrow('unavailable');
+  });
+
   it('fails closed on malformed source rows and a settlement result outside its protocol', async () => {
     await expect(
       createCbeBankPostgresLookupQueue({
         query: async (sql) =>
-          sql.includes('v2_available')
-            ? { rows: [{ v2_available: true }] }
+          sql.includes('v3_available')
+            ? { rows: [{ v3_available: false, v2_available: true }] }
             : { rows: [{ ...row, v2_token_ciphertext: 'raw-token' }] },
       }).claim(),
     ).rejects.toThrow('unavailable');
     expect(
       createCbeBankPostgresLookupQueue({
         query: async (sql) =>
-          sql.includes('v2_available')
-            ? { rows: [{ v2_available: true }] }
+          sql.includes('v3_available')
+            ? { rows: [{ v3_available: false, v2_available: true }] }
             : {
                 rows: [
                   {

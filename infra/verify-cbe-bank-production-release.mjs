@@ -99,10 +99,23 @@ assert.match(
 
 assert.match(enableSql, /when 'fetanagent_cbe_bank_lookup_runtime' then 4/u);
 assert.match(enableSql, /when 'fetanagent_cbe_bank_settlement_runtime' then 1/u);
-assert.match(enableSql, /count\(\*\) = 2 \+ coalesce\(pg_catalog\.has_function_privilege\(/u);
+assert.match(enableSql, /claims\.legacy_claim or claims\.v2_claim or claims\.v3_claim/u);
 assert.match(
   enableSql,
-  /pg_catalog\.to_regprocedure\('app\.claim_cbe_bank_lookup_job_v2\(\)'\), 'EXECUTE'\),\s*false\)::integer/u,
+  /count\(\*\) = 1 \+ claims\.legacy_claim::integer\s*\+ claims\.v2_claim::integer \+ claims\.v3_claim::integer/u,
+);
+for (const claim of ['v2', 'v3']) {
+  assert.match(
+    enableSql,
+    new RegExp(
+      `pg_catalog\\.to_regprocedure\\('app\\.claim_cbe_bank_lookup_job_${claim}\\(\\)'\\)`,
+      'u',
+    ),
+  );
+}
+assert.match(
+  enableSql,
+  /not coalesce\(pg_catalog\.has_function_privilege\(\s*'fetanagent_cbe_bank_settlement_runtime',\s*pg_catalog\.to_regprocedure\('app\.claim_cbe_bank_lookup_job_v3\(\)'\)/u,
 );
 assert.match(
   enableSql,

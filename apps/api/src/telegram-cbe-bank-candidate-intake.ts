@@ -20,7 +20,13 @@ const DUPLICATE_STATES = new Set([
   'other_account_pending',
   'closed',
   'recorded_elsewhere',
+  'owner_review',
 ]);
+const FOLLOWUP_LOCK_RETRY_DELAYS_MS = [100, 200, 400, 800, 1_600, 1_600] as const;
+
+function isLookupLockBusy(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '55P03';
+}
 
 export const CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL = `
   select candidate_id, proof_status, submitted_at, request_replayed, duplicate_state
@@ -33,6 +39,16 @@ export const CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL = `
 export const CAPTURE_TELEGRAM_CBE_BANK_V2_CANDIDATE_SQL = `
   select candidate_id, proof_status, submitted_at, request_replayed, duplicate_state
   from app.capture_telegram_cbe_bank_v2_candidate(
+    $1::uuid,$2::text,$3::text,$4::text,$5::text,
+    $6::smallint,$7::smallint,$8::text,$9::text,$10::text
+  )
+`;
+
+// Optional during rollout: the new function is staged without a grant, then
+// enabled only after the replacement API passes its exact-grant preflight.
+export const CAPTURE_TELEGRAM_CBE_BANK_V2_FOLLOWUP_SQL = `
+  select candidate_id, proof_status, submitted_at, request_replayed, duplicate_state
+  from app.capture_telegram_cbe_bank_v2_candidate_with_followup(
     $1::uuid,$2::text,$3::text,$4::text,$5::text,
     $6::smallint,$7::smallint,$8::text,$9::text,$10::text
   )
@@ -51,6 +67,7 @@ export async function captureTelegramCbeBankCandidate(
   action: Action,
   config: ApiConfig,
   v2Token?: string,
+  v2FollowupAvailable = false,
 ): Promise<TelegramPrivateActionResult> {
   const runtime = config.telegramPlayerActionRuntime;
   if (
@@ -95,22 +112,42 @@ export async function captureTelegramCbeBankCandidate(
         },
       })
     : undefined;
-  const result = await database.query(
-    protectedV2Token
-      ? CAPTURE_TELEGRAM_CBE_BANK_V2_CANDIDATE_SQL
-      : CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL,
-    [
-      originInboundEventId,
-      action.playerId,
-      protectedReference.ciphertext,
-      protectedReference.fingerprint,
-      protectedReference.masked,
-      protectedReference.keyVersion,
-      runtime.depositProofReferenceProfileVersion,
-      semanticHmac,
-      ...(protectedV2Token ? [protectedV2Token.ciphertext, protectedV2Token.fingerprint] : []),
-    ],
-  );
+  const query = protectedV2Token
+    ? v2FollowupAvailable
+      ? CAPTURE_TELEGRAM_CBE_BANK_V2_FOLLOWUP_SQL
+      : CAPTURE_TELEGRAM_CBE_BANK_V2_CANDIDATE_SQL
+    : CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL;
+  const values = [
+    originInboundEventId,
+    action.playerId,
+    protectedReference.ciphertext,
+    protectedReference.fingerprint,
+    protectedReference.masked,
+    protectedReference.keyVersion,
+    runtime.depositProofReferenceProfileVersion,
+    semanticHmac,
+    ...(protectedV2Token ? [protectedV2Token.ciphertext, protectedV2Token.fingerprint] : []),
+  ];
+  let result: { readonly rows: readonly unknown[] };
+  let retries = 0;
+  for (;;) {
+    try {
+      result = await database.query(query, values);
+      break;
+    } catch (error) {
+      if (
+        !protectedV2Token ||
+        !v2FollowupAvailable ||
+        !isLookupLockBusy(error) ||
+        retries >= FOLLOWUP_LOCK_RETRY_DELAYS_MS.length
+      ) {
+        throw error;
+      }
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, FOLLOWUP_LOCK_RETRY_DELAYS_MS[retries++]),
+      );
+    }
+  }
   const row = result.rows[0];
   if (
     result.rows.length !== 1 ||
@@ -149,7 +186,8 @@ export async function captureTelegramCbeBankCandidate(
             | 'same_account_pending'
             | 'other_account_pending'
             | 'closed'
-            | 'recorded_elsewhere',
+            | 'recorded_elsewhere'
+            | 'owner_review',
         }),
   };
 }

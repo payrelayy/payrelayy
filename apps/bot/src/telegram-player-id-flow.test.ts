@@ -615,6 +615,22 @@ describe('Telegram Player-ID flow presentation', () => {
     expect(JSON.stringify(result)).not.toMatch(/invalid|not credited/iu);
   });
 
+  it('tells a customer when a later v2 receipt cannot reopen an Owner-held FT', () => {
+    const result = presentTelegramPlayerIdFlowResult({
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'already_used',
+      duplicateState: 'owner_review',
+    });
+    expect(result).toMatchObject({
+      kind: 'menu',
+      menu: { text: expect.stringContaining('waiting for Owner review') },
+    });
+    expect(JSON.stringify(result)).not.toContain('already submitted');
+  });
+
   it('rejects only a conclusively invalid v2 receipt result', () => {
     expect(
       presentTelegramPlayerIdFlowResult({ version: 1, outcome: 'cbe_bank_v2_invalid_receipt' }),

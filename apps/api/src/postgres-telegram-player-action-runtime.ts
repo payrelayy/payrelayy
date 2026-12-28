@@ -131,7 +131,10 @@ const GET_SAVED_PLAYER_SELECTION_SQL = `
 const CBE_BANK_V2_INTAKE_READY_SQL = `
   select coalesce(pg_catalog.has_function_privilege(current_user,
     pg_catalog.to_regprocedure('app.capture_telegram_cbe_bank_v2_candidate(uuid,text,text,text,text,smallint,smallint,text,text,text)'),
-    'EXECUTE'),false) as ready
+    'EXECUTE'),false) as ready,
+    coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.capture_telegram_cbe_bank_v2_candidate_with_followup(uuid,text,text,text,text,smallint,smallint,text,text,text)'),
+      'EXECUTE'),false) as followup_ready
 `;
 const SAVE_PLAYER_SELECTION_SQL = `
   select selected_player_id, request_replayed
@@ -1424,8 +1427,9 @@ async function handleCbeBankV2Proof(
     readiness.length !== 1 ||
     !readiness[0] ||
     typeof readiness[0] !== 'object' ||
-    Object.keys(readiness[0]).join() !== 'ready' ||
-    typeof (readiness[0] as { ready?: unknown }).ready !== 'boolean'
+    Object.keys(readiness[0]).join() !== 'ready,followup_ready' ||
+    typeof (readiness[0] as { ready?: unknown }).ready !== 'boolean' ||
+    typeof (readiness[0] as { followup_ready?: unknown }).followup_ready !== 'boolean'
   )
     throw new TelegramPlayerActionRuntimeUnavailableError();
   if (!(readiness[0] as { ready: boolean }).ready)
@@ -1454,6 +1458,7 @@ async function handleCbeBankV2Proof(
     },
     config,
     token,
+    (readiness[0] as { followup_ready: boolean }).followup_ready,
   );
 }
 

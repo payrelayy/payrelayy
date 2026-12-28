@@ -667,7 +667,8 @@ export type TelegramPrivateActionResult =
         | 'same_account_pending'
         | 'other_account_pending'
         | 'closed'
-        | 'recorded_elsewhere';
+        | 'recorded_elsewhere'
+        | 'owner_review';
     }
   | {
       readonly version: 1;

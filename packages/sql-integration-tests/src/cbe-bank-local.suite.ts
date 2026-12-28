@@ -12,6 +12,7 @@ import {
   fixtureTelegramActor,
 } from './routine-telebirr-untrusted-proof.suite.js';
 import { fixtureCandidate, fixturePaymentEvent } from './receiver-sms-payment-ledger.suite.js';
+import { registerCbeBankV2LeasedFollowupSqlTests } from './cbe-bank-v2-leased-followup.suite.js';
 
 const digest = () => createHash('sha256').update(randomUUID()).digest('hex');
 const referenceCiphertext = `v2.cbe_bank.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(16)}`;
@@ -100,6 +101,8 @@ export function registerCbeBankLocalSqlTests(
         '20261227163000_owner_pause_history_resume_and_list_grant.sql',
         '20261227183000_owner_global_wallet_resume_history.sql',
         '20261228100000_cbe_bank_v2_receipt_source.sql',
+        '20261228103000_cbe_bank_v2_followup_same_ft.sql',
+        '20261228103100_cbe_bank_v2_followup_leased_staging.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -108,6 +111,7 @@ export function registerCbeBankLocalSqlTests(
         );
       }
     });
+    registerCbeBankV2LeasedFollowupSqlTests(getClient, getOwnerAdminId, getOwnerAuthUserId);
     it('attaches a v2 source atomically and settles through the existing one-use claim', async () => {
       const client = getClient();
       await client.query('begin');
@@ -328,6 +332,646 @@ export function registerCbeBankLocalSqlTests(
         expect(ftOnlySource.rows).toEqual([
           { token_count: '0', adapter_version: 'cbe-bank-vat-receipt-v1' },
         ]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+    it('uses a later same-player v2 receipt to replace an unleased FT PDF retry exactly once', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const bankReceiver = await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false where provider_code='cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled=true,
+          cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await client.query(`grant execute on function
+          app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text),
+          app.capture_telegram_cbe_bank_v2_candidate_with_followup(
+            uuid,text,text,text,text,smallint,smallint,text,text,text)
+          to fetanagent_player_actions`);
+        await persistentPolicyFixture(client, getOwnerAuthUserId());
+        const actor = await fixtureTelegramActor(client, getOwnerAdminId(), false);
+        const playerId = await fixtureEligiblePlayer(client, actor.customerId);
+        const firstInbound = await fixtureInboundEvent(client, actor.identityId);
+        const laterInbound = await fixtureInboundEvent(client, actor.identityId);
+        const fingerprint = digest();
+        const oldProof = await client.query<{ candidate_id: string }>(
+          `select candidate_id from app.capture_telegram_cbe_bank_candidate(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',
+            2::smallint,2::smallint,$5::text)`,
+          [firstInbound, playerId, referenceCiphertext, fingerprint, `hmac-sha256-v1:${digest()}`],
+        );
+        const firstId = oldProof.rows[0]!.candidate_id;
+        await client.query(
+          `update app.cbe_bank_lookup_jobs set status='retry_wait',
+          last_reason='unavailable',attempt_count=5,
+          run_after=clock_timestamp()+interval '1 minute'
+          where candidate_id=$1::uuid`,
+          [firstId],
+        );
+        const token = `cbe-bank-v2-token-v1.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(28)}`;
+        const tokenFingerprint = digest();
+        const params = [
+          laterInbound,
+          playerId,
+          referenceCiphertext,
+          fingerprint,
+          `hmac-sha256-v1:${digest()}`,
+          token,
+          tokenFingerprint,
+        ];
+        const sql = `select * from app.capture_telegram_cbe_bank_v2_candidate_with_followup(
+          $1::uuid,$2::text,$3::text,$4::text,'***BCDE',
+          2::smallint,2::smallint,$5::text,$6::text,$7::text)`;
+        const upgraded = await client.query<{
+          candidate_id: string;
+          proof_status: string;
+          request_replayed: boolean;
+          duplicate_state: string;
+        }>(sql, params);
+        expect(upgraded.rows[0]).toMatchObject({
+          candidate_id: firstId,
+          proof_status: 'pending_lookup',
+          request_replayed: false,
+          duplicate_state: 'none',
+        });
+        const replay = await client.query<{ request_replayed: boolean }>(sql, params);
+        expect(replay.rows[0]?.request_replayed).toBe(true);
+        const state = await client.query<{
+          candidates: string;
+          tokens: string;
+          followups: string;
+          status: string;
+          attempt_count: number;
+          consumed: boolean;
+        }>(
+          `select
+          (select count(*)::text from app.cbe_bank_deposit_candidates
+            where reference_fingerprint=$1::text) as candidates,
+          (select count(*)::text from app.cbe_bank_v2_source_tokens
+            where candidate_id=$2::uuid) as tokens,
+          (select count(*)::text from app.cbe_bank_v2_followup_events
+            where candidate_id=$2::uuid) as followups,
+          (select status from app.cbe_bank_lookup_jobs
+            where candidate_id=$2::uuid) as status,
+          (select attempt_count from app.cbe_bank_lookup_jobs
+            where candidate_id=$2::uuid) as attempt_count,
+          (select processed_at is not null from app.inbound_events
+            where id=$3::uuid) as consumed`,
+          [fingerprint, firstId, laterInbound],
+        );
+        expect(state.rows).toEqual([
+          {
+            candidates: '1',
+            tokens: '1',
+            followups: '1',
+            status: 'queued',
+            attempt_count: 0,
+            consumed: true,
+          },
+        ]);
+        expect(
+          (await client.query('select * from app.claim_cbe_bank_lookup_job()')).rows,
+        ).toHaveLength(0);
+        const lease = await client.query<{ candidate_id: string; lease_token: string }>(
+          'select candidate_id,lease_token from app.claim_cbe_bank_lookup_job_v2()',
+        );
+        expect(lease.rows[0]?.candidate_id).toBe(firstId);
+        await client.query(
+          `select app.complete_cbe_bank_lookup_job(
+          $1::uuid,$2::uuid,'found',$3::uuid,$4::integer,3000,
+          clock_timestamp(),$5::text,null)`,
+          [
+            firstId,
+            lease.rows[0]!.lease_token,
+            bankReceiver.receiver_revision_id,
+            bankReceiver.revision,
+            digest(),
+          ],
+        );
+        const settled = await client.query<{ payment_claim_id: string; execution_job_id: string }>(
+          `select payment_claim_id,execution_job_id
+            from app.finalize_cbe_bank_verified_candidate($1::uuid)`,
+          [firstId],
+        );
+        expect(settled.rows[0]?.payment_claim_id).toBeTruthy();
+        const executable = await client.query<{ deposit_payment_claim_id: string }>(
+          `select deposit_payment_claim_id
+            from app.assess_cbe_bank_execution_job($1::uuid)`,
+          [settled.rows[0]!.execution_job_id],
+        );
+        expect(executable.rows).toEqual([
+          { deposit_payment_claim_id: settled.rows[0]!.payment_claim_id },
+        ]);
+        const oneUse = await client.query<{ claims: string; jobs: string; adapter: string }>(
+          `select
+            (select count(*)::text from app.deposit_payment_claims claim
+              join app.cbe_bank_settlement_lineages lineage
+                on lineage.deposit_payment_claim_id=claim.id
+              where lineage.candidate_id=$1::uuid) as claims,
+            (select count(*)::text from app.deposit_jobs job
+              join app.cbe_bank_settlement_lineages lineage
+                on lineage.execution_job_id=job.id
+              where lineage.candidate_id=$1::uuid) as jobs,
+            (select adapter_version from app.cbe_bank_receipt_observations
+              where candidate_id=$1::uuid) as adapter`,
+          [firstId],
+        );
+        expect(oneUse.rows).toEqual([{ claims: '1', jobs: '1', adapter: 'cbe-bank-v2-json-v1' }]);
+        const duplicateInbound = await fixtureInboundEvent(client, actor.identityId);
+        const duplicateParams = [
+          duplicateInbound,
+          playerId,
+          referenceCiphertext,
+          fingerprint,
+          `hmac-sha256-v1:${digest()}`,
+          `cbe-bank-v2-token-v1.${'G'.repeat(16)}.${'H'.repeat(22)}.${'I'.repeat(28)}`,
+          digest(),
+        ];
+        const duplicate = await client.query<{
+          candidate_id: string;
+          proof_status: string;
+          request_replayed: boolean;
+        }>(sql, duplicateParams);
+        expect(duplicate.rows[0]?.candidate_id).not.toBe(firstId);
+        expect(duplicate.rows[0]).toMatchObject({
+          proof_status: 'already_used',
+          request_replayed: false,
+        });
+        const duplicateReplay = await client.query<{ request_replayed: boolean }>(
+          sql,
+          duplicateParams,
+        );
+        expect(duplicateReplay.rows[0]?.request_replayed).toBe(true);
+        const duplicateAudit = await client.query<{ consumed: boolean; reason_code: string }>(
+          `select inbound.processed_at is not null as consumed,hold.reason_code
+            from app.inbound_events inbound
+            join app.cbe_bank_deposit_candidates candidate
+              on candidate.origin_inbound_event_id=inbound.id
+            join app.cbe_bank_review_holds hold on hold.candidate_id=candidate.id
+            where inbound.id=$1::uuid`,
+          [duplicateInbound],
+        );
+        expect(duplicateAudit.rows).toEqual([
+          { consumed: true, reason_code: 'duplicate_reference' },
+        ]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+    it('continues an unresolved source-unavailable FT through later v2 evidence without a second claim', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const bankReceiver = await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false where provider_code='cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled=true,
+          cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await client.query(`grant execute on function
+          app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text),
+          app.capture_telegram_cbe_bank_v2_candidate_with_followup(
+            uuid,text,text,text,text,smallint,smallint,text,text,text)
+          to fetanagent_player_actions`);
+        await persistentPolicyFixture(client, getOwnerAuthUserId());
+        const actor = await fixtureTelegramActor(client, getOwnerAdminId(), false);
+        const playerId = await fixtureEligiblePlayer(client, actor.customerId);
+        const firstInbound = await fixtureInboundEvent(client, actor.identityId);
+        const laterInbound = await fixtureInboundEvent(client, actor.identityId);
+        const fingerprint = digest();
+        const first = await client.query<{ candidate_id: string }>(
+          `select candidate_id from app.capture_telegram_cbe_bank_candidate(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',
+            2::smallint,2::smallint,$5::text)`,
+          [firstInbound, playerId, referenceCiphertext, fingerprint, `hmac-sha256-v1:${digest()}`],
+        );
+        const firstId = first.rows[0]!.candidate_id;
+        await client.query(
+          `update app.cbe_bank_lookup_jobs set status='held_review',
+          last_reason='source_unavailable' where candidate_id=$1::uuid`,
+          [firstId],
+        );
+        await client.query(
+          `insert into app.cbe_bank_review_holds(candidate_id,reason_code)
+          values($1::uuid,'source_unavailable')`,
+          [firstId],
+        );
+        const result = await client.query<{ proof_status: string; duplicate_state: string }>(
+          `select proof_status,duplicate_state from
+            app.capture_telegram_cbe_bank_v2_candidate_with_followup(
+              $1::uuid,$2::text,$3::text,$4::text,'***BCDE',
+              2::smallint,2::smallint,$5::text,$6::text,$7::text)`,
+          [
+            laterInbound,
+            playerId,
+            referenceCiphertext,
+            fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+            `cbe-bank-v2-token-v1.${'D'.repeat(16)}.${'E'.repeat(22)}.${'F'.repeat(28)}`,
+            digest(),
+          ],
+        );
+        expect(result.rows).toEqual([{ proof_status: 'pending_lookup', duplicate_state: 'none' }]);
+        const changed = await client.query<{
+          candidates: string;
+          tokens: string;
+          consumed: boolean;
+        }>(
+          `select (select count(*)::text from app.cbe_bank_deposit_candidates
+            where reference_fingerprint=$1::text) as candidates,
+            (select count(*)::text from app.cbe_bank_v2_source_tokens
+              where candidate_id=$2::uuid) as tokens,
+            (select processed_at is not null from app.inbound_events
+              where id=$3::uuid) as consumed`,
+          [fingerprint, firstId, laterInbound],
+        );
+        expect(changed.rows).toEqual([{ candidates: '1', tokens: '1', consumed: true }]);
+        const listed = await client.query<{ review_reason: string | null }>(
+          `select review_reason from app.list_owner_cbe_bank_submitted_payments(
+            $1::uuid,'pending',50,0) where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), firstId],
+        );
+        expect(listed.rows).toEqual([{ review_reason: null }]);
+        for (const decision of ['approve', 'reject'] as const) {
+          await client.query('savepoint owner_v2_retry');
+          await client.query(
+            `update app.cbe_bank_lookup_jobs set status='retry_wait',
+              last_reason='unavailable' where candidate_id=$1::uuid`,
+            [firstId],
+          );
+          const ownerRetry = await client.query<{ review_reason: string }>(
+            `select review_reason from app.list_owner_cbe_bank_submitted_payments(
+              $1::uuid,'pending',50,0) where candidate_id=$2::uuid`,
+            [getOwnerAuthUserId(), firstId],
+          );
+          expect(ownerRetry.rows).toEqual([{ review_reason: 'source_unavailable' }]);
+          await client.query(
+            `select app.resolve_owner_cbe_bank_unavailable_payment(
+              $1::uuid,$2::uuid,gen_random_uuid(),$3::text,
+              $4::bigint,$5::uuid,true,true)`,
+            [
+              getOwnerAuthUserId(),
+              firstId,
+              decision,
+              decision === 'approve' ? 3000 : null,
+              decision === 'approve' ? bankReceiver.receiver_revision_id : null,
+            ],
+          );
+          const resolved = await client.query<{ duplicate_state: string; claims: string }>(
+            `select app.cbe_bank_duplicate_state($1::uuid) as duplicate_state,
+              (select count(*)::text from app.cbe_bank_settlement_lineages
+                where candidate_id=$1::uuid) as claims`,
+            [firstId],
+          );
+          expect(resolved.rows).toEqual([
+            { duplicate_state: decision === 'approve' ? 'credited' : 'closed', claims: '0' },
+          ]);
+          await client.query('rollback to savepoint owner_v2_retry');
+          await client.query('release savepoint owner_v2_retry');
+        }
+        await client.query('savepoint stale_v2');
+        const staleLease = await client.query<{ lease_token: string }>(
+          'select lease_token from app.claim_cbe_bank_lookup_job_v2() where candidate_id=$1::uuid',
+          [firstId],
+        );
+        await client.query(
+          `select app.complete_cbe_bank_lookup_job(
+            $1::uuid,$2::uuid,'found',$3::uuid,$4::integer,3000,
+            clock_timestamp()-interval '2 hours',$5::text,null)`,
+          [
+            firstId,
+            staleLease.rows[0]!.lease_token,
+            bankReceiver.receiver_revision_id,
+            bankReceiver.revision,
+            digest(),
+          ],
+        );
+        const staleReview = await client.query<{
+          review_reason: string;
+          allowed: boolean;
+        }>(
+          `select review_reason,
+            app.owner_can_resolve_cbe_bank_stale_payment($1::uuid,$2::uuid) as allowed
+            from app.list_owner_cbe_bank_submitted_payments($1::uuid,'pending',50,0)
+            where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), firstId],
+        );
+        expect(staleReview.rows).toEqual([{ review_reason: 'payment_stale', allowed: true }]);
+        await client.query('rollback to savepoint stale_v2');
+        const lease = await client.query<{ lease_token: string }>(
+          'select lease_token from app.claim_cbe_bank_lookup_job_v2() where candidate_id=$1::uuid',
+          [firstId],
+        );
+        expect(lease.rows[0]?.lease_token).toBeTruthy();
+        await client.query(
+          `select app.complete_cbe_bank_lookup_job(
+            $1::uuid,$2::uuid,'found',$3::uuid,$4::integer,3000,
+            clock_timestamp(),$5::text,null)`,
+          [
+            firstId,
+            lease.rows[0]!.lease_token,
+            bankReceiver.receiver_revision_id,
+            bankReceiver.revision,
+            digest(),
+          ],
+        );
+        const settled = await client.query<{ payment_claim_id: string; execution_job_id: string }>(
+          `select payment_claim_id,execution_job_id
+            from app.finalize_cbe_bank_verified_candidate($1::uuid)`,
+          [firstId],
+        );
+        expect(settled.rows[0]?.payment_claim_id).toBeTruthy();
+        const executable = await client.query<{ deposit_payment_claim_id: string }>(
+          `select deposit_payment_claim_id
+            from app.assess_cbe_bank_execution_job($1::uuid)`,
+          [settled.rows[0]!.execution_job_id],
+        );
+        expect(executable.rows).toEqual([
+          { deposit_payment_claim_id: settled.rows[0]!.payment_claim_id },
+        ]);
+        const claims = await client.query<{ count: string }>(
+          `select count(*)::text from app.cbe_bank_settlement_lineages
+            where candidate_id=$1::uuid`,
+          [firstId],
+        );
+        expect(claims.rows).toEqual([{ count: '1' }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+    it.each([
+      ['owner_approved', 'credited'],
+      ['owner_rejected', 'closed'],
+      ['method_paused', 'owner_review'],
+      ['final_sent', 'closed'],
+      ['final_sent_then_owner_approved', 'credited'],
+    ] as const)('keeps a held FT blocked after %s', async (blocker, expectedState) => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const bankReceiver = await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false where provider_code='cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled=true,
+          cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await client.query(`grant execute on function
+          app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text),
+          app.capture_telegram_cbe_bank_v2_candidate_with_followup(
+            uuid,text,text,text,text,smallint,smallint,text,text,text)
+          to fetanagent_player_actions`);
+        const actor = await fixtureTelegramActor(client, getOwnerAdminId(), false);
+        const playerId = await fixtureEligiblePlayer(client, actor.customerId);
+        const firstInbound = await fixtureInboundEvent(client, actor.identityId);
+        const laterInbound = await fixtureInboundEvent(client, actor.identityId);
+        const fingerprint = digest();
+        const first = await client.query<{ candidate_id: string }>(
+          `select candidate_id from app.capture_telegram_cbe_bank_candidate(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',
+            2::smallint,2::smallint,$5::text)`,
+          [firstInbound, playerId, referenceCiphertext, fingerprint, `hmac-sha256-v1:${digest()}`],
+        );
+        const firstId = first.rows[0]!.candidate_id;
+        await client.query(
+          `update app.cbe_bank_lookup_jobs set status='held_review',
+            last_reason='source_unavailable' where candidate_id=$1::uuid`,
+          [firstId],
+        );
+        await client.query(
+          `insert into app.cbe_bank_review_holds(candidate_id,reason_code)
+            values($1::uuid,'source_unavailable')`,
+          [firstId],
+        );
+        if (blocker === 'owner_rejected' || blocker === 'owner_approved') {
+          await client.query(
+            `select app.resolve_owner_cbe_bank_unavailable_payment(
+              $1::uuid,$2::uuid,gen_random_uuid(),$3::text,
+              $4::bigint,$5::uuid,true,true)`,
+            [
+              getOwnerAuthUserId(),
+              firstId,
+              blocker === 'owner_approved' ? 'approve' : 'reject',
+              blocker === 'owner_approved' ? 3000 : null,
+              blocker === 'owner_approved' ? bankReceiver.receiver_revision_id : null,
+            ],
+          );
+        } else if (blocker === 'method_paused') {
+          await client.query(
+            `insert into app.owner_provider_deposit_control_requests(
+              request_id,provider_code,requested_enabled,actor_admin_id)
+              values(gen_random_uuid(),'cbe_bank',false,$1::uuid)`,
+            [getOwnerAdminId()],
+          );
+        } else {
+          await client.query(
+            `insert into app.telegram_deposit_outcome_deliveries(
+              bank_candidate_id,notification_stage,private_chat_id,
+              reference_masked,outcome_code,status,lease_token,
+              telegram_message_id,sent_at)
+              select $1::uuid,'final',telegram_identity.private_chat_id,
+                '***BCDE','not_verified','sent',gen_random_uuid(),1,
+                clock_timestamp()
+              from app.telegram_identities telegram_identity
+              where telegram_identity.customer_identity_id=$2::uuid`,
+            [firstId, actor.identityId],
+          );
+          if (blocker === 'final_sent_then_owner_approved')
+            await client.query(
+              `select app.resolve_owner_cbe_bank_unavailable_payment(
+                $1::uuid,$2::uuid,gen_random_uuid(),'approve',
+                3000::bigint,$3::uuid,true,true)`,
+              [getOwnerAuthUserId(), firstId, bankReceiver.receiver_revision_id],
+            );
+        }
+        const result = await client.query<{ proof_status: string; duplicate_state: string }>(
+          `select proof_status,duplicate_state from
+            app.capture_telegram_cbe_bank_v2_candidate_with_followup(
+              $1::uuid,$2::text,$3::text,$4::text,'***BCDE',
+              2::smallint,2::smallint,$5::text,$6::text,$7::text)`,
+          [
+            laterInbound,
+            playerId,
+            referenceCiphertext,
+            fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+            `cbe-bank-v2-token-v1.${'D'.repeat(16)}.${'E'.repeat(22)}.${'F'.repeat(28)}`,
+            digest(),
+          ],
+        );
+        expect(result.rows).toEqual([
+          { proof_status: 'already_used', duplicate_state: expectedState },
+        ]);
+        const unchanged = await client.query<{ tokens: string; status: string; consumed: boolean }>(
+          `select
+            (select count(*)::text from app.cbe_bank_v2_source_tokens
+              where candidate_id=$1::uuid) as tokens,
+            (select status from app.cbe_bank_lookup_jobs
+              where candidate_id=$1::uuid) as status,
+            (select processed_at is not null from app.inbound_events
+              where id=$2::uuid) as consumed`,
+          [firstId, laterInbound],
+        );
+        expect(unchanged.rows).toEqual([
+          { tokens: '0', status: 'held_review', consumed: blocker !== 'method_paused' },
+        ]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+    it('stages a later v2 receipt without preempting the active PDF lease', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false where provider_code='cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled=true,
+          cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await client.query(`grant execute on function
+          app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text),
+          app.capture_telegram_cbe_bank_v2_candidate_with_followup(
+            uuid,text,text,text,text,smallint,smallint,text,text,text)
+          to fetanagent_player_actions`);
+        const actor = await fixtureTelegramActor(client, getOwnerAdminId(), false);
+        const playerId = await fixtureEligiblePlayer(client, actor.customerId);
+        const firstInbound = await fixtureInboundEvent(client, actor.identityId);
+        const laterInbound = await fixtureInboundEvent(client, actor.identityId);
+        const fingerprint = digest();
+        const first = await client.query<{ candidate_id: string }>(
+          `select candidate_id from app.capture_telegram_cbe_bank_candidate(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',
+            2::smallint,2::smallint,$5::text)`,
+          [firstInbound, playerId, referenceCiphertext, fingerprint, `hmac-sha256-v1:${digest()}`],
+        );
+        const lease = await client.query<{ lease_token: string }>(
+          'select lease_token from app.claim_cbe_bank_lookup_job()',
+        );
+        expect(lease.rows).toHaveLength(1);
+        const staged = await client.query<{ candidate_id: string; proof_status: string }>(
+          `select candidate_id,proof_status
+            from app.capture_telegram_cbe_bank_v2_candidate_with_followup(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',
+            2::smallint,2::smallint,$5::text,$6::text,$7::text)`,
+          [
+            laterInbound,
+            playerId,
+            referenceCiphertext,
+            fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+            `cbe-bank-v2-token-v1.${'D'.repeat(16)}.${'E'.repeat(22)}.${'F'.repeat(28)}`,
+            digest(),
+          ],
+        );
+        expect(staged.rows).toEqual([
+          { candidate_id: first.rows[0]!.candidate_id, proof_status: 'pending_lookup' },
+        ]);
+        const unchanged = await client.query<{
+          status: string;
+          tokens: string;
+          staged: string;
+          consumed: boolean;
+        }>(
+          `select (select status from app.cbe_bank_lookup_jobs
+            where candidate_id=$1::uuid) as status,
+            (select count(*)::text from app.cbe_bank_v2_source_tokens
+              where candidate_id=$1::uuid) as tokens,
+            (select count(*)::text from app.cbe_bank_v2_leased_followups
+              where candidate_id=$1::uuid) as staged,
+            (select processed_at is not null from app.inbound_events
+              where id=$2::uuid) as consumed`,
+          [first.rows[0]!.candidate_id, laterInbound],
+        );
+        expect(unchanged.rows).toEqual([
+          { status: 'leased', tokens: '0', staged: '1', consumed: true },
+        ]);
+        const completion = await client.query<{ result: string }>(
+          `select app.complete_cbe_bank_lookup_job($1::uuid,$2::uuid,
+            'unavailable',null,null,null,null,null,null) as result`,
+          [first.rows[0]!.candidate_id, lease.rows[0]!.lease_token],
+        );
+        expect(completion.rows[0]?.result).toBe('retry_wait');
+        const promoted = await client.query<{
+          candidate_id: string;
+          v2_token_ciphertext: string;
+        }>('select candidate_id,v2_token_ciphertext from app.claim_cbe_bank_lookup_job_v2()');
+        expect(promoted.rows[0]?.candidate_id).toBe(first.rows[0]!.candidate_id);
+        expect(promoted.rows[0]?.v2_token_ciphertext).toBeTruthy();
+      } finally {
+        await client.query('rollback');
+      }
+    });
+    it('does not attach a v2 source when the later sender selects a different Player', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false where provider_code='cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled=true,
+          cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await client.query(`grant execute on function
+          app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text),
+          app.capture_telegram_cbe_bank_v2_candidate_with_followup(
+            uuid,text,text,text,text,smallint,smallint,text,text,text)
+          to fetanagent_player_actions`);
+        const actor = await fixtureTelegramActor(client, getOwnerAdminId(), false);
+        const originalPlayer = await fixtureEligiblePlayer(client, actor.customerId);
+        const otherPlayer = await fixtureEligiblePlayer(client, actor.customerId);
+        const firstInbound = await fixtureInboundEvent(client, actor.identityId);
+        const laterInbound = await fixtureInboundEvent(client, actor.identityId);
+        const fingerprint = digest();
+        const first = await client.query<{ candidate_id: string }>(
+          `select candidate_id from app.capture_telegram_cbe_bank_candidate(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',
+            2::smallint,2::smallint,$5::text)`,
+          [
+            firstInbound,
+            originalPlayer,
+            referenceCiphertext,
+            fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+          ],
+        );
+        const second = await client.query<{
+          candidate_id: string;
+          proof_status: string;
+          duplicate_state: string;
+        }>(
+          `select candidate_id,proof_status,duplicate_state from
+          app.capture_telegram_cbe_bank_v2_candidate_with_followup(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',
+            2::smallint,2::smallint,$5::text,$6::text,$7::text)`,
+          [
+            laterInbound,
+            otherPlayer,
+            referenceCiphertext,
+            fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+            `cbe-bank-v2-token-v1.${'D'.repeat(16)}.${'E'.repeat(22)}.${'F'.repeat(28)}`,
+            digest(),
+          ],
+        );
+        expect(second.rows[0]?.candidate_id).not.toBe(first.rows[0]!.candidate_id);
+        expect(second.rows[0]?.proof_status).toBe('already_used');
+        expect(second.rows[0]?.duplicate_state).toBe('same_account_pending');
+        const unchanged = await client.query<{ tokens: string; followups: string }>(
+          `select (select count(*)::text from app.cbe_bank_v2_source_tokens
+            where candidate_id=$1::uuid) as tokens,
+            (select count(*)::text from app.cbe_bank_v2_followup_events
+              where candidate_id=$1::uuid) as followups`,
+          [first.rows[0]!.candidate_id],
+        );
+        expect(unchanged.rows).toEqual([{ tokens: '0', followups: '0' }]);
       } finally {
         await client.query('rollback');
       }

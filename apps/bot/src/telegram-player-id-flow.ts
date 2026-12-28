@@ -320,6 +320,11 @@ export function presentTelegramPlayerIdFlowResult(
       if (result.duplicateState === 'recorded_elsewhere') {
         return depositReply(TELEGRAM_PAYMENT_ALREADY_RECORDED_TEXT);
       }
+      if (result.duplicateState === 'owner_review') {
+        return depositReply(
+          'This CBE Bank payment is waiting for Owner review. It will not be credited automatically; please wait for an update here.',
+        );
+      }
       return result.matchStatus === 'already_used'
         ? depositReply(TELEGRAM_PAYMENT_ALREADY_USED_TEXT)
         : { kind: 'message', text: TELEGRAM_PAYMENT_RECEIVED_TEXT };

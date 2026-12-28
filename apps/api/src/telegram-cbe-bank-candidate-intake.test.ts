@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CAPTURE_TELEGRAM_CBE_BANK_CANDIDATE_SQL,
   CAPTURE_TELEGRAM_CBE_BANK_V2_CANDIDATE_SQL,
+  CAPTURE_TELEGRAM_CBE_BANK_V2_FOLLOWUP_SQL,
   captureTelegramCbeBankCandidate,
 } from './telegram-cbe-bank-candidate-intake.js';
 
@@ -102,6 +103,75 @@ describe('Telegram CBE Bank candidate intake', () => {
     expect(JSON.stringify(calls)).not.toContain(token);
     expect(String(calls[0]?.values[8])).toMatch(/^cbe-bank-v2-token-v1\./u);
     expect(String(calls[0]?.values[9])).toMatch(/^[0-9a-f]{64}$/u);
+  });
+
+  it('uses the guarded follow-up intake only after its runtime grant is active', async () => {
+    const calls: Array<{ query: string; values: readonly unknown[] }> = [];
+    const token = 'v2-AbCdEfGhIjKlMnOp';
+    const result = await captureTelegramCbeBankCandidate(
+      {
+        async query(query, values) {
+          calls.push({ query, values });
+          return {
+            rows: [
+              {
+                candidate_id: candidateId,
+                proof_status: 'pending_lookup',
+                submitted_at: new Date(),
+                request_replayed: false,
+                duplicate_state: 'none',
+              },
+            ],
+          };
+        },
+      },
+      inboundId,
+      action,
+      config,
+      token,
+      true,
+    );
+    expect(result).toMatchObject({
+      outcome: 'cbe_bank_candidate_received',
+      matchStatus: 'pending_lookup',
+    });
+    expect(calls[0]?.query).toBe(CAPTURE_TELEGRAM_CBE_BANK_V2_FOLLOWUP_SQL);
+    expect(calls[0]?.values).toHaveLength(10);
+    expect(JSON.stringify(calls)).not.toContain(action.transactionReference);
+    expect(JSON.stringify(calls)).not.toContain(token);
+  });
+
+  it('retries a busy PDF lookup without creating a duplicate candidate', async () => {
+    const calls: string[] = [];
+    const result = await captureTelegramCbeBankCandidate(
+      {
+        async query(query) {
+          calls.push(query);
+          if (calls.length === 1) throw { code: '55P03' };
+          return {
+            rows: [
+              {
+                candidate_id: candidateId,
+                proof_status: 'pending_lookup',
+                submitted_at: new Date(),
+                request_replayed: false,
+                duplicate_state: 'none',
+              },
+            ],
+          };
+        },
+      },
+      inboundId,
+      action,
+      config,
+      'v2-AbCdEfGhIjKlMnOp',
+      true,
+    );
+    expect(calls).toEqual([
+      CAPTURE_TELEGRAM_CBE_BANK_V2_FOLLOWUP_SQL,
+      CAPTURE_TELEGRAM_CBE_BANK_V2_FOLLOWUP_SQL,
+    ]);
+    expect(result).toMatchObject({ matchStatus: 'pending_lookup' });
   });
 
   it('passes bounded duplicate states to the bot without exposing the FT', async () => {

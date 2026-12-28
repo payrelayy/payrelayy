@@ -555,6 +555,7 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
         'other_account_pending',
         'closed',
         'recorded_elsewhere',
+        'owner_review',
       ].includes(value.duplicateState as string))
   ) {
     return value as unknown as TelegramPrivateActionResult;

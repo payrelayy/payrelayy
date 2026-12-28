@@ -363,6 +363,9 @@ const ownerReviewOrderedProbeMigrationName = '20261227180000_owner_review_ordere
 const ownerGlobalWalletResumeHistoryMigrationName =
   '20261227183000_owner_global_wallet_resume_history.sql';
 const cbeBankV2ReceiptSourceMigrationName = '20261228100000_cbe_bank_v2_receipt_source.sql';
+const cbeBankV2FollowupSameFtMigrationName = '20261228103000_cbe_bank_v2_followup_same_ft.sql';
+const cbeBankV2LeasedFollowupMigrationName =
+  '20261228103100_cbe_bank_v2_followup_leased_staging.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -885,6 +888,8 @@ describe('disposable SQL migration baseline', () => {
         name !== ownerReviewOrderedProbeMigrationName &&
         name !== ownerGlobalWalletResumeHistoryMigrationName &&
         name !== cbeBankV2ReceiptSourceMigrationName &&
+        name !== cbeBankV2FollowupSameFtMigrationName &&
+        name !== cbeBankV2LeasedFollowupMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11646,7 +11651,9 @@ describe('production deposit policy cutovers', () => {
         name !== ownerReviewPaymentsPageFirstMigrationName &&
         name !== ownerReviewOrderedProbeMigrationName &&
         name !== ownerGlobalWalletResumeHistoryMigrationName &&
-        name !== cbeBankV2ReceiptSourceMigrationName,
+        name !== cbeBankV2ReceiptSourceMigrationName &&
+        name !== cbeBankV2FollowupSameFtMigrationName &&
+        name !== cbeBankV2LeasedFollowupMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

@@ -129,7 +129,7 @@ describe('CBE Bank v2 bank-source intake', () => {
               },
             ],
           };
-        if (query.includes('as ready')) return { rows: [{ ready: true }] };
+        if (query.includes('as ready')) return { rows: [{ ready: true, followup_ready: true }] };
         if (query.includes('capture_telegram_cbe_bank_v2_candidate'))
           return {
             rows: [
@@ -162,6 +162,7 @@ describe('CBE Bank v2 bank-source intake', () => {
       'https://mbreciept.cbe.com.et/api/receipt/v2-AbCdEfGhIjKlMnOp',
       expect.any(Object),
     );
+    expect(calls[2]?.query).toContain('capture_telegram_cbe_bank_v2_candidate_with_followup');
     expect(calls[2]?.values).toHaveLength(10);
     expect(JSON.stringify(calls)).not.toContain(reference);
     expect(JSON.stringify(calls)).not.toContain('v2-AbCdEfGhIjKlMnOp');
@@ -200,7 +201,7 @@ describe('CBE Bank v2 bank-source intake', () => {
             ],
           };
         if (query.includes('capture_telegram_cbe_bank_v2_candidate'))
-          return { rows: [{ ready: true }] };
+          return { rows: [{ ready: true, followup_ready: false }] };
         throw new Error('unexpected statement');
       },
       async end() {},
@@ -241,7 +242,7 @@ describe('CBE Bank v2 bank-source intake', () => {
             ],
           };
         if (query.includes('capture_telegram_cbe_bank_v2_candidate'))
-          return { rows: [{ ready: true }] };
+          return { rows: [{ ready: true, followup_ready: false }] };
         throw new Error('unexpected statement');
       },
       async end() {},
@@ -276,7 +277,7 @@ describe('CBE Bank v2 bank-source intake', () => {
               },
             ],
           };
-        if (query.includes('as ready')) return { rows: [{ ready: false }] };
+        if (query.includes('as ready')) return { rows: [{ ready: false, followup_ready: false }] };
         throw new Error('unexpected statement');
       },
       async end() {},

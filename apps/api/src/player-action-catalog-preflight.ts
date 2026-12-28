@@ -63,6 +63,10 @@ const CBE_BANK_CANDIDATE_FUNCTION =
 // must pass readiness while the existing FT route remains live.
 const CBE_BANK_V2_CANDIDATE_FUNCTION =
   'app.capture_telegram_cbe_bank_v2_candidate(uuid,text,text,text,text,smallint,smallint,text,text,text)';
+// Accept the staged ungranted function while the old runtime is live. Its
+// grant is activated only after this preflight is running in production.
+const CBE_BANK_V2_FOLLOWUP_FUNCTION =
+  'app.capture_telegram_cbe_bank_v2_candidate_with_followup(uuid,text,text,text,text,smallint,smallint,text,text,text)';
 const CBE_BANK_DESTINATION_FUNCTION = 'app.prepare_telegram_cbe_bank_destination(uuid,text)';
 // The runtime grant is added after the replacement API is healthy. During the
 // handoff this one function may exist with or without that direct grant.
@@ -90,13 +94,20 @@ function buildPlayerActionCatalogPreflightSql(
     ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
     ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
     ...(cbeBankCandidateEnabled
-      ? [CBE_BANK_CANDIDATE_FUNCTION, CBE_BANK_V2_CANDIDATE_FUNCTION, CBE_BANK_DESTINATION_FUNCTION]
+      ? [
+          CBE_BANK_CANDIDATE_FUNCTION,
+          CBE_BANK_V2_CANDIDATE_FUNCTION,
+          CBE_BANK_V2_FOLLOWUP_FUNCTION,
+          CBE_BANK_DESTINATION_FUNCTION,
+        ]
       : []),
   ];
   const optionalFunctions = [
     ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
     ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
-    ...(cbeBankCandidateEnabled ? [CBE_BANK_V2_CANDIDATE_FUNCTION] : []),
+    ...(cbeBankCandidateEnabled
+      ? [CBE_BANK_V2_CANDIDATE_FUNCTION, CBE_BANK_V2_FOLLOWUP_FUNCTION]
+      : []),
   ];
   const allowedFunctionSql = allowedFunctions
     .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)
@@ -292,6 +303,7 @@ function buildPlayerActionCatalogPreflightSql(
                 ? [
                     CBE_BANK_CANDIDATE_FUNCTION,
                     CBE_BANK_V2_CANDIDATE_FUNCTION,
+                    CBE_BANK_V2_FOLLOWUP_FUNCTION,
                     CBE_BANK_DESTINATION_FUNCTION,
                   ]
                 : []),

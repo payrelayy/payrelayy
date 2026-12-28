@@ -870,6 +870,14 @@ describe('Telegram private-action bot client', () => {
         fetch: async () => ({ status: 200, json: async () => result }),
       }),
     ).resolves.toEqual(result);
+    await expect(
+      deliverTelegramPrivateAction(action, config, {
+        fetch: async () => ({
+          status: 200,
+          json: async () => ({ ...result, duplicateState: 'owner_review' }),
+        }),
+      }),
+    ).resolves.toMatchObject({ duplicateState: 'owner_review' });
     for (const unsafe of [
       { ...result, duplicateState: 'unknown' },
       { ...result, transactionReference: 'FT26001ABCDE' },

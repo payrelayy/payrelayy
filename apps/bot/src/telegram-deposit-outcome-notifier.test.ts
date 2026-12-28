@@ -314,15 +314,23 @@ describe('Telegram deposit outcome notifier', () => {
   ] as const)(
     'sends one interim %s request without suggesting another deposit',
     async (outcomeCode, expected) => {
-      const send = vi.fn(async (_chatId: number, text: string, showDepositButton: boolean) => {
-        expect(text).toBe(expected);
-        expect(showDepositButton).toBe(false);
-        expect(text).not.toContain('30.00');
-        expect(text).not.toContain('1A2B');
-        expect(text).not.toContain('Deposit not credited');
-        expect(text).not.toContain('Owner');
-        return { message_id: 49 };
-      });
+      const send = vi.fn(
+        async (
+          _chatId: number,
+          text: string,
+          showDepositButton: boolean,
+          showSupportButton?: boolean,
+        ) => {
+          expect(text).toBe(expected);
+          expect(showDepositButton).toBe(false);
+          expect(showSupportButton).toBe(outcomeCode === 'cbe_bank_support_unavailable');
+          expect(text).not.toContain('30.00');
+          expect(text).not.toContain('1A2B');
+          expect(text).not.toContain('Deposit not credited');
+          expect(text).not.toContain('Owner');
+          return { message_id: 49 };
+        },
+      );
       const actions: TelegramPrivateActionEnvelope[] = [];
       await processOneTelegramDepositOutcome(
         dependencies({ ...delivery, outcomeCode, amountMinor: null }, send, actions),

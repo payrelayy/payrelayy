@@ -30,6 +30,7 @@ export interface TelegramDepositOutcomeNotifierDependencies {
     privateChatId: number,
     text: string,
     showDepositButton: boolean,
+    showSupportButton?: boolean,
   ) => Promise<{ readonly message_id: number }>;
   readonly delete: (privateChatId: number, messageId: number) => Promise<boolean>;
   readonly sendReferral?: (
@@ -166,6 +167,7 @@ export async function processOneTelegramDepositOutcome(
         'cbe_bank_v2_alternate',
         'cbe_bank_support_unavailable',
       ].includes(claimed.outcomeCode),
+      claimed.outcomeCode === 'cbe_bank_support_unavailable',
     );
     if (!Number.isSafeInteger(sent.message_id) || sent.message_id <= 0) {
       throw new Error('Telegram returned no valid message ID.');

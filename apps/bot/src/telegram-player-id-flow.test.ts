@@ -649,7 +649,6 @@ describe('Telegram Player-ID flow presentation', () => {
   it.each([
     ['pdf_alternate_needed', TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT],
     ['v2_alternate_needed', TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT],
-    ['both_sources_unavailable', TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT],
   ] as const)('repeats the same %s CBE Bank guidance', (duplicateState, text) => {
     const result = presentTelegramPlayerIdFlowResult({
       version: 1,
@@ -661,6 +660,18 @@ describe('Telegram Player-ID flow presentation', () => {
     });
     expect(result).toEqual({ kind: 'message', text });
     expect(JSON.stringify(result)).not.toMatch(/Owner review|already credited|invalid/iu);
+  });
+
+  it('requests Support without a Deposit action when both CBE Bank sources are unavailable', () => {
+    const result = presentTelegramPlayerIdFlowResult({
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'pending_lookup',
+      duplicateState: 'both_sources_unavailable',
+    });
+    expect(result).toEqual({ kind: 'support', text: TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT });
   });
 
   it('rejects only a conclusively invalid v2 receipt result', () => {

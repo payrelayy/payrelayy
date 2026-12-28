@@ -372,6 +372,8 @@ const cbeBankTwoSourceRetryActivateMigrationName =
   '20261228104100_cbe_bank_two_source_retry_activate.sql';
 const cbeBankRetryBeneficiaryDuplicateMigrationName =
   '20261229100000_cbe_bank_retry_beneficiary_and_duplicate.sql';
+const cbeBankRepeatSourceGuidanceMigrationName =
+  '20261229110000_cbe_bank_repeat_source_guidance.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -899,6 +901,7 @@ describe('disposable SQL migration baseline', () => {
         name !== cbeBankTwoSourceRetryPrepareMigrationName &&
         name !== cbeBankTwoSourceRetryActivateMigrationName &&
         name !== cbeBankRetryBeneficiaryDuplicateMigrationName &&
+        name !== cbeBankRepeatSourceGuidanceMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11665,7 +11668,8 @@ describe('production deposit policy cutovers', () => {
         name !== cbeBankV2LeasedFollowupMigrationName &&
         name !== cbeBankTwoSourceRetryPrepareMigrationName &&
         name !== cbeBankTwoSourceRetryActivateMigrationName &&
-        name !== cbeBankRetryBeneficiaryDuplicateMigrationName,
+        name !== cbeBankRetryBeneficiaryDuplicateMigrationName &&
+        name !== cbeBankRepeatSourceGuidanceMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

@@ -3978,6 +3978,7 @@ export function registerCbeBankLocalSqlTests(
         '20261228104000_cbe_bank_two_source_retry_prepare.sql',
         '20261228104100_cbe_bank_two_source_retry_activate.sql',
         '20261229100000_cbe_bank_retry_beneficiary_and_duplicate.sql',
+        '20261229110000_cbe_bank_repeat_source_guidance.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -4077,6 +4078,224 @@ export function registerCbeBankLocalSqlTests(
       );
       return { claimed: claimed.rows[0]!, outcome: completed.rows[0]!.outcome };
     }
+
+    it('guides a repeated PDF after two unavailable reads without opening another payment', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const fixture = await freshCutoverCandidate(client);
+        expect((await completeBankRead(client, fixture.candidateId, 'unavailable')).outcome).toBe(
+          'retry_wait',
+        );
+        expect((await completeBankRead(client, fixture.candidateId, 'unavailable')).outcome).toBe(
+          'held_review',
+        );
+        const retryInbound = await fixtureInboundEvent(client, fixture.actor.identityId);
+        const repeated = await client.query<{
+          candidate_id: string;
+          proof_status: string;
+          duplicate_state: string;
+        }>(
+          `select candidate_id,proof_status,duplicate_state
+          from app.capture_telegram_cbe_bank_candidate_with_explicit_retry(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',2::smallint,2::smallint,$5::text)`,
+          [
+            retryInbound,
+            fixture.playerId,
+            referenceCiphertext,
+            fixture.fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+          ],
+        );
+        expect(repeated.rows).toEqual([
+          {
+            candidate_id: fixture.candidateId,
+            proof_status: 'pending_lookup',
+            duplicate_state: 'pdf_alternate_needed',
+          },
+        ]);
+        const unchanged = await client.query<{
+          candidates: string;
+          lookup_jobs: string;
+          claims: string;
+          status: string;
+          source_kind: string;
+        }>(
+          `select
+            (select count(*)::text from app.cbe_bank_deposit_candidates candidate
+              where candidate.reference_fingerprint=$1::text) as candidates,
+            (select count(*)::text from app.cbe_bank_lookup_jobs job
+              where job.candidate_id=$2::uuid) as lookup_jobs,
+            (select count(*)::text from app.deposit_payment_claims claim
+              join app.provider_payment_evidence evidence
+                on evidence.id=claim.provider_payment_evidence_id
+              where evidence.canonical_reference_fingerprint=$1::text) as claims,
+            job.status,job.source_kind
+          from app.cbe_bank_lookup_jobs job where job.candidate_id=$2::uuid`,
+          [fixture.fingerprint, fixture.candidateId],
+        );
+        expect(unchanged.rows).toEqual([
+          { candidates: '1', lookup_jobs: '1', claims: '0', status: 'queued', source_kind: 'pdf' },
+        ]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('guides repeated v2, source switching, both unavailable, and a later Owner credit', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const bankReceiver = await receiver(client, getOwnerAuthUserId());
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false where provider_code='cbe_bank'`);
+        await client.query(`update app.cbe_bank_route_control set enabled=true,
+          cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+        await client.query(`update app.feature_switches set mode='live'
+          where feature_key in ('payment_verification','deposit_execution')`);
+        await client.query(`grant execute on function
+          app.capture_telegram_cbe_bank_candidate(uuid,text,text,text,text,smallint,smallint,text)
+          to fetanagent_player_actions`);
+        const actor = await fixtureTelegramActor(client, getOwnerAdminId(), false);
+        const playerId = await fixtureEligiblePlayer(client, actor.customerId);
+        const fingerprint = digest();
+        const tokenFingerprint = digest();
+        const tokenCiphertext = `cbe-bank-v2-token-v1.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(26)}`;
+        const firstInbound = await fixtureInboundEvent(client, actor.identityId);
+        const first = await client.query<{ candidate_id: string }>(
+          `select candidate_id from app.capture_telegram_cbe_bank_v2_candidate_with_explicit_retry(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',2::smallint,2::smallint,$5::text,
+            $6::text,$7::text)`,
+          [
+            firstInbound,
+            playerId,
+            referenceCiphertext,
+            fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+            tokenCiphertext,
+            tokenFingerprint,
+          ],
+        );
+        const candidateId = first.rows[0]!.candidate_id;
+        expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
+          'retry_wait',
+        );
+        expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
+          'held_review',
+        );
+        const repeatV2Inbound = await fixtureInboundEvent(client, actor.identityId);
+        const repeatV2 = await client.query<{ candidate_id: string; duplicate_state: string }>(
+          `select candidate_id,duplicate_state
+          from app.capture_telegram_cbe_bank_v2_candidate_with_explicit_retry(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',2::smallint,2::smallint,$5::text,
+            $6::text,$7::text)`,
+          [
+            repeatV2Inbound,
+            playerId,
+            referenceCiphertext,
+            fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+            tokenCiphertext,
+            tokenFingerprint,
+          ],
+        );
+        expect(repeatV2.rows).toEqual([
+          { candidate_id: candidateId, duplicate_state: 'v2_alternate_needed' },
+        ]);
+        expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
+          'retry_wait',
+        );
+        expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
+          'held_review',
+        );
+        const switchToPdfInbound = await fixtureInboundEvent(client, actor.identityId);
+        const switchToPdf = await client.query<{ candidate_id: string; duplicate_state: string }>(
+          `select candidate_id,duplicate_state
+          from app.capture_telegram_cbe_bank_candidate_with_explicit_retry(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',2::smallint,2::smallint,$5::text)`,
+          [
+            switchToPdfInbound,
+            playerId,
+            referenceCiphertext,
+            fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+          ],
+        );
+        expect(switchToPdf.rows).toEqual([{ candidate_id: candidateId, duplicate_state: 'none' }]);
+        expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
+          'retry_wait',
+        );
+        expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
+          'held_review',
+        );
+        const bothFailedInbound = await fixtureInboundEvent(client, actor.identityId);
+        const bothFailed = await client.query<{ candidate_id: string; duplicate_state: string }>(
+          `select candidate_id,duplicate_state
+          from app.capture_telegram_cbe_bank_v2_candidate_with_explicit_retry(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',2::smallint,2::smallint,$5::text,
+            $6::text,$7::text)`,
+          [
+            bothFailedInbound,
+            playerId,
+            referenceCiphertext,
+            fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+            tokenCiphertext,
+            tokenFingerprint,
+          ],
+        );
+        expect(bothFailed.rows).toEqual([
+          { candidate_id: candidateId, duplicate_state: 'both_sources_unavailable' },
+        ]);
+        expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
+          'retry_wait',
+        );
+        expect((await completeBankRead(client, candidateId, 'unavailable')).outcome).toBe(
+          'held_review',
+        );
+        await client.query(
+          `select app.resolve_owner_cbe_bank_unavailable_payment(
+            $1::uuid,$2::uuid,$3::uuid,'approve',3100::bigint,$4::uuid,true,true)`,
+          [getOwnerAuthUserId(), candidateId, randomUUID(), bankReceiver.receiver_revision_id],
+        );
+        const creditedInbound = await fixtureInboundEvent(client, actor.identityId);
+        const credited = await client.query<{ candidate_id: string; duplicate_state: string }>(
+          `select candidate_id,duplicate_state
+          from app.capture_telegram_cbe_bank_v2_candidate_with_explicit_retry(
+            $1::uuid,$2::text,$3::text,$4::text,'***BCDE',2::smallint,2::smallint,$5::text,
+            $6::text,$7::text)`,
+          [
+            creditedInbound,
+            playerId,
+            referenceCiphertext,
+            fingerprint,
+            `hmac-sha256-v1:${digest()}`,
+            tokenCiphertext,
+            tokenFingerprint,
+          ],
+        );
+        expect(credited.rows).toEqual([{ candidate_id: candidateId, duplicate_state: 'credited' }]);
+        const noExtraPayment = await client.query<{
+          candidates: string;
+          jobs: string;
+          claims: string;
+        }>(
+          `select
+            (select count(*)::text from app.cbe_bank_deposit_candidates candidate
+              where candidate.reference_fingerprint=$1::text) as candidates,
+            (select count(*)::text from app.cbe_bank_lookup_jobs job
+              where job.candidate_id=$2::uuid) as jobs,
+            (select count(*)::text from app.deposit_payment_claims claim
+              join app.provider_payment_evidence evidence
+                on evidence.id=claim.provider_payment_evidence_id
+              where evidence.canonical_reference_fingerprint=$1::text) as claims`,
+          [fingerprint, candidateId],
+        );
+        expect(noExtraPayment.rows).toEqual([{ candidates: '1', jobs: '1', claims: '0' }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
 
     it('preserves a different beneficiary on technical fallback and classifies credited FT replays', async () => {
       const client = getClient();
@@ -4633,7 +4852,7 @@ export function registerCbeBankLocalSqlTests(
           ],
         );
         expect(resumed.rows).toEqual([
-          { candidate_id: fixture.candidateId, duplicate_state: 'none' },
+          { candidate_id: fixture.candidateId, duplicate_state: 'both_sources_unavailable' },
         ]);
         await client.query(
           `update app.cbe_bank_lookup_jobs
@@ -4738,7 +4957,7 @@ export function registerCbeBankLocalSqlTests(
           ],
         );
         expect(retried.rows).toEqual([
-          { candidate_id: fixture.candidateId, duplicate_state: 'none' },
+          { candidate_id: fixture.candidateId, duplicate_state: 'both_sources_unavailable' },
         ]);
         const count = await client.query<{ total: string }>(
           `select count(*)::text as total from app.cbe_bank_deposit_candidates

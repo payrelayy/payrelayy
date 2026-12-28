@@ -322,7 +322,7 @@ export function presentTelegramPlayerIdFlowResult(
       }
       if (result.duplicateState === 'owner_review') {
         return depositReply(
-          'This CBE Bank payment is waiting for Owner review. It will not be credited automatically; please wait for an update here.',
+          'This CBE Bank payment is still being checked. Please wait for an update here.',
         );
       }
       return result.matchStatus === 'already_used'

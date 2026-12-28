@@ -301,15 +301,15 @@ describe('Telegram deposit outcome notifier', () => {
   it.each([
     [
       'cbe_bank_pdf_alternate',
-      '⚠️ I couldn’t open the CBE Bank receipt PDF. Please send the official v2 receipt link or paste the full CBE SMS containing it. Your submission is pending Owner review.',
+      '⚠️ I couldn’t open the CBE Bank receipt PDF. Please send the official v2 receipt link or paste the full CBE SMS containing it. We’ll update you here.',
     ],
     [
       'cbe_bank_v2_alternate',
-      '⚠️ I couldn’t open the CBE Bank v2 receipt. Please send its 12-character transaction ID beginning FT. Your submission is pending Owner review.',
+      '⚠️ I couldn’t open the CBE Bank v2 receipt. Please send its 12-character transaction ID beginning FT. We’ll update you here.',
     ],
     [
       'cbe_bank_support_unavailable',
-      '⚠️ CBE Bank verification is unavailable right now. Please contact support. Your submission remains pending Owner review.',
+      '⚠️ CBE Bank verification is unavailable right now. Please contact support. We’ll update you here.',
     ],
   ] as const)(
     'sends one interim %s request without suggesting another deposit',
@@ -320,6 +320,7 @@ describe('Telegram deposit outcome notifier', () => {
         expect(text).not.toContain('30.00');
         expect(text).not.toContain('1A2B');
         expect(text).not.toContain('Deposit not credited');
+        expect(text).not.toContain('Owner');
         return { message_id: 49 };
       });
       const actions: TelegramPrivateActionEnvelope[] = [];

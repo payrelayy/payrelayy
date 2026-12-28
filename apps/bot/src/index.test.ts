@@ -1654,6 +1654,107 @@ describe('Telegram admission, private action, and ingress composition', () => {
   });
 
   it.each([
+    {
+      method: 'CBE Bank FT',
+      proof: 'FT26001ABCDE',
+      actionKind: 'saved_cbe_bank_proof_command',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      outcome: 'cbe_bank_candidate_received',
+    },
+    {
+      method: 'CBE Bank v2 link',
+      proof: 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+      actionKind: 'cbe_bank_v2_proof_command',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      outcome: 'cbe_bank_candidate_received',
+    },
+    {
+      method: 'CBE Bank SMS',
+      proof:
+        'Dear receiver, you have received ETB 29.00 to your account 1***8468. ' +
+        'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+      actionKind: 'cbe_bank_v2_proof_command',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      outcome: 'cbe_bank_candidate_received',
+    },
+    {
+      method: 'TeleBirr',
+      proof: 'TB12345678',
+      actionKind: 'saved_receiver_sms_proof_command',
+      providerCode: 'telebirr',
+      providerName: 'TeleBirr',
+      outcome: 'receiver_sms_candidate_received',
+    },
+    {
+      method: 'CBE Birr',
+      proof: 'CBE12345678',
+      actionKind: 'saved_receiver_sms_proof_command',
+      providerCode: 'cbe_birr',
+      providerName: 'CBE Birr',
+      outcome: 'receiver_sms_candidate_received',
+    },
+  ] as const)(
+    'replies already credited for a repeated $method proof',
+    async ({ proof, actionKind, providerCode, providerName, outcome }) => {
+      await loadComposition(false, true, true, false, true, false, true);
+      runtime.actionResult = {
+        version: 1,
+        outcome,
+        providerCode,
+        providerName,
+        matchStatus: 'already_used',
+        duplicateState: 'credited',
+      };
+      const context = messageContext(proof);
+      await runtime.messageHandler!(context);
+      expect(runtime.actionDeliveries).toEqual([expect.objectContaining({ kind: actionKind })]);
+      expect(context.replies).toEqual([
+        '❌ This payment was already credited. It can’t be credited again.',
+      ]);
+    },
+  );
+
+  it('replies already credited for a queued repeat CBE Bank screenshot', async () => {
+    await loadComposition(false, true, false, false, true, true, true);
+    runtime.mediaResult = { kind: 'text', text: 'Transaction ID: FT26001ABCDE' };
+    runtime.actionResult = {
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'already_used',
+      duplicateState: 'credited',
+    };
+    runtime.captureSentMessages = true;
+    await runtime.startOptions!.onStart({ username: 'FetanAgentBot' });
+    await runtime.mediaWorkerProcess!({
+      version: 1,
+      outcome: 'deposit_media_delivery',
+      updateId: '123456',
+      leaseToken: 'e1287f1c-6b9d-41a6-9c21-d05486131def',
+      privateChatId: '123456789',
+      fileId: 'photo-id',
+      fileKind: 'photo',
+      fileSize: 100,
+      caption: null,
+      selectedPlayerId: 'PLAYER-DEMO-42',
+    });
+    expect(runtime.actionDeliveries).toEqual([
+      expect.objectContaining({
+        kind: 'deposit_proof_command',
+        providerCode: 'cbe_bank',
+        transactionReference: 'FT26001ABCDE',
+      }),
+    ]);
+    expect(runtime.sentMessages.map((sent) => sent.text)).toEqual([
+      '❌ This payment was already credited. It can’t be credited again.',
+    ]);
+  });
+
+  it.each([
     ['telebirr', 'TB12345678'],
     ['cbe_birr', 'CBE12345678'],
   ] as const)(

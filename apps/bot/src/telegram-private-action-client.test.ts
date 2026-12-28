@@ -904,6 +904,34 @@ describe('Telegram private-action bot client', () => {
     }
   });
 
+  it.each([
+    ['cbe_bank', 'CBE Bank', 'cbe_bank_candidate_received'],
+    ['telebirr', 'TeleBirr', 'receiver_sms_candidate_received'],
+    ['cbe_birr', 'CBE Birr', 'receiver_sms_candidate_received'],
+  ] as const)(
+    'accepts and presents an already credited %s response from the API',
+    async (providerCode, providerName, outcome) => {
+      const response = {
+        version: 1,
+        outcome,
+        providerCode,
+        providerName,
+        matchStatus: 'already_used',
+        duplicateState: 'credited',
+      } as const;
+      const result = await deliverTelegramPrivateAction(action, config, {
+        fetch: async () => ({ status: 200, json: async () => response }),
+      });
+      expect(result).toEqual(response);
+      expect(presentTelegramPlayerIdFlowResult(result)).toMatchObject({
+        kind: 'menu',
+        menu: {
+          text: '❌ This payment was already credited. It can’t be credited again.',
+        },
+      });
+    },
+  );
+
   it('accepts narrow v2 guidance outcomes without leaking receipt tokens', async () => {
     for (const outcome of [
       'cbe_bank_v2_reference_needed',

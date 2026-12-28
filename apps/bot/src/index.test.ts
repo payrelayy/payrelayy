@@ -487,7 +487,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     ]);
   });
 
-  it('clears a failed CBE Bank media action with the existing unavailable reply', async () => {
+  it('clears a failed CBE Bank media action without claiming all deposits are unavailable', async () => {
     await loadComposition(false, true, false, false, true, true, true);
     runtime.mediaResult = { kind: 'text', text: 'Transaction ID: FT26001ABCDE' };
     runtime.actionError = true;
@@ -515,7 +515,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
       }),
     );
     expect(runtime.sentMessages.map((sent) => sent.text)).toEqual([
-      'Deposits are unavailable right now. Need help? /support.',
+      '⚠️ I couldn’t confirm this submission right now. Please wait for an update here or contact /support before sending it again.',
     ]);
   });
 
@@ -610,7 +610,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(runtime.actionDeliveries).toEqual([]);
   });
 
-  it('uses the deposit unavailable reply when a typed Bank FT cannot be accepted', async () => {
+  it('reports an uncertain submission when a typed Bank FT action cannot be delivered', async () => {
     await loadComposition(false, true, false, false, true, false, true);
     runtime.actionError = true;
     const context = messageContext('FT26001ABCDE');
@@ -621,7 +621,52 @@ describe('Telegram admission, private action, and ingress composition', () => {
         transactionReference: 'FT26001ABCDE',
       }),
     );
-    expect(context.replies).toEqual(['Deposits are unavailable right now. Need help? /support.']);
+    expect(context.replies).toEqual([
+      '⚠️ I couldn’t confirm this submission right now. Please wait for an update here or contact /support before sending it again.',
+    ]);
+  });
+
+  it('does not claim deposits are unavailable when a v2 proof reply fails after API acceptance', async () => {
+    await loadComposition(false, true, false, false, true, false, true);
+    runtime.actionResult = {
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'pending_lookup',
+    };
+    const context = messageContext('https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst');
+    const attemptedReplies: string[] = [];
+    await expect(
+      runtime.messageHandler!({
+        ...context,
+        reply: async (text: string) => {
+          attemptedReplies.push(text);
+          throw new Error('Simulated Telegram send failure.');
+        },
+      }),
+    ).resolves.toBeUndefined();
+    expect(runtime.actionDeliveries).toContainEqual(
+      expect.objectContaining({ kind: 'cbe_bank_v2_proof_command' }),
+    );
+    expect(runtime.actionDeliveries).toHaveLength(1);
+    expect(attemptedReplies).toHaveLength(1);
+    expect(attemptedReplies).not.toContain(
+      'Deposits are unavailable right now. Need help? /support.',
+    );
+  });
+
+  it('reports an uncertain submission when a v2 proof action cannot be delivered', async () => {
+    await loadComposition(false, true, false, false, true, false, true);
+    runtime.actionError = true;
+    const context = messageContext('https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst');
+    await runtime.messageHandler!(context);
+    expect(runtime.actionDeliveries).toContainEqual(
+      expect.objectContaining({ kind: 'cbe_bank_v2_proof_command' }),
+    );
+    expect(context.replies).toEqual([
+      '⚠️ I couldn’t confirm this submission right now. Please wait for an update here or contact /support before sending it again.',
+    ]);
   });
 
   it.each(['photo', 'document'] as const)(

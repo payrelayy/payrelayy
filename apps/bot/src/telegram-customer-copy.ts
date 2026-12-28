@@ -1,6 +1,9 @@
 /** Shared customer wording for the same payment state across immediate and delayed replies. */
 export const TELEGRAM_PAYMENT_RECEIVED_TEXT = '⏳ Payment details received. We’ll update you here.';
 
+export const TELEGRAM_PAYMENT_SUBMISSION_UNCONFIRMED_TEXT =
+  '⚠️ I couldn’t confirm this submission right now. Please wait for an update here or contact /support before sending it again.';
+
 export const TELEGRAM_PAYMENT_ALREADY_USED_TEXT =
   '❌ This payment reference has already been used. It can’t be submitted again.';
 

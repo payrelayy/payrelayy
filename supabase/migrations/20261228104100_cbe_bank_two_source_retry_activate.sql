@@ -1,7 +1,6 @@
--- Disposable-test activation fixture. Do not apply this from the first
--- production release: its migration workflow applies every pending file.
--- Move it into supabase/migrations only after the source-aware worker is
--- deployed and older workers have drained. Financial switches stay unchanged.
+-- Apply only after the compatible source-aware API, bot, and lookup worker
+-- are deployed and older lookup leases have drained. This transaction does
+-- not change financial switches or receiver accounts.
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='3s';

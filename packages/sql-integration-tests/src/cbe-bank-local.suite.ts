@@ -3978,20 +3978,7 @@ export function registerCbeBankLocalSqlTests(
         '20261228104000_cbe_bank_two_source_retry_prepare.sql',
         '20261228104100_cbe_bank_two_source_retry_activate.sql',
       ]) {
-        // Production releases apply every pending migration. Keep activation
-        // outside the migration directory until compatible runtimes are live.
-        const path =
-          name === '20261228104100_cbe_bank_two_source_retry_activate.sql'
-            ? join(
-                getMigrationsDirectory(),
-                '..',
-                '..',
-                'infra',
-                'sql',
-                'cbe-bank-two-source-retry-activate.sql',
-              )
-            : join(getMigrationsDirectory(), name);
-        await getClient().query(await readFile(path, 'utf8'));
+        await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
           'insert into sql_integration.applied_migrations(filename) values($1)',
           [name],

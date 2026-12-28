@@ -45,6 +45,7 @@ import {
 import {
   TELEGRAM_INVALID_PAYMENT_REFERENCE_TEXT,
   TELEGRAM_MULTIPLE_PAYMENT_REFERENCES_TEXT,
+  TELEGRAM_PAYMENT_SUBMISSION_UNCONFIRMED_TEXT,
 } from './telegram-customer-copy.js';
 import { loadTelegramPaymentMethods } from './telegram-payment-methods.js';
 import { loadTelegramWithdrawalContact } from './telegram-withdrawal-contact.js';
@@ -343,6 +344,19 @@ const temporaryMessageDependencies = {
   delete: (chatId: number, messageId: number) => bot.api.deleteMessage(chatId, messageId),
 };
 
+class QueuedTelegramPlayerActionDeliveryUnavailableError extends Error {}
+
+function isPaymentProofAction(action: TelegramPrivateActionEnvelope): boolean {
+  return (
+    action.kind === 'deposit_proof_command' ||
+    action.kind === 'cbe_bank_v2_proof_command' ||
+    action.kind === 'saved_telebirr_proof_command' ||
+    action.kind === 'saved_receiver_sms_proof_command' ||
+    action.kind === 'saved_cbe_bank_proof_command' ||
+    action.kind === 'cbe_birr_bound_dry_run_proof_command'
+  );
+}
+
 async function deliverPlayerAction(
   action: TelegramPrivateActionEnvelope,
   reply: (text: string, keyboard?: InlineKeyboard) => Promise<unknown>,
@@ -366,8 +380,46 @@ async function deliverPlayerAction(
           TELEGRAM_TEMPORARY_PAYMENT_TEXT,
         )
       : undefined);
+  let result: TelegramPrivateActionResult;
   try {
-    const result = await deliverTelegramPrivateActionWithRetry(action, playerActions);
+    result = await deliverTelegramPrivateActionWithRetry(action, playerActions);
+  } catch {
+    if (temporaryAttempt?.retryOnFailure) {
+      console.warn(
+        { playerActionKind: action.kind },
+        'Queued Telegram Player-ID action delivery will retry.',
+      );
+      throw new QueuedTelegramPlayerActionDeliveryUnavailableError(
+        'Queued Telegram Player-ID action delivery is unavailable.',
+      );
+    }
+    await cancelTelegramTemporaryMessage(temporaryMessageDependencies, temporary);
+    console.warn(
+      { playerActionKind: action.kind },
+      'Telegram Player-ID action delivery was unavailable.',
+    );
+    const unavailableText =
+      action.kind === 'deposit_proof_status_command' || action.kind === 'deposit_status_command'
+        ? TELEGRAM_DEPOSIT_STATUS_UNAVAILABLE_TEXT
+        : isPaymentProofAction(action)
+          ? TELEGRAM_PAYMENT_SUBMISSION_UNCONFIRMED_TEXT
+          : action.kind === 'saved_telebirr_destination_command' ||
+              action.kind === 'saved_cbe_sms_destination_command' ||
+              action.kind === 'saved_combined_destination_command' ||
+              action.kind === 'telebirr_deposit_destination_command' ||
+              action.kind === 'cbe_birr_dry_run_instruction_command'
+            ? message('en', 'depositUnavailable')
+            : message('en', 'playerActionUnavailable');
+    await reply(
+      unavailableText,
+      unavailableText === message('en', 'depositUnavailable') ||
+        unavailableText === TELEGRAM_PAYMENT_SUBMISSION_UNCONFIRMED_TEXT
+        ? (await depositUnavailableOptions())?.reply_markup
+        : undefined,
+    );
+    return;
+  }
+  try {
     const presentation = presentTelegramPlayerIdFlowResult(
       result,
       action.kind === 'telebirr_deposit_destination_command' ||
@@ -459,41 +511,15 @@ async function deliverPlayerAction(
         result.outcome === 'player_selection_saved' || result.selectedPlayerId !== null,
       );
     }
-  } catch {
-    if (temporaryAttempt?.retryOnFailure) {
-      console.warn(
-        { playerActionKind: action.kind },
-        'Queued Telegram Player-ID action delivery will retry.',
-      );
-      throw new Error('Queued Telegram Player-ID action delivery is unavailable.');
-    }
-    await cancelTelegramTemporaryMessage(temporaryMessageDependencies, temporary);
+  } catch (error) {
     console.warn(
       { playerActionKind: action.kind },
-      'Telegram Player-ID action delivery was unavailable.',
+      'Telegram Player-ID action reply failed after the protected action returned.',
     );
-    const unavailableText =
-      action.kind === 'deposit_proof_status_command' || action.kind === 'deposit_status_command'
-        ? TELEGRAM_DEPOSIT_STATUS_UNAVAILABLE_TEXT
-        : action.kind === 'deposit_proof_command' ||
-            action.kind === 'cbe_bank_v2_proof_command' ||
-            action.kind === 'saved_telebirr_proof_command' ||
-            action.kind === 'saved_receiver_sms_proof_command' ||
-            action.kind === 'saved_cbe_bank_proof_command' ||
-            action.kind === 'saved_telebirr_destination_command' ||
-            action.kind === 'saved_cbe_sms_destination_command' ||
-            action.kind === 'saved_combined_destination_command' ||
-            action.kind === 'telebirr_deposit_destination_command' ||
-            action.kind === 'cbe_birr_dry_run_instruction_command' ||
-            action.kind === 'cbe_birr_bound_dry_run_proof_command'
-          ? message('en', 'depositUnavailable')
-          : message('en', 'playerActionUnavailable');
-    await reply(
-      unavailableText,
-      unavailableText === message('en', 'depositUnavailable')
-        ? (await depositUnavailableOptions())?.reply_markup
-        : undefined,
-    );
+    // Proof acceptance is already decided by the API. A failed Telegram reply
+    // must not re-run that action or claim that deposits were unavailable.
+    if (isPaymentProofAction(action)) return;
+    throw error;
   }
 }
 
@@ -1176,12 +1202,13 @@ async function processQueuedDepositMedia(
         { handle: undefined, retryOnFailure: true },
       );
     } catch (error) {
-      if (!bankProof) throw error;
+      if (!bankProof || !(error instanceof QueuedTelegramPlayerActionDeliveryUnavailableError))
+        throw error;
       // A failed private action has no acknowledged result. Keep the existing
       // one-use claim as authority if it was accepted, and clear this media job
       // after a visible retry prompt instead of blocking this chat indefinitely.
       await reply(
-        message('en', 'depositUnavailable'),
+        TELEGRAM_PAYMENT_SUBMISSION_UNCONFIRMED_TEXT,
         (await depositUnavailableOptions())?.reply_markup,
       );
     }

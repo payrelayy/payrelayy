@@ -569,10 +569,9 @@ describe('Telegram Player-ID flow presentation', () => {
     );
   });
 
-  it('uses the same credited, pending, and closed replies for CBE Bank as the wallet methods', () => {
+  it('keeps CBE Bank credited and closed replies aligned with the wallet methods', () => {
     for (const duplicateState of [
       'credited',
-      'same_account_pending',
       'other_account_pending',
       'closed',
       'recorded_elsewhere',
@@ -606,6 +605,22 @@ describe('Telegram Player-ID flow presentation', () => {
     ).toEqual(
       depositMenu('❌ This payment reference has already been used. It can’t be submitted again.'),
     );
+  });
+
+  it('keeps a repeated CBE Bank payment tied to its original Player ID in the reply', () => {
+    expect(
+      presentTelegramPlayerIdFlowResult({
+        version: 1,
+        outcome: 'cbe_bank_candidate_received',
+        providerCode: 'cbe_bank',
+        providerName: 'CBE Bank',
+        matchStatus: 'already_used',
+        duplicateState: 'same_account_pending',
+      }),
+    ).toEqual({
+      kind: 'message',
+      text: '⏳ This payment stays linked to the original Player ID. It can’t be moved to another Player ID. If we asked for more proof, select the original Player ID and send it here.',
+    });
   });
 
   it('asks for FT on an unreadable v2 source without calling the payment invalid', () => {

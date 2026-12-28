@@ -13,6 +13,9 @@ export const TELEGRAM_PAYMENT_ALREADY_CREDITED_TEXT =
 export const TELEGRAM_PAYMENT_ALREADY_SUBMITTED_WAIT_TEXT =
   '⏳ This payment is already submitted. Please wait for an update here.';
 
+export const TELEGRAM_CBE_BANK_ORIGINAL_PLAYER_PENDING_TEXT =
+  '⏳ This payment stays linked to the original Player ID. It can’t be moved to another Player ID. If we asked for more proof, select the original Player ID and send it here.';
+
 export const TELEGRAM_PAYMENT_ALREADY_SUBMITTED_OTHER_TEXT =
   '❌ This payment was already submitted. It can’t be submitted again.';
 

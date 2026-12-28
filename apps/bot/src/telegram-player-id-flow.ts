@@ -73,7 +73,7 @@ function formatTelegramDepositStatus(status: CustomerDepositStatusProjection): s
   return `${icon} ${status.label}`;
 }
 
-/** Keep the next deposit action attached to every payment reply, including immediate repeats. */
+/** Attach the next deposit action to payment replies that use the menu. */
 function depositReply(text: string): TelegramPlayerIdFlowPresentation {
   return { kind: 'menu', menu: { text, buttons: renderTelegramOutcomeActions() } };
 }
@@ -324,13 +324,13 @@ export function presentTelegramPlayerIdFlowResult(
         return depositReply(TELEGRAM_PAYMENT_ALREADY_RECORDED_TEXT);
       }
       if (result.duplicateState === 'pdf_alternate_needed') {
-        return depositReply(TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT);
+        return { kind: 'message', text: TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT };
       }
       if (result.duplicateState === 'v2_alternate_needed') {
-        return depositReply(TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT);
+        return { kind: 'message', text: TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT };
       }
       if (result.duplicateState === 'both_sources_unavailable') {
-        return depositReply(TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT);
+        return { kind: 'message', text: TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT };
       }
       if (result.duplicateState === 'owner_review') {
         return depositReply(

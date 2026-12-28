@@ -1789,6 +1789,8 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(runtime.sentMessages.map((sent) => sent.text)).toEqual([
       '⚠️ I couldn’t open the CBE Bank receipt PDF. Please send the official v2 receipt link or paste the full CBE SMS containing it. We’ll update you here.',
     ]);
+    expect(runtime.sentMessages[0]?.buttons).toBeUndefined();
+    expect(runtime.sentMessages[0]?.rows).toBeUndefined();
   });
 
   it.each([

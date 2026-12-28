@@ -659,7 +659,7 @@ describe('Telegram Player-ID flow presentation', () => {
       matchStatus: 'pending_lookup',
       duplicateState,
     });
-    expect(result).toEqual(depositMenu(text));
+    expect(result).toEqual({ kind: 'message', text });
     expect(JSON.stringify(result)).not.toMatch(/Owner review|already credited|invalid/iu);
   });
 

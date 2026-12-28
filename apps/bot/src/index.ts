@@ -452,6 +452,10 @@ async function deliverPlayerAction(
       );
       return;
     }
+    if (presentation.kind === 'support') {
+      await reply(presentation.text, await supportKeyboard());
+      return;
+    }
     if (presentation.kind === 'prompt') {
       const sent = await reply(presentation.text);
       if (
@@ -1262,17 +1266,18 @@ await runTelegramPolling(
         outcomeNotifier = runTelegramDepositOutcomeNotifier(
           {
             request: (action) => deliverTelegramPrivateActionWithRetry(action, playerActions),
-            send: async (chatId, text, showDepositButton) => {
+            send: async (chatId, text, showDepositButton, showSupportButton) => {
+              const keyboard = showSupportButton
+                ? await supportKeyboard()
+                : showDepositButton
+                  ? inlineMenu(
+                      await availableButtonsWithPlayAndWithdrawal(outcomeActions, true, true),
+                    )
+                  : undefined;
               const sent = await bot.api.sendMessage(
                 chatId,
                 text,
-                showDepositButton
-                  ? {
-                      reply_markup: inlineMenu(
-                        await availableButtonsWithPlayAndWithdrawal(outcomeActions, true, true),
-                      ),
-                    }
-                  : undefined,
+                keyboard ? { reply_markup: keyboard } : undefined,
               );
               if (showDepositButton) void syncPrivateCommands(chatId, true);
               return sent;

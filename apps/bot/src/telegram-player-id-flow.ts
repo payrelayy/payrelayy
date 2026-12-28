@@ -37,6 +37,7 @@ export type TelegramPlayerIdFlowPresentation =
   | { readonly kind: 'deferred' }
   | { readonly kind: 'menu'; readonly menu: PrivateTelegramMenu }
   | { readonly kind: 'message'; readonly text: string }
+  | { readonly kind: 'support'; readonly text: string }
   | {
       readonly kind: 'prompt';
       readonly text: string;
@@ -330,7 +331,7 @@ export function presentTelegramPlayerIdFlowResult(
         return { kind: 'message', text: TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT };
       }
       if (result.duplicateState === 'both_sources_unavailable') {
-        return { kind: 'message', text: TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT };
+        return { kind: 'support', text: TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT };
       }
       if (result.duplicateState === 'owner_review') {
         return depositReply(

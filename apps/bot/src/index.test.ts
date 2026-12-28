@@ -29,6 +29,7 @@ const runtime = vi.hoisted(() => ({
         chatId: number,
         text: string,
         showDepositButton: boolean,
+        showSupportButton?: boolean,
       ) => Promise<{ message_id: number }>)
     | undefined,
   referralSend: undefined as
@@ -623,6 +624,48 @@ describe('Telegram admission, private action, and ingress composition', () => {
     );
     expect(context.replies).toEqual([
       '⚠️ I couldn’t confirm this submission right now. Please wait for an update here or contact /support before sending it again.',
+    ]);
+  });
+
+  it('replies with only the configured Support button when both CBE Bank sources are unavailable', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(Response.json({ supportContact: { telegramUsername: 'help_team' } })),
+    );
+    runtime.config = {
+      ...botConfig(false, true, false, false, true, false, true),
+      supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+    };
+    await import('./index.js');
+    runtime.actionResult = {
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'pending_lookup',
+      duplicateState: 'both_sources_unavailable',
+    };
+    const context = messageContext('FT26001ABCDE');
+    const replies: Array<{
+      text: string;
+      buttons: Array<{ text: string; url?: string }> | undefined;
+    }> = [];
+    await runtime.messageHandler!({
+      ...context,
+      reply: async (
+        text: string,
+        options?: { reply_markup?: { buttons: (typeof replies)[number]['buttons'] } },
+      ) => {
+        replies.push({ text, buttons: options?.reply_markup?.buttons });
+      },
+    });
+    expect(replies).toEqual([
+      {
+        text: '⚠️ CBE Bank verification is unavailable right now. Please contact support. We’ll update you here.',
+        buttons: [{ text: '💬 Support', url: 'https://t.me/help_team' }],
+      },
     ]);
   });
 
@@ -1249,6 +1292,34 @@ describe('Telegram admission, private action, and ingress composition', () => {
       false,
     );
     expect(runtime.sentMessages[4]!.buttons).toBeUndefined();
+  });
+
+  it('sends only the configured Support button for a durable CBE Bank outage notice', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(Response.json({ supportContact: { telegramUsername: 'help_team' } })),
+    );
+    runtime.config = {
+      ...botConfig(false, true, true, false, true),
+      supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+    };
+    runtime.captureSentMessages = true;
+    await import('./index.js');
+    await runtime.startOptions!.onStart({ username: 'FetanAgentBot' });
+
+    const text =
+      '⚠️ CBE Bank verification is unavailable right now. Please contact support. We’ll update you here.';
+    await runtime.outcomeSend!(123456789, text, false, true);
+    expect(runtime.sentMessages).toEqual([
+      {
+        chatId: 123456789,
+        text,
+        buttons: [{ text: '💬 Support', url: 'https://t.me/help_team' }],
+        rows: [[{ text: '💬 Support', url: 'https://t.me/help_team' }]],
+      },
+    ]);
   });
 
   it('adds Support beside a remaining status action when its Deposit action is unavailable', async () => {

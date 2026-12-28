@@ -7,6 +7,9 @@ import {
 import { DEFAULT_LOCALE, message } from '@fetanagent/i18n';
 
 import {
+  TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT,
+  TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT,
+  TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT,
   TELEGRAM_MULTIPLE_PAYMENT_REFERENCES_TEXT,
   TELEGRAM_PAYMENT_ALREADY_CLOSED_TEXT,
   TELEGRAM_PAYMENT_ALREADY_CREDITED_TEXT,
@@ -319,6 +322,15 @@ export function presentTelegramPlayerIdFlowResult(
       }
       if (result.duplicateState === 'recorded_elsewhere') {
         return depositReply(TELEGRAM_PAYMENT_ALREADY_RECORDED_TEXT);
+      }
+      if (result.duplicateState === 'pdf_alternate_needed') {
+        return depositReply(TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT);
+      }
+      if (result.duplicateState === 'v2_alternate_needed') {
+        return depositReply(TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT);
+      }
+      if (result.duplicateState === 'both_sources_unavailable') {
+        return depositReply(TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT);
       }
       if (result.duplicateState === 'owner_review') {
         return depositReply(

@@ -1754,6 +1754,43 @@ describe('Telegram admission, private action, and ingress composition', () => {
     ]);
   });
 
+  it('asks for alternate v2 proof on a queued repeat screenshot after PDF lookup failed', async () => {
+    await loadComposition(false, true, false, false, true, true, true);
+    runtime.mediaResult = { kind: 'text', text: 'Transaction ID: FT26001ABCDE' };
+    runtime.actionResult = {
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'pending_lookup',
+      duplicateState: 'pdf_alternate_needed',
+    };
+    runtime.captureSentMessages = true;
+    await runtime.startOptions!.onStart({ username: 'FetanAgentBot' });
+    await runtime.mediaWorkerProcess!({
+      version: 1,
+      outcome: 'deposit_media_delivery',
+      updateId: '123456',
+      leaseToken: 'e1287f1c-6b9d-41a6-9c21-d05486131def',
+      privateChatId: '123456789',
+      fileId: 'photo-id',
+      fileKind: 'photo',
+      fileSize: 100,
+      caption: null,
+      selectedPlayerId: 'PLAYER-DEMO-42',
+    });
+    expect(runtime.actionDeliveries).toEqual([
+      expect.objectContaining({
+        kind: 'deposit_proof_command',
+        providerCode: 'cbe_bank',
+        transactionReference: 'FT26001ABCDE',
+      }),
+    ]);
+    expect(runtime.sentMessages.map((sent) => sent.text)).toEqual([
+      '⚠️ I couldn’t open the CBE Bank receipt PDF. Please send the official v2 receipt link or paste the full CBE SMS containing it. We’ll update you here.',
+    ]);
+  });
+
   it.each([
     ['telebirr', 'TB12345678'],
     ['cbe_birr', 'CBE12345678'],

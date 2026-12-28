@@ -22,6 +22,15 @@ export const TELEGRAM_PAYMENT_ALREADY_CLOSED_TEXT =
 export const TELEGRAM_PAYMENT_ALREADY_RECORDED_TEXT =
   '❌ This payment is already being handled. It can’t be submitted again.';
 
+export const TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT =
+  '⚠️ I couldn’t open the CBE Bank receipt PDF. Please send the official v2 receipt link or paste the full CBE SMS containing it. We’ll update you here.';
+
+export const TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT =
+  '⚠️ I couldn’t open the CBE Bank v2 receipt. Please send its 12-character transaction ID beginning FT. We’ll update you here.';
+
+export const TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT =
+  '⚠️ CBE Bank verification is unavailable right now. Please contact support. We’ll update you here.';
+
 export const TELEGRAM_INVALID_PAYMENT_REFERENCE_TEXT =
   '⚠️ I couldn’t find a valid payment reference. Send one reference or receipt.';
 

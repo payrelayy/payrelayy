@@ -905,6 +905,31 @@ describe('Telegram private-action bot client', () => {
   });
 
   it.each([
+    ['pdf_alternate_needed', 'official v2 receipt link'],
+    ['v2_alternate_needed', 'transaction ID beginning FT'],
+    ['both_sources_unavailable', 'contact support'],
+  ] as const)('accepts and presents %s guidance', async (duplicateState, expectedText) => {
+    const response = {
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'pending_lookup',
+      duplicateState,
+    } as const;
+    const result = await deliverTelegramPrivateAction(action, config, {
+      fetch: async () => ({ status: 200, json: async () => response }),
+    });
+    expect(result).toEqual(response);
+    const presentation = presentTelegramPlayerIdFlowResult(result);
+    expect(presentation).toMatchObject({
+      kind: 'menu',
+      menu: { text: expect.stringContaining(expectedText) },
+    });
+    expect(JSON.stringify(presentation)).not.toMatch(/Owner review|already credited|invalid/iu);
+  });
+
+  it.each([
     ['cbe_bank', 'CBE Bank', 'cbe_bank_candidate_received'],
     ['telebirr', 'TeleBirr', 'receiver_sms_candidate_received'],
     ['cbe_birr', 'CBE Birr', 'receiver_sms_candidate_received'],

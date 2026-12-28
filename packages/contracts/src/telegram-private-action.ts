@@ -664,14 +664,17 @@ export type TelegramPrivateActionResult =
       readonly providerCode: 'cbe_bank';
       readonly providerName: 'CBE Bank';
       readonly matchStatus: 'pending_lookup' | 'already_used';
-      /** Present when the protected FT was already recorded or credited. */
+      /** Present when the protected FT was already recorded, credited, or retried after source failure. */
       readonly duplicateState?:
         | 'credited'
         | 'same_account_pending'
         | 'other_account_pending'
         | 'closed'
         | 'recorded_elsewhere'
-        | 'owner_review';
+        | 'owner_review'
+        | 'pdf_alternate_needed'
+        | 'v2_alternate_needed'
+        | 'both_sources_unavailable';
     }
   | {
       readonly version: 1;

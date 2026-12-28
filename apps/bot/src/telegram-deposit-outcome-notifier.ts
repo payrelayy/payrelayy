@@ -4,7 +4,12 @@ import type {
   TelegramPrivateActionEnvelope,
   TelegramPrivateActionResult,
 } from '@fetanagent/contracts';
-import { TELEGRAM_PAYMENT_ALREADY_USED_TEXT } from './telegram-customer-copy.js';
+import {
+  TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT,
+  TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT,
+  TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT,
+  TELEGRAM_PAYMENT_ALREADY_USED_TEXT,
+} from './telegram-customer-copy.js';
 import { processOneTelegramPaymentInstructionExpiry } from './telegram-payment-instruction-expiry.js';
 import { processOneTelegramPlayerValidationOutcome } from './telegram-player-validation-notifier.js';
 import { processOneTelegramReferralNotification } from './telegram-referral-notifier.js';
@@ -48,13 +53,13 @@ export function presentTelegramDepositOutcome(delivery: Delivery): string | null
     return null;
   }
   if (delivery.outcomeCode === 'cbe_bank_pdf_alternate') {
-    return '⚠️ I couldn’t open the CBE Bank receipt PDF. Please send the official v2 receipt link or paste the full CBE SMS containing it. We’ll update you here.';
+    return TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT;
   }
   if (delivery.outcomeCode === 'cbe_bank_v2_alternate') {
-    return '⚠️ I couldn’t open the CBE Bank v2 receipt. Please send its 12-character transaction ID beginning FT. We’ll update you here.';
+    return TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT;
   }
   if (delivery.outcomeCode === 'cbe_bank_support_unavailable') {
-    return '⚠️ CBE Bank verification is unavailable right now. Please contact support. We’ll update you here.';
+    return TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT;
   }
   if (delivery.outcomeCode === 'checking') {
     return '⏳ Still checking your payment. We’ll update you here.';

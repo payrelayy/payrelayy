@@ -923,8 +923,8 @@ describe('Telegram private-action bot client', () => {
     expect(result).toEqual(response);
     const presentation = presentTelegramPlayerIdFlowResult(result);
     expect(presentation).toMatchObject({
-      kind: 'menu',
-      menu: { text: expect.stringContaining(expectedText) },
+      kind: 'message',
+      text: expect.stringContaining(expectedText),
     });
     expect(JSON.stringify(presentation)).not.toMatch(/Owner review|already credited|invalid/iu);
   });

@@ -73,7 +73,7 @@ function formatTelegramDepositStatus(status: CustomerDepositStatusProjection): s
   return `${icon} ${status.label}`;
 }
 
-/** Keep the next deposit action attached to every payment reply, including immediate repeats. */
+/** Attach the next deposit action to payment replies that use the menu. */
 function depositReply(text: string): TelegramPlayerIdFlowPresentation {
   return { kind: 'menu', menu: { text, buttons: renderTelegramOutcomeActions() } };
 }
@@ -324,13 +324,13 @@ export function presentTelegramPlayerIdFlowResult(
         return depositReply(TELEGRAM_PAYMENT_ALREADY_RECORDED_TEXT);
       }
       if (result.duplicateState === 'pdf_alternate_needed') {
-        return depositReply(TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT);
+        return { kind: 'message', text: TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT };
       }
       if (result.duplicateState === 'v2_alternate_needed') {
-        return depositReply(TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT);
+        return { kind: 'message', text: TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT };
       }
       if (result.duplicateState === 'both_sources_unavailable') {
-        return depositReply(TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT);
+        return { kind: 'message', text: TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT };
       }
       if (result.duplicateState === 'owner_review') {
         return depositReply(
@@ -341,18 +341,20 @@ export function presentTelegramPlayerIdFlowResult(
         ? depositReply(TELEGRAM_PAYMENT_ALREADY_USED_TEXT)
         : { kind: 'message', text: TELEGRAM_PAYMENT_RECEIVED_TEXT };
     case 'cbe_bank_v2_reference_needed':
-      return depositReply(
-        'I couldn’t read the CBE Bank receipt right now. Please send its 12-character transaction ID beginning FT.',
-      );
+      return {
+        kind: 'message',
+        text: 'I couldn’t read the CBE Bank receipt right now. Please send its 12-character transaction ID beginning FT.',
+      };
     case 'cbe_bank_v2_support_queued':
       // The durable notifier sends the one support notice for this matched FT.
       return { kind: 'deferred' };
     case 'cbe_bank_v2_invalid_receipt':
       return depositReply('❌ Deposit not credited. Check the receipt link or contact support.');
     case 'cbe_bank_v2_reference_conflict':
-      return depositReply(
-        'The FT you sent does not match this CBE Bank receipt. Resend the receipt link without that FT, or send the matching FT.',
-      );
+      return {
+        kind: 'message',
+        text: 'The FT you sent does not match this CBE Bank receipt. Resend the receipt link without that FT, or send the matching FT.',
+      };
     case 'cbe_bank_v2_not_completed':
       return depositReply(
         'This CBE Bank receipt is not marked completed yet. Check again later or contact support if CBE shows it completed.',

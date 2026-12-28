@@ -627,6 +627,31 @@ describe('Telegram admission, private action, and ingress composition', () => {
     ]);
   });
 
+  it('keeps a repeated CBE Bank FT tied to its original Player without a Deposit button', async () => {
+    await loadComposition(false, true, false, false, true, false, true);
+    runtime.actionResult = {
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'already_used',
+      duplicateState: 'same_account_pending',
+    };
+    const replies: Array<{ text: string; buttons: unknown[] | undefined }> = [];
+    await runtime.messageHandler!({
+      ...messageContext('FT26001ABCDE'),
+      reply: async (text: string, options?: { reply_markup?: { buttons: unknown[] } }) => {
+        replies.push({ text, buttons: options?.reply_markup?.buttons });
+      },
+    });
+    expect(replies).toEqual([
+      {
+        text: '⏳ This payment stays linked to the original Player ID. It can’t be moved to another Player ID. If we asked for more proof, select the original Player ID and send it here.',
+        buttons: undefined,
+      },
+    ]);
+  });
+
   it('replies with only the configured Support button when both CBE Bank sources are unavailable', async () => {
     vi.stubGlobal(
       'fetch',

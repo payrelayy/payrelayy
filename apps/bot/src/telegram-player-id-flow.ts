@@ -8,6 +8,7 @@ import { DEFAULT_LOCALE, message } from '@fetanagent/i18n';
 
 import {
   TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT,
+  TELEGRAM_CBE_BANK_ORIGINAL_PLAYER_PENDING_TEXT,
   TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT,
   TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT,
   TELEGRAM_MULTIPLE_PAYMENT_REFERENCES_TEXT,
@@ -313,7 +314,7 @@ export function presentTelegramPlayerIdFlowResult(
         return depositReply(TELEGRAM_PAYMENT_ALREADY_CREDITED_TEXT);
       }
       if (result.duplicateState === 'same_account_pending') {
-        return depositReply(TELEGRAM_PAYMENT_ALREADY_SUBMITTED_WAIT_TEXT);
+        return { kind: 'message', text: TELEGRAM_CBE_BANK_ORIGINAL_PLAYER_PENDING_TEXT };
       }
       if (result.duplicateState === 'other_account_pending') {
         return depositReply(TELEGRAM_PAYMENT_ALREADY_SUBMITTED_OTHER_TEXT);

@@ -2,6 +2,11 @@ import { formatTelegramPlayerRegistrationCapabilityCallback } from '@fetanagent/
 import { describe, expect, it } from 'vitest';
 
 import {
+  TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT,
+  TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT,
+  TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT,
+} from './telegram-customer-copy.js';
+import {
   buildTelegramCombinedPaymentPrompt,
   isTelegramCombinedPaymentPromptReply,
 } from './telegram-guided-deposit.js';
@@ -639,6 +644,23 @@ describe('Telegram Player-ID flow presentation', () => {
     });
     expect(JSON.stringify(result)).not.toContain('already submitted');
     expect(JSON.stringify(result)).not.toContain('Owner');
+  });
+
+  it.each([
+    ['pdf_alternate_needed', TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT],
+    ['v2_alternate_needed', TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT],
+    ['both_sources_unavailable', TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT],
+  ] as const)('repeats the same %s CBE Bank guidance', (duplicateState, text) => {
+    const result = presentTelegramPlayerIdFlowResult({
+      version: 1,
+      outcome: 'cbe_bank_candidate_received',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      matchStatus: 'pending_lookup',
+      duplicateState,
+    });
+    expect(result).toEqual(depositMenu(text));
+    expect(JSON.stringify(result)).not.toMatch(/Owner review|already credited|invalid/iu);
   });
 
   it('rejects only a conclusively invalid v2 receipt result', () => {

@@ -21,6 +21,9 @@ const DUPLICATE_STATES = new Set([
   'closed',
   'recorded_elsewhere',
   'owner_review',
+  'pdf_alternate_needed',
+  'v2_alternate_needed',
+  'both_sources_unavailable',
 ]);
 const FOLLOWUP_LOCK_RETRY_DELAYS_MS = [100, 200, 400, 800, 1_600, 1_600] as const;
 
@@ -209,7 +212,10 @@ export async function captureTelegramCbeBankCandidate(
             | 'other_account_pending'
             | 'closed'
             | 'recorded_elsewhere'
-            | 'owner_review',
+            | 'owner_review'
+            | 'pdf_alternate_needed'
+            | 'v2_alternate_needed'
+            | 'both_sources_unavailable',
         }),
   };
 }

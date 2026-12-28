@@ -559,6 +559,9 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
         'closed',
         'recorded_elsewhere',
         'owner_review',
+        'pdf_alternate_needed',
+        'v2_alternate_needed',
+        'both_sources_unavailable',
       ].includes(value.duplicateState as string))
   ) {
     return value as unknown as TelegramPrivateActionResult;

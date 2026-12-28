@@ -272,6 +272,41 @@ describe('Telegram CBE Bank candidate intake', () => {
     ).rejects.toThrow(/unavailable/u);
   });
 
+  it.each(['pdf_alternate_needed', 'v2_alternate_needed', 'both_sources_unavailable'] as const)(
+    'passes %s guidance without exposing payment details',
+    async (duplicateState) => {
+      const result = await captureTelegramCbeBankCandidate(
+        {
+          async query() {
+            return {
+              rows: [
+                {
+                  candidate_id: candidateId,
+                  proof_status: 'pending_lookup',
+                  submitted_at: new Date(),
+                  request_replayed: false,
+                  duplicate_state: duplicateState,
+                },
+              ],
+            };
+          },
+        },
+        inboundId,
+        action,
+        config,
+        undefined,
+        true,
+        true,
+      );
+      expect(result).toMatchObject({
+        outcome: 'cbe_bank_candidate_received',
+        matchStatus: 'pending_lookup',
+        duplicateState,
+      });
+      expect(JSON.stringify(result)).not.toContain(action.transactionReference);
+    },
+  );
+
   it('rejects a wrong-length FT or disabled bank route before storage', async () => {
     let called = false;
     const database = {

@@ -11045,7 +11045,7 @@ describe('production deposit policy cutovers', () => {
           PLAYER_ACTION_RECEIVER_SMS_CATALOG_PREFLIGHT_SQL,
         );
         expect(readiness.rows[0]).toMatchObject({
-          exact_function_surface_allowed: true,
+          exact_function_surface_allowed: false,
           // This historical fixture predates the Owner Off preflight function.
           // The successor API correctly stays unready until that migration.
           allowed_functions_hardened: false,

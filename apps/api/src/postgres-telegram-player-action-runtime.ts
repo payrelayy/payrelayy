@@ -129,6 +129,9 @@ const GET_SAVED_PLAYER_SELECTION_SQL = `
   select selected_player_id
   from app.get_telegram_saved_player_selection($1::uuid)
 `;
+const OWNER_PAYMENT_METHOD_PREFLIGHT_SQL = `
+  select app.telegram_payment_method_owner_enabled($1::text) as owner_enabled
+`;
 const CBE_BANK_V2_INTAKE_READY_SQL = `
   select coalesce(pg_catalog.has_function_privilege(current_user,
     pg_catalog.to_regprocedure('app.capture_telegram_cbe_bank_v2_candidate(uuid,text,text,text,text,smallint,smallint,text,text,text)'),
@@ -317,8 +320,29 @@ function oneRow(rows: readonly unknown[]): Record<string, unknown> {
   return rows[0];
 }
 
+async function ownerPaymentMethodEnabled(
+  database: TelegramPlayerActionDatabase,
+  providerCode: 'telebirr' | 'cbe_birr' | 'cbe_bank',
+): Promise<boolean> {
+  const row = oneRow(
+    (await database.query(OWNER_PAYMENT_METHOD_PREFLIGHT_SQL, [providerCode])).rows,
+  );
+  if (Object.keys(row).length !== 1 || typeof row.owner_enabled !== 'boolean')
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return row.owner_enabled;
+}
+
 function isPgRejection(error: unknown): boolean {
   return isRecord(error) && error.code === 'P0001';
+}
+
+function isOwnerDepositOffRejection(error: unknown): boolean {
+  return (
+    isRecord(error) &&
+    error.code === 'P0001' &&
+    (error.message === 'Deposits are paused by the Owner.' ||
+      error.message === 'This payment method is paused by the Owner.')
+  );
 }
 
 function isRolledBackPgContention(error: unknown): boolean {
@@ -1471,6 +1495,10 @@ async function handleCbeBankV2Proof(
   const playerId =
     action.playerId ?? (await getSavedPlayerSelection(database, originInboundEventId));
   if (playerId === null) return { version: 1, outcome: 'player_selection_missing' };
+  // This private Owner-switch snapshot avoids bank I/O and temporary v2
+  // sessions while Off. The capture and settlement gates still decide races.
+  if (!(await ownerPaymentMethodEnabled(database, 'cbe_bank')))
+    return { version: 1, outcome: 'deposit_unavailable' };
   const readiness = (await database.query(CBE_BANK_V2_INTAKE_READY_SQL, [])).rows;
   if (
     readiness.length !== 1 ||
@@ -1902,6 +1930,11 @@ async function handleDepositProof(
   if (config.telegramPlayerActionRuntime.telebirrReceiverReviewEnabled) {
     return { version: 1, outcome: 'deposit_unavailable' };
   }
+  if (
+    config.financialActionsMode === 'live' &&
+    !(await ownerPaymentMethodEnabled(database, action.providerCode))
+  )
+    return { version: 1, outcome: 'deposit_unavailable' };
   if (action.providerCode === 'cbe_bank') {
     const explicitRetry =
       config.telegramPlayerActionRuntime.enabled &&
@@ -2373,13 +2406,18 @@ export function createPostgresTelegramPlayerActionRuntime(
             return await handleDepositStatus(pool, inboundEventId, action);
         }
       } catch (error) {
+        // The Owner may switch a method Off between the read-only presentation
+        // snapshot and the authoritative SQL capture/session gate. That SQL
+        // exception rolls back its call, so project the same unavailable reply.
+        if (isOwnerDepositOffRejection(error))
+          return { version: 1, outcome: 'deposit_unavailable' };
         if (error instanceof TelegramPlayerActionRuntimeUnavailableError) throw error;
         throw new TelegramPlayerActionRuntimeUnavailableError();
       }
     },
     async ready() {
       try {
-        return await playerActionCatalogPreflightPassed(
+        const catalogReady = await playerActionCatalogPreflightPassed(
           pool,
           config.telegramPlayerActionRuntime.routineTelebirrCandidateStagingEnabled ||
             config.telegramPlayerActionRuntime.routineTelebirrCandidateProductionEnabled,
@@ -2392,6 +2430,13 @@ export function createPostgresTelegramPlayerActionRuntime(
           Boolean(config.telegramPlayerActionRuntime.cbeBankCandidateEnabled),
           true,
         );
+        if (!catalogReady) return false;
+        if (config.financialActionsMode === 'live') {
+          // Fail readiness if the compatible Owner-switch preflight migration
+          // has not landed. An intentional Owner Off result is still healthy.
+          await ownerPaymentMethodEnabled(pool, 'telebirr');
+        }
+        return true;
       } catch {
         return false;
       }

@@ -694,6 +694,47 @@ describe('Telegram admission, private action, and ingress composition', () => {
     ]);
   });
 
+  it.each([
+    ['TeleBirr', 'TB12345678', 'saved_receiver_sms_proof_command'],
+    ['CBE Birr', 'CBE12345678', 'saved_receiver_sms_proof_command'],
+    ['CBE Bank', 'FT26001ABCDE', 'saved_cbe_bank_proof_command'],
+    [
+      'CBE Bank',
+      'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+      'cbe_bank_v2_proof_command',
+    ],
+  ] as const)(
+    'shows only Support when a %s text proof is unavailable',
+    async (method, proof, kind) => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn<typeof fetch>()
+          .mockResolvedValue(Response.json({ supportContact: { telegramUsername: 'help_team' } })),
+      );
+      runtime.config = {
+        ...botConfig(false, true, false, false, true, false, true),
+        supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+      };
+      await import('./index.js');
+      runtime.actionResult = { version: 1, outcome: 'deposit_unavailable' };
+      const replies: Array<{ text: string; buttons: unknown[] | undefined }> = [];
+      await runtime.messageHandler!({
+        ...messageContext(proof),
+        reply: async (text: string, options?: { reply_markup?: { buttons: unknown[] } }) => {
+          replies.push({ text, buttons: options?.reply_markup?.buttons });
+        },
+      });
+      expect(runtime.actionDeliveries).toEqual([expect.objectContaining({ kind })]);
+      expect(replies).toEqual([
+        {
+          text: `⚠️ ${method} payment submissions are unavailable right now. If you already paid, contact /support.`,
+          buttons: [{ text: '💬 Support', url: 'https://t.me/help_team' }],
+        },
+      ]);
+    },
+  );
+
   it('does not claim deposits are unavailable when a v2 proof reply fails after API acceptance', async () => {
     await loadComposition(false, true, false, false, true, false, true);
     runtime.actionResult = {
@@ -1877,6 +1918,54 @@ describe('Telegram admission, private action, and ingress composition', () => {
       '❌ This payment was already credited. It can’t be credited again.',
     ]);
   });
+
+  it.each([
+    ['TeleBirr', 'telebirr', 'TB12345678'],
+    ['CBE Birr', 'cbe_birr', 'CBE12345678'],
+    ['CBE Bank', 'cbe_bank', 'FT26001ABCDE'],
+  ] as const)(
+    'shows only Support when a queued %s screenshot proof is unavailable',
+    async (method, providerCode, reference) => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn<typeof fetch>()
+          .mockResolvedValue(Response.json({ supportContact: { telegramUsername: 'help_team' } })),
+      );
+      runtime.config = {
+        ...botConfig(false, true, false, false, true, true, true),
+        supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+      };
+      await import('./index.js');
+      runtime.mediaResult = { kind: 'text', text: `Transaction ID: ${reference}` };
+      runtime.actionResult = { version: 1, outcome: 'deposit_unavailable' };
+      runtime.captureSentMessages = true;
+      await runtime.startOptions!.onStart({ username: 'FetanAgentBot' });
+      await runtime.mediaWorkerProcess!({
+        version: 1,
+        outcome: 'deposit_media_delivery',
+        updateId: '123456',
+        leaseToken: 'e1287f1c-6b9d-41a6-9c21-d05486131def',
+        privateChatId: '123456789',
+        fileId: 'photo-id',
+        fileKind: 'photo',
+        fileSize: 100,
+        caption: null,
+        selectedPlayerId: 'PLAYER-DEMO-42',
+      });
+      expect(runtime.actionDeliveries).toEqual([
+        expect.objectContaining({ kind: 'deposit_proof_command', providerCode }),
+      ]);
+      expect(runtime.sentMessages).toEqual([
+        {
+          chatId: 123456789,
+          text: `⚠️ ${method} payment submissions are unavailable right now. If you already paid, contact /support.`,
+          buttons: [{ text: '💬 Support', url: 'https://t.me/help_team' }],
+          rows: [[{ text: '💬 Support', url: 'https://t.me/help_team' }]],
+        },
+      ]);
+    },
+  );
 
   it('asks for alternate v2 proof on a queued repeat screenshot after PDF lookup failed', async () => {
     await loadComposition(false, true, false, false, true, true, true);

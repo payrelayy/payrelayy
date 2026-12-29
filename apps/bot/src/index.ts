@@ -357,6 +357,23 @@ function isPaymentProofAction(action: TelegramPrivateActionEnvelope): boolean {
   );
 }
 
+function paymentProofProviderCode(
+  action: TelegramPrivateActionEnvelope,
+): 'telebirr' | 'cbe_birr' | 'cbe_bank' | undefined {
+  switch (action.kind) {
+    case 'deposit_proof_command':
+    case 'saved_receiver_sms_proof_command':
+      return action.providerCode;
+    case 'saved_telebirr_proof_command':
+      return 'telebirr';
+    case 'saved_cbe_bank_proof_command':
+    case 'cbe_bank_v2_proof_command':
+      return 'cbe_bank';
+    default:
+      return undefined;
+  }
+}
+
 async function deliverPlayerAction(
   action: TelegramPrivateActionEnvelope,
   reply: (text: string, keyboard?: InlineKeyboard) => Promise<unknown>,
@@ -420,6 +437,7 @@ async function deliverPlayerAction(
     return;
   }
   try {
+    const unavailableProofProviderCode = paymentProofProviderCode(action);
     const presentation = presentTelegramPlayerIdFlowResult(
       result,
       action.kind === 'telebirr_deposit_destination_command' ||
@@ -428,10 +446,12 @@ async function deliverPlayerAction(
             selectedPlayerId: action.playerId,
             playerValidationEnabled: config.playerValidationIntakeEnabled,
             receiverSmsCandidateEnabled: config.receiverSmsCandidateEnabled,
+            ...(unavailableProofProviderCode ? { unavailableProofProviderCode } : {}),
           }
         : {
             playerValidationEnabled: config.playerValidationIntakeEnabled,
             receiverSmsCandidateEnabled: config.receiverSmsCandidateEnabled,
+            ...(unavailableProofProviderCode ? { unavailableProofProviderCode } : {}),
           },
     );
     if (presentation.kind === 'deferred') {

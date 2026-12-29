@@ -48,6 +48,7 @@ export interface TelegramPlayerIdFlowContext {
   readonly selectedPlayerId?: string;
   readonly playerValidationEnabled?: boolean;
   readonly receiverSmsCandidateEnabled?: boolean;
+  readonly unavailableProofProviderCode?: 'telebirr' | 'cbe_birr' | 'cbe_bank';
 }
 
 export const TELEGRAM_DEPOSIT_STATUS_UNAVAILABLE_TEXT =
@@ -405,6 +406,17 @@ export function presentTelegramPlayerIdFlowResult(
     case 'deposit_status_unavailable':
       return depositReply(TELEGRAM_DEPOSIT_STATUS_UNAVAILABLE_TEXT);
     case 'deposit_unavailable':
+      if (context.unavailableProofProviderCode) {
+        const methodName = {
+          telebirr: 'TeleBirr',
+          cbe_birr: 'CBE Birr',
+          cbe_bank: 'CBE Bank',
+        }[context.unavailableProofProviderCode];
+        return {
+          kind: 'support',
+          text: `⚠️ ${methodName} payment submissions are unavailable right now. If you already paid, contact /support.`,
+        };
+      }
       return { kind: 'message', text: message(DEFAULT_LOCALE, 'depositUnavailable') };
     case 'invalid_player_id':
       return { kind: 'message', text: message(DEFAULT_LOCALE, 'invalidPlayerId') };

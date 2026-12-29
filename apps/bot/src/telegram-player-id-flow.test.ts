@@ -159,6 +159,25 @@ describe('Telegram Player-ID flow presentation', () => {
     }
   });
 
+  it.each([
+    ['telebirr', 'TeleBirr'],
+    ['cbe_birr', 'CBE Birr'],
+    ['cbe_bank', 'CBE Bank'],
+  ] as const)(
+    'asks for support when a %s proof cannot be submitted',
+    (providerCode, methodName) => {
+      expect(
+        presentTelegramPlayerIdFlowResult(
+          { version: 1, outcome: 'deposit_unavailable' },
+          { unavailableProofProviderCode: providerCode },
+        ),
+      ).toEqual({
+        kind: 'support',
+        text: `⚠️ ${methodName} payment submissions are unavailable right now. If you already paid, contact /support.`,
+      });
+    },
+  );
+
   it('renders live instructions and customer-safe reference/status updates', () => {
     const live = presentTelegramPlayerIdFlowResult({
       version: 1,

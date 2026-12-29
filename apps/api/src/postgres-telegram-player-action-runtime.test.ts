@@ -6,7 +6,7 @@ import { protectReceiverAccountReference } from '@fetanagent/deposit-reference-p
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  createPostgresTelegramPlayerActionRuntime,
+  createPostgresTelegramPlayerActionRuntime as createPostgresTelegramPlayerActionRuntimeCore,
   type TelegramPlayerActionDatabase,
 } from './postgres-telegram-player-action-runtime.js';
 import { encodeTelegramCapabilityId } from './telegram-action-capability.js';
@@ -79,6 +79,24 @@ const rootAction: TelegramPrivateActionEnvelope = {
   preferredLocale: 'en',
 };
 
+// Legacy fixtures assert the exact SQL sequence from before the Owner Off
+// snapshot. Keep those assertions focused on their original behavior, and
+// exercise the real snapshot query through the dedicated tests below.
+function createPostgresTelegramPlayerActionRuntime(
+  config: Parameters<typeof createPostgresTelegramPlayerActionRuntimeCore>[0],
+  database?: TelegramPlayerActionDatabase,
+) {
+  if (!database) return createPostgresTelegramPlayerActionRuntimeCore(config);
+  return createPostgresTelegramPlayerActionRuntimeCore(config, {
+    async query(query, values) {
+      if (query.includes('app.telegram_payment_method_owner_enabled'))
+        return { rows: [{ owner_enabled: true }] };
+      return database.query(query, values);
+    },
+    end: () => database.end(),
+  });
+}
+
 describe('CBE Bank v2 bank-source intake', () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -111,6 +129,203 @@ describe('CBE Bank v2 bank-source intake', () => {
       { headers: { 'content-type': 'application/json' } },
     );
   }
+
+  it('stops an Owner Off v2 submission before bank I/O or a temporary session', async () => {
+    const fetchReceipt = vi.fn(async () => response());
+    vi.stubGlobal('fetch', fetchReceipt);
+    const calls: string[] = [];
+    const database: TelegramPlayerActionDatabase = {
+      async query(query, values) {
+        calls.push(query);
+        if (query.includes('record_public_telegram_action_inbound_event'))
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date(),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        if (query.includes('app.telegram_payment_method_owner_enabled')) {
+          expect(values).toEqual(['cbe_bank']);
+          return { rows: [{ owner_enabled: false }] };
+        }
+        throw new Error('Owner Off must stop v2 intake before another query');
+      },
+      async end() {},
+    };
+    const action: TelegramPrivateActionEnvelope = {
+      ...rootAction,
+      kind: 'cbe_bank_v2_proof_command',
+      receiptUrl,
+      playerId: 'PLAYER-DEMO-42',
+    };
+    await expect(
+      createPostgresTelegramPlayerActionRuntimeCore(config, database).handle(
+        action,
+        Buffer.from(JSON.stringify(action)),
+      ),
+    ).resolves.toEqual({ version: 1, outcome: 'deposit_unavailable' });
+    expect(calls).toHaveLength(2);
+    expect(fetchReceipt).not.toHaveBeenCalled();
+    expect(calls.join(' ')).not.toContain('record_telegram_cbe_bank_v2_unavailable_session');
+  });
+
+  it('keeps readiness healthy for Owner Off but fails without the private preflight grant', async () => {
+    const catalog = Object.fromEntries(
+      Array.from({ length: 12 }, (_, index) => [`catalog_${index}`, true]),
+    );
+    for (const preflightAvailable of [true, false]) {
+      const calls: string[] = [];
+      const database: TelegramPlayerActionDatabase = {
+        async query(query) {
+          calls.push(query);
+          if (query.includes('app.telegram_payment_method_owner_enabled')) {
+            if (!preflightAvailable)
+              throw Object.assign(new Error('function does not exist'), { code: '42883' });
+            return { rows: [{ owner_enabled: false }] };
+          }
+          return { rows: [catalog] };
+        },
+        async end() {},
+      };
+      await expect(
+        createPostgresTelegramPlayerActionRuntimeCore(config, database).ready(),
+      ).resolves.toBe(preflightAvailable);
+      expect(calls.at(-1)).toContain('app.telegram_payment_method_owner_enabled');
+    }
+  });
+
+  it.each(['cbe_bank', 'cbe_birr', 'telebirr'] as const)(
+    'stops an Owner Off %s FT or wallet submission before candidate capture',
+    async (providerCode) => {
+      const calls: string[] = [];
+      const database: TelegramPlayerActionDatabase = {
+        async query(query, values) {
+          calls.push(query);
+          if (query.includes('record_public_telegram_action_inbound_event'))
+            return {
+              rows: [
+                {
+                  inbound_event_id: inboundEventId,
+                  received_at: new Date(),
+                  inbound_event_already_recorded: false,
+                },
+              ],
+            };
+          if (query.includes('app.telegram_payment_method_owner_enabled')) {
+            expect(values).toEqual([providerCode]);
+            return { rows: [{ owner_enabled: false }] };
+          }
+          throw new Error('Owner Off must stop proof capture before another query');
+        },
+        async end() {},
+      };
+      const action: TelegramPrivateActionEnvelope = {
+        ...rootAction,
+        kind: 'deposit_proof_command',
+        providerCode,
+        playerId: 'PLAYER-DEMO-42',
+        transactionReference: providerCode === 'cbe_bank' ? reference : 'TEST-REFERENCE-42',
+      };
+      await expect(
+        createPostgresTelegramPlayerActionRuntimeCore(config, database).handle(
+          action,
+          Buffer.from(JSON.stringify(action)),
+        ),
+      ).resolves.toEqual({ version: 1, outcome: 'deposit_unavailable' });
+      expect(calls).toHaveLength(2);
+    },
+  );
+
+  it('maps a method switched Off after admission to the same unavailable outcome', async () => {
+    const calls: string[] = [];
+    const database: TelegramPlayerActionDatabase = {
+      async query(query, values) {
+        calls.push(query);
+        if (query.includes('record_public_telegram_action_inbound_event'))
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date(),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        if (query.includes('app.telegram_payment_method_owner_enabled')) {
+          expect(values).toEqual(['cbe_birr']);
+          return { rows: [{ owner_enabled: true }] };
+        }
+        if (query.includes('capture_telegram_receiver_sms_candidate'))
+          throw Object.assign(new Error('This payment method is paused by the Owner.'), {
+            code: 'P0001',
+          });
+        throw new Error('unexpected statement');
+      },
+      async end() {},
+    };
+    const action: TelegramPrivateActionEnvelope = {
+      ...rootAction,
+      kind: 'deposit_proof_command',
+      providerCode: 'cbe_birr',
+      playerId: 'PLAYER-DEMO-42',
+      transactionReference: 'TESTREFERENCE42',
+    };
+    await expect(
+      createPostgresTelegramPlayerActionRuntimeCore(config, database).handle(
+        action,
+        Buffer.from(JSON.stringify(action)),
+      ),
+    ).resolves.toEqual({ version: 1, outcome: 'deposit_unavailable' });
+    expect(calls).toHaveLength(3);
+  });
+
+  it('stops an unavailable-v2 session if Bank turns Off during the bank read', async () => {
+    const fetchReceipt = vi.fn(async () => new Response(null, { status: 502 }));
+    vi.stubGlobal('fetch', fetchReceipt);
+    const calls: string[] = [];
+    const database: TelegramPlayerActionDatabase = {
+      async query(query) {
+        calls.push(query);
+        if (query.includes('record_public_telegram_action_inbound_event'))
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date(),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        if (query.includes('app.telegram_payment_method_owner_enabled'))
+          return { rows: [{ owner_enabled: true }] };
+        if (query.includes('as ready')) return { rows: [{ ready: true, followup_ready: true }] };
+        if (query.includes('as session_ready')) return { rows: [{ session_ready: true }] };
+        if (query.includes('record_telegram_cbe_bank_v2_unavailable_session'))
+          throw Object.assign(new Error('This payment method is paused by the Owner.'), {
+            code: 'P0001',
+          });
+        throw new Error('unexpected statement');
+      },
+      async end() {},
+    };
+    const action: TelegramPrivateActionEnvelope = {
+      ...rootAction,
+      kind: 'cbe_bank_v2_proof_command',
+      receiptUrl,
+      playerId: 'PLAYER-DEMO-42',
+    };
+    await expect(
+      createPostgresTelegramPlayerActionRuntimeCore(config, database).handle(
+        action,
+        Buffer.from(JSON.stringify(action)),
+      ),
+    ).resolves.toEqual({ version: 1, outcome: 'deposit_unavailable' });
+    expect(fetchReceipt).toHaveBeenCalledTimes(2);
+    expect(calls.at(-1)).toContain('record_telegram_cbe_bank_v2_unavailable_session');
+  });
 
   it('resolves the bank FT and stores the FT plus v2 token only in protected form', async () => {
     const fetchReceipt = vi.fn(async () => response());

@@ -376,6 +376,12 @@ const cbeBankRepeatSourceGuidanceMigrationName =
   '20261229110000_cbe_bank_repeat_source_guidance.sql';
 const cbeBankUnlimitedRepeatGuidanceMigrationName =
   '20261229120000_cbe_bank_unlimited_repeat_guidance.sql';
+const telegramPaymentOwnerOffPreflightMigrationName =
+  '20261229130000_telegram_payment_owner_off_preflight.sql';
+const preserveMethodOffOnGlobalResumeMigrationName =
+  '20261229131000_preserve_method_off_on_global_resume.sql';
+const keepPausedCbeBankPaymentsPendingMigrationName =
+  '20261229132000_keep_paused_cbe_bank_payments_pending.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -905,6 +911,9 @@ describe('disposable SQL migration baseline', () => {
         name !== cbeBankRetryBeneficiaryDuplicateMigrationName &&
         name !== cbeBankRepeatSourceGuidanceMigrationName &&
         name !== cbeBankUnlimitedRepeatGuidanceMigrationName &&
+        name !== telegramPaymentOwnerOffPreflightMigrationName &&
+        name !== preserveMethodOffOnGlobalResumeMigrationName &&
+        name !== keepPausedCbeBankPaymentsPendingMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11673,7 +11682,10 @@ describe('production deposit policy cutovers', () => {
         name !== cbeBankTwoSourceRetryActivateMigrationName &&
         name !== cbeBankRetryBeneficiaryDuplicateMigrationName &&
         name !== cbeBankRepeatSourceGuidanceMigrationName &&
-        name !== cbeBankUnlimitedRepeatGuidanceMigrationName,
+        name !== cbeBankUnlimitedRepeatGuidanceMigrationName &&
+        name !== telegramPaymentOwnerOffPreflightMigrationName &&
+        name !== preserveMethodOffOnGlobalResumeMigrationName &&
+        name !== keepPausedCbeBankPaymentsPendingMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

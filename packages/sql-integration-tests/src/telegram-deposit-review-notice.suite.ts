@@ -141,9 +141,7 @@ export function registerTelegramDepositReviewNoticeSqlTests(
         [migrationName],
       );
       const hotfixName = '20261229223000_bound_telegram_review_notice_scan.sql';
-      await getClient().query(
-        await readFile(join(getMigrationsDirectory(), hotfixName), 'utf8'),
-      );
+      await getClient().query(await readFile(join(getMigrationsDirectory(), hotfixName), 'utf8'));
       await getClient().query(
         'insert into sql_integration.applied_migrations(filename) values($1)',
         [hotfixName],

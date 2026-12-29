@@ -391,6 +391,8 @@ const telegramDepositReviewNoticeMigrationName =
   '20261229220000_telegram_deposit_review_notices.sql';
 const boundTelegramReviewNoticeScanMigrationName =
   '20261229223000_bound_telegram_review_notice_scan.sql';
+const playerActionConnectionHeadroomMigrationName =
+  '20261229233000_player_action_connection_headroom.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -927,6 +929,7 @@ describe('disposable SQL migration baseline', () => {
         name !== restoreTelegramOwnerOffPreflightGrantMigrationName &&
         name !== telegramDepositReviewNoticeMigrationName &&
         name !== boundTelegramReviewNoticeScanMigrationName &&
+        name !== playerActionConnectionHeadroomMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -10983,6 +10986,7 @@ describe('production deposit policy cutovers', () => {
       referralNotificationsHistoryMigrationName,
       telegramMediaJobsMigrationName,
       ownerFencedOutsideCreditMigrationName,
+      playerActionConnectionHeadroomMigrationName,
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),
@@ -11030,6 +11034,19 @@ describe('production deposit policy cutovers', () => {
 
   afterAll(async () => {
     await postCutoverClient?.end();
+  });
+
+  it('bounds the Player-ID action runtime to four connections without added authority', async () => {
+    const result = await postCutoverClient.query<{
+      readonly rolconnlimit: number;
+      readonly rolsuper: boolean;
+      readonly rolbypassrls: boolean;
+    }>(`
+      select rolconnlimit, rolsuper, rolbypassrls
+      from pg_catalog.pg_roles
+      where rolname = 'fetanagent_player_actions_runtime'
+    `);
+    expect(result.rows).toEqual([{ rolconnlimit: 4, rolsuper: false, rolbypassrls: false }]);
   });
 
   it('keeps media grant isolation while requiring the later Owner Off preflight migration', async () => {

@@ -382,6 +382,8 @@ const preserveMethodOffOnGlobalResumeMigrationName =
   '20261229131000_preserve_method_off_on_global_resume.sql';
 const keepPausedCbeBankPaymentsPendingMigrationName =
   '20261229132000_keep_paused_cbe_bank_payments_pending.sql';
+const pauseTelegramOwnerOffPreflightGrantMigrationName =
+  '20261229140000_pause_telegram_owner_off_preflight_grant_for_api_handoff.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -914,6 +916,7 @@ describe('disposable SQL migration baseline', () => {
         name !== telegramPaymentOwnerOffPreflightMigrationName &&
         name !== preserveMethodOffOnGlobalResumeMigrationName &&
         name !== keepPausedCbeBankPaymentsPendingMigrationName &&
+        name !== pauseTelegramOwnerOffPreflightGrantMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&

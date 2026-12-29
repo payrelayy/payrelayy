@@ -89,7 +89,7 @@ function createPostgresTelegramPlayerActionRuntime(
   if (!database) return createPostgresTelegramPlayerActionRuntimeCore(config);
   return createPostgresTelegramPlayerActionRuntimeCore(config, {
     async query(query, values) {
-      if (query.includes('app.telegram_payment_method_owner_enabled'))
+      if (query.trimStart().startsWith('select app.telegram_payment_method_owner_enabled('))
         return { rows: [{ owner_enabled: true }] };
       return database.query(query, values);
     },
@@ -137,7 +137,11 @@ describe('CBE Bank v2 bank-source intake', () => {
     const database: TelegramPlayerActionDatabase = {
       async query(query, values) {
         calls.push(query);
-        if (query.includes('record_public_telegram_action_inbound_event'))
+        if (
+          query
+            .trimStart()
+            .startsWith('select inbound_event_id, received_at, inbound_event_already_recorded')
+        )
           return {
             rows: [
               {
@@ -147,7 +151,7 @@ describe('CBE Bank v2 bank-source intake', () => {
               },
             ],
           };
-        if (query.includes('app.telegram_payment_method_owner_enabled')) {
+        if (query.trimStart().startsWith('select app.telegram_payment_method_owner_enabled(')) {
           expect(values).toEqual(['cbe_bank']);
           return { rows: [{ owner_enabled: false }] };
         }
@@ -172,7 +176,7 @@ describe('CBE Bank v2 bank-source intake', () => {
     expect(calls.join(' ')).not.toContain('record_telegram_cbe_bank_v2_unavailable_session');
   });
 
-  it('keeps readiness healthy for Owner Off but fails without the private preflight grant', async () => {
+  it('keeps readiness healthy for Owner Off but fails without the private preflight function', async () => {
     const catalog = Object.fromEntries(
       Array.from({ length: 12 }, (_, index) => [`catalog_${index}`, true]),
     );
@@ -181,7 +185,7 @@ describe('CBE Bank v2 bank-source intake', () => {
       const database: TelegramPlayerActionDatabase = {
         async query(query) {
           calls.push(query);
-          if (query.includes('app.telegram_payment_method_owner_enabled')) {
+          if (query.trimStart().startsWith('select app.telegram_payment_method_owner_enabled(')) {
             if (!preflightAvailable)
               throw Object.assign(new Error('function does not exist'), { code: '42883' });
             return { rows: [{ owner_enabled: false }] };
@@ -195,6 +199,129 @@ describe('CBE Bank v2 bank-source intake', () => {
       ).resolves.toBe(preflightAvailable);
       expect(calls.at(-1)).toContain('app.telegram_payment_method_owner_enabled');
     }
+  });
+
+  it.each(['telebirr', 'cbe_birr', 'cbe_bank'] as const)(
+    'stays ready during a revoked Owner-switch grant and closes %s proof intake',
+    async (providerCode) => {
+      const catalog = Object.fromEntries(
+        Array.from({ length: 12 }, (_, index) => [`catalog_${index}`, true]),
+      );
+      const calls: string[] = [];
+      const database: TelegramPlayerActionDatabase = {
+        async query(query) {
+          calls.push(query);
+          if (query.trimStart().startsWith('select app.telegram_payment_method_owner_enabled('))
+            throw Object.assign(
+              new Error('permission denied for function telegram_payment_method_owner_enabled'),
+              { code: '42501' },
+            );
+          if (
+            query
+              .trimStart()
+              .startsWith('select inbound_event_id, received_at, inbound_event_already_recorded')
+          )
+            return {
+              rows: [
+                {
+                  inbound_event_id: inboundEventId,
+                  received_at: new Date(),
+                  inbound_event_already_recorded: false,
+                },
+              ],
+            };
+          return { rows: [catalog] };
+        },
+        async end() {},
+      };
+      const runtime = createPostgresTelegramPlayerActionRuntimeCore(config, database);
+      await expect(runtime.ready()).resolves.toBe(true);
+      const action: TelegramPrivateActionEnvelope = {
+        ...rootAction,
+        kind: 'deposit_proof_command',
+        providerCode,
+        playerId: 'PLAYER-DEMO-42',
+        transactionReference: providerCode === 'cbe_bank' ? reference : 'TESTREFERENCE42',
+      };
+      await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toEqual({
+        version: 1,
+        outcome: 'deposit_unavailable',
+      });
+      expect(
+        calls.slice(
+          calls.findIndex((query) =>
+            query
+              .trimStart()
+              .startsWith('select inbound_event_id, received_at, inbound_event_already_recorded'),
+          ) + 1,
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it('stops CBE Bank v2 before HTTP when the Owner-switch grant is revoked', async () => {
+    const fetchReceipt = vi.fn(async () => response());
+    vi.stubGlobal('fetch', fetchReceipt);
+    const calls: string[] = [];
+    const database: TelegramPlayerActionDatabase = {
+      async query(query) {
+        calls.push(query);
+        if (
+          query
+            .trimStart()
+            .startsWith('select inbound_event_id, received_at, inbound_event_already_recorded')
+        )
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date(),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        if (query.trimStart().startsWith('select app.telegram_payment_method_owner_enabled('))
+          throw Object.assign(
+            new Error('permission denied for function telegram_payment_method_owner_enabled'),
+            { code: '42501' },
+          );
+        throw new Error('The revoked grant must stop v2 before bank I/O or capture.');
+      },
+      async end() {},
+    };
+    const action: TelegramPrivateActionEnvelope = {
+      ...rootAction,
+      kind: 'cbe_bank_v2_proof_command',
+      receiptUrl,
+      playerId: 'PLAYER-DEMO-42',
+    };
+    await expect(
+      createPostgresTelegramPlayerActionRuntimeCore(config, database).handle(
+        action,
+        Buffer.from(JSON.stringify(action)),
+      ),
+    ).resolves.toEqual({ version: 1, outcome: 'deposit_unavailable' });
+    expect(calls).toHaveLength(2);
+    expect(fetchReceipt).not.toHaveBeenCalled();
+  });
+
+  it('does not hide unrelated permission errors from readiness', async () => {
+    const catalog = Object.fromEntries(
+      Array.from({ length: 12 }, (_, index) => [`catalog_${index}`, true]),
+    );
+    const database: TelegramPlayerActionDatabase = {
+      async query(query) {
+        if (query.trimStart().startsWith('select app.telegram_payment_method_owner_enabled('))
+          throw Object.assign(new Error('permission denied for table owner_deposit_availability'), {
+            code: '42501',
+          });
+        return { rows: [catalog] };
+      },
+      async end() {},
+    };
+    await expect(
+      createPostgresTelegramPlayerActionRuntimeCore(config, database).ready(),
+    ).resolves.toBe(false);
   });
 
   it.each(['cbe_bank', 'cbe_birr', 'telebirr'] as const)(
@@ -214,7 +341,7 @@ describe('CBE Bank v2 bank-source intake', () => {
                 },
               ],
             };
-          if (query.includes('app.telegram_payment_method_owner_enabled')) {
+          if (query.trimStart().startsWith('select app.telegram_payment_method_owner_enabled(')) {
             expect(values).toEqual([providerCode]);
             return { rows: [{ owner_enabled: false }] };
           }
@@ -254,7 +381,7 @@ describe('CBE Bank v2 bank-source intake', () => {
               },
             ],
           };
-        if (query.includes('app.telegram_payment_method_owner_enabled')) {
+        if (query.trimStart().startsWith('select app.telegram_payment_method_owner_enabled(')) {
           expect(values).toEqual(['cbe_birr']);
           return { rows: [{ owner_enabled: true }] };
         }
@@ -299,7 +426,7 @@ describe('CBE Bank v2 bank-source intake', () => {
               },
             ],
           };
-        if (query.includes('app.telegram_payment_method_owner_enabled'))
+        if (query.trimStart().startsWith('select app.telegram_payment_method_owner_enabled('))
           return { rows: [{ owner_enabled: true }] };
         if (query.includes('as ready')) return { rows: [{ ready: true, followup_ready: true }] };
         if (query.includes('as session_ready')) return { rows: [{ session_ready: true }] };

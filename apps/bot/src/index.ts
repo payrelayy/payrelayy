@@ -1294,6 +1294,12 @@ await runTelegramPolling(
                       await availableButtonsWithPlayAndWithdrawal(outcomeActions, true, true),
                     )
                   : undefined;
+              // A review notice promises a direct Support action. Keep the
+              // durable delivery pending if the public contact is temporarily
+              // unavailable instead of sending a message without its button.
+              if (showSupportButton && !keyboard) {
+                throw new Error('Telegram Support action is unavailable for the deposit notice.');
+              }
               const sent = await bot.api.sendMessage(
                 chatId,
                 text,

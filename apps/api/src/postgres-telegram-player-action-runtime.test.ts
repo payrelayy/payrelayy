@@ -1023,7 +1023,9 @@ describe('bot-only Telegram deposit outcome runtime', () => {
     'cbe_bank_pdf_alternate',
     'cbe_bank_v2_alternate',
     'cbe_bank_support_unavailable',
-  ] as const)('projects the %s technical notice without an amount', async (outcomeCode) => {
+    'review_needed',
+    'review_correction',
+  ] as const)('projects the %s interim notice without an amount', async (outcomeCode) => {
     const database: TelegramPlayerActionDatabase = {
       async query(query) {
         expect(query).toContain('claim_telegram_deposit_outcome_notification');

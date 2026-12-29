@@ -311,6 +311,14 @@ describe('Telegram deposit outcome notifier', () => {
       'cbe_bank_support_unavailable',
       '⚠️ CBE Bank verification is unavailable right now. Please contact support. We’ll update you here.',
     ],
+    [
+      'review_needed',
+      '⚠️ Your deposit needs review. Please contact support. We’ll update you here.',
+    ],
+    [
+      'review_correction',
+      '⚠️ Correction: an earlier “not credited” message was premature. Your deposit needs review. Please contact support. We’ll update you here.',
+    ],
   ] as const)(
     'sends one interim %s request without suggesting another deposit',
     async (outcomeCode, expected) => {
@@ -323,10 +331,16 @@ describe('Telegram deposit outcome notifier', () => {
         ) => {
           expect(text).toBe(expected);
           expect(showDepositButton).toBe(false);
-          expect(showSupportButton).toBe(outcomeCode === 'cbe_bank_support_unavailable');
+          expect(showSupportButton).toBe(
+            ['cbe_bank_support_unavailable', 'review_needed', 'review_correction'].includes(
+              outcomeCode,
+            ),
+          );
           expect(text).not.toContain('30.00');
           expect(text).not.toContain('1A2B');
-          expect(text).not.toContain('Deposit not credited');
+          if (outcomeCode !== 'review_correction') {
+            expect(text).not.toContain('Deposit not credited');
+          }
           expect(text).not.toContain('Owner');
           return { message_id: 49 };
         },
@@ -406,6 +420,31 @@ describe('Telegram deposit outcome notifier', () => {
       amountMinor: null,
     });
     expect(rejected).toBe('❌ Deposit not credited. This payment is too old. Contact support.');
+  });
+
+  it('keeps review guidance separate from a later confirmed credit', async () => {
+    const actions: TelegramPrivateActionEnvelope[] = [];
+    const messages: string[] = [];
+    const send: TelegramDepositOutcomeNotifierDependencies['send'] = async (
+      _chatId,
+      text,
+      showDepositButton,
+      showSupportButton,
+    ) => {
+      messages.push(text);
+      expect(showDepositButton).toBe(messages.length === 2);
+      expect(showSupportButton).toBe(messages.length === 1);
+      return { message_id: messages.length };
+    };
+    await processOneTelegramDepositOutcome(
+      dependencies({ ...delivery, outcomeCode: 'review_needed', amountMinor: null }, send, actions),
+    );
+    await processOneTelegramDepositOutcome(dependencies(delivery, send, actions));
+    expect(messages).toEqual([
+      '⚠️ Your deposit needs review. Please contact support. We’ll update you here.',
+      '✅ Deposit complete\n30.00 ETB credited to your Player account.',
+    ]);
+    expect(actions.filter((action) => action.kind === 'deposit_outcome_complete')).toHaveLength(2);
   });
 
   it.each(['held_review', 'older_pending', 'manual_review'] as const)(

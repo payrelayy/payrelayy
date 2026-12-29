@@ -432,6 +432,8 @@ async function handleDepositOutcomeClaim(
       'cbe_bank_pdf_alternate',
       'cbe_bank_v2_alternate',
       'cbe_bank_support_unavailable',
+      'review_needed',
+      'review_correction',
     ].includes(row.notification_outcome_code as string) ||
     !(
       row.notification_amount_minor === null ||
@@ -466,7 +468,9 @@ async function handleDepositOutcomeClaim(
       | 'already_used'
       | 'cbe_bank_pdf_alternate'
       | 'cbe_bank_v2_alternate'
-      | 'cbe_bank_support_unavailable',
+      | 'cbe_bank_support_unavailable'
+      | 'review_needed'
+      | 'review_correction',
     amountMinor: row.notification_amount_minor as string | null,
     referenceMasked: row.notification_reference_masked,
   };

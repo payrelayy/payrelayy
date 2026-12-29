@@ -34,6 +34,12 @@ export const TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT =
 export const TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT =
   '⚠️ CBE Bank verification is unavailable right now. Please contact support. We’ll update you here.';
 
+export const TELEGRAM_DEPOSIT_REVIEW_NEEDED_TEXT =
+  '⚠️ Your deposit needs review. Please contact support. We’ll update you here.';
+
+export const TELEGRAM_DEPOSIT_REVIEW_CORRECTION_TEXT =
+  '⚠️ Correction: an earlier “not credited” message was premature. Your deposit needs review. Please contact support. We’ll update you here.';
+
 export const TELEGRAM_INVALID_PAYMENT_REFERENCE_TEXT =
   '⚠️ I couldn’t find a valid payment reference. Send one reference or receipt.';
 

@@ -381,7 +381,9 @@ export type TelegramPrivateActionResult =
         | 'already_used'
         | 'cbe_bank_pdf_alternate'
         | 'cbe_bank_v2_alternate'
-        | 'cbe_bank_support_unavailable';
+        | 'cbe_bank_support_unavailable'
+        | 'review_needed'
+        | 'review_correction';
       readonly amountMinor: string | null;
       readonly referenceMasked: string;
     }

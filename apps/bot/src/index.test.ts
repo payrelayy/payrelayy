@@ -1388,6 +1388,30 @@ describe('Telegram admission, private action, and ingress composition', () => {
     ]);
   });
 
+  it('retries a review notice instead of sending it without a Support button', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 })),
+    );
+    runtime.config = {
+      ...botConfig(false, true, true, false, true),
+      supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+    };
+    runtime.captureSentMessages = true;
+    await import('./index.js');
+    await runtime.startOptions!.onStart({ username: 'FetanAgentBot' });
+
+    await expect(
+      runtime.outcomeSend!(
+        123456789,
+        '⚠️ Your deposit needs review. Please contact support. We’ll update you here.',
+        false,
+        true,
+      ),
+    ).rejects.toThrow('Telegram Support action is unavailable');
+    expect(runtime.sentMessages).toEqual([]);
+  });
+
   it('adds Support beside a remaining status action when its Deposit action is unavailable', async () => {
     vi.stubGlobal(
       'fetch',

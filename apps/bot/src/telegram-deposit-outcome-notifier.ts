@@ -8,6 +8,8 @@ import {
   TELEGRAM_CBE_BANK_PDF_ALTERNATE_TEXT,
   TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT,
   TELEGRAM_CBE_BANK_V2_ALTERNATE_TEXT,
+  TELEGRAM_DEPOSIT_REVIEW_CORRECTION_TEXT,
+  TELEGRAM_DEPOSIT_REVIEW_NEEDED_TEXT,
   TELEGRAM_PAYMENT_ALREADY_USED_TEXT,
 } from './telegram-customer-copy.js';
 import { processOneTelegramPaymentInstructionExpiry } from './telegram-payment-instruction-expiry.js';
@@ -61,6 +63,12 @@ export function presentTelegramDepositOutcome(delivery: Delivery): string | null
   }
   if (delivery.outcomeCode === 'cbe_bank_support_unavailable') {
     return TELEGRAM_CBE_BANK_SUPPORT_UNAVAILABLE_TEXT;
+  }
+  if (delivery.outcomeCode === 'review_needed') {
+    return TELEGRAM_DEPOSIT_REVIEW_NEEDED_TEXT;
+  }
+  if (delivery.outcomeCode === 'review_correction') {
+    return TELEGRAM_DEPOSIT_REVIEW_CORRECTION_TEXT;
   }
   if (delivery.outcomeCode === 'checking') {
     return '⏳ Still checking your payment. We’ll update you here.';
@@ -166,8 +174,12 @@ export async function processOneTelegramDepositOutcome(
         'cbe_bank_pdf_alternate',
         'cbe_bank_v2_alternate',
         'cbe_bank_support_unavailable',
+        'review_needed',
+        'review_correction',
       ].includes(claimed.outcomeCode),
-      claimed.outcomeCode === 'cbe_bank_support_unavailable',
+      ['cbe_bank_support_unavailable', 'review_needed', 'review_correction'].includes(
+        claimed.outcomeCode,
+      ),
     );
     if (!Number.isSafeInteger(sent.message_id) || sent.message_id <= 0) {
       throw new Error('Telegram returned no valid message ID.');

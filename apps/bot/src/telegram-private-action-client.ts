@@ -296,6 +296,8 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
       'cbe_bank_pdf_alternate',
       'cbe_bank_v2_alternate',
       'cbe_bank_support_unavailable',
+      'review_needed',
+      'review_correction',
     ].includes(value.outcomeCode as string) &&
     (value.amountMinor === null ||
       (typeof value.amountMinor === 'string' &&

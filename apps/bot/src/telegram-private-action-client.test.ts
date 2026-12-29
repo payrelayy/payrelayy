@@ -511,6 +511,8 @@ describe('Telegram private-action bot client', () => {
       'cbe_bank_pdf_alternate',
       'cbe_bank_v2_alternate',
       'cbe_bank_support_unavailable',
+      'review_needed',
+      'review_correction',
     ] as const) {
       await expect(
         deliverTelegramPrivateAction(claim, config, {

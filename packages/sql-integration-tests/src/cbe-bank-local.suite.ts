@@ -4032,6 +4032,13 @@ export function registerCbeBankLocalSqlTests(
         await client.query(
           `update app.owner_deposit_availability set enabled=true where singleton`,
         );
+        await client.query(`insert into app.payment_providers
+          (code,display_name,adapter_key,status)
+          values ('cbe_bank','CBE Bank','cbe-bank-vat-receipt-v1','active')
+          on conflict (code) do nothing`);
+        await client.query(`insert into app.owner_provider_deposit_controls
+          (provider_code,enabled) values ('cbe_bank',true)
+          on conflict (provider_code) do update set enabled=excluded.enabled`);
         await client.query(`update app.owner_provider_deposit_controls set enabled=true
           where provider_code in ('telebirr','cbe_birr','cbe_bank')`);
         const availability = async () => {
@@ -4126,8 +4133,13 @@ export function registerCbeBankLocalSqlTests(
         await client.query(`update app.owner_provider_deposit_controls
           set enabled=true,receiver_rotation_pending=false
           where provider_code in ('telebirr','cbe_birr')`);
-        await client.query(`update app.owner_provider_deposit_controls
-          set enabled=false where provider_code='cbe_bank'`);
+        await client.query(`insert into app.payment_providers
+          (code,display_name,adapter_key,status)
+          values ('cbe_bank','CBE Bank','cbe-bank-vat-receipt-v1','active')
+          on conflict (code) do nothing`);
+        await client.query(`insert into app.owner_provider_deposit_controls
+          (provider_code,enabled) values ('cbe_bank',false)
+          on conflict (provider_code) do update set enabled=excluded.enabled`);
         await client.query(
           `select app.set_owner_provider_deposit_control(
           $1::uuid,$2::uuid,'cbe_birr',false)`,

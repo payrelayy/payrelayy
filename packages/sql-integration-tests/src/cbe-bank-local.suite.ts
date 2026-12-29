@@ -3980,6 +3980,9 @@ export function registerCbeBankLocalSqlTests(
         '20261229100000_cbe_bank_retry_beneficiary_and_duplicate.sql',
         '20261229110000_cbe_bank_repeat_source_guidance.sql',
         '20261229120000_cbe_bank_unlimited_repeat_guidance.sql',
+        '20261229130000_telegram_payment_owner_off_preflight.sql',
+        '20261229131000_preserve_method_off_on_global_resume.sql',
+        '20261229132000_keep_paused_cbe_bank_payments_pending.sql',
       ]) {
         await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
         await getClient().query(
@@ -4014,6 +4017,243 @@ export function registerCbeBankLocalSqlTests(
             },
           ]);
         }
+      }
+    });
+
+    it('exposes only Owner global and method Off to Telegram proof intake', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const before = await client.query<{ claims: string; attempts: string }>(
+          `select
+            (select count(*)::text from app.deposit_payment_claims) as claims,
+            (select count(*)::text from app.deposit_execution_attempts) as attempts`,
+        );
+        await client.query(
+          `update app.owner_deposit_availability set enabled=true where singleton`,
+        );
+        await client.query(`insert into app.payment_providers
+          (code,display_name,adapter_key,status)
+          values ('cbe_bank','CBE Bank','cbe-bank-vat-receipt-v1','active')
+          on conflict (code) do nothing`);
+        await client.query(`insert into app.owner_provider_deposit_controls
+          (provider_code,enabled) values ('cbe_bank',true)
+          on conflict (provider_code) do update set enabled=excluded.enabled`);
+        await client.query(`update app.owner_provider_deposit_controls set enabled=true
+          where provider_code in ('telebirr','cbe_birr','cbe_bank')`);
+        const availability = async () => {
+          await client.query('set session authorization fetanagent_player_actions_runtime');
+          try {
+            const result = await client.query<{ bank: boolean; birr: boolean; telebirr: boolean }>(
+              `select app.telegram_payment_method_owner_enabled('cbe_bank') as bank,
+                app.telegram_payment_method_owner_enabled('cbe_birr') as birr,
+                app.telegram_payment_method_owner_enabled('telebirr') as telebirr`,
+            );
+            return result.rows[0];
+          } finally {
+            await client.query('reset session authorization');
+          }
+        };
+        expect(await availability()).toEqual({ bank: true, birr: true, telebirr: true });
+        await client.query(`update app.owner_provider_deposit_controls set enabled=false
+          where provider_code='cbe_bank'`);
+        expect(await availability()).toEqual({ bank: false, birr: true, telebirr: true });
+        await client.query(
+          `update app.owner_deposit_availability set enabled=false where singleton`,
+        );
+        expect(await availability()).toEqual({ bank: false, birr: false, telebirr: false });
+        const access = await client.query<{
+          anon: boolean;
+          authenticated: boolean;
+          service_role: boolean;
+          runtime: boolean;
+        }>(`select
+          has_function_privilege('anon',
+            'app.telegram_payment_method_owner_enabled(text)','EXECUTE') as anon,
+          has_function_privilege('authenticated',
+            'app.telegram_payment_method_owner_enabled(text)','EXECUTE') as authenticated,
+          has_function_privilege('service_role',
+            'app.telegram_payment_method_owner_enabled(text)','EXECUTE') as service_role,
+          has_function_privilege('fetanagent_player_actions_runtime',
+            'app.telegram_payment_method_owner_enabled(text)','EXECUTE') as runtime`);
+        expect(access.rows).toEqual([
+          { anon: false, authenticated: false, service_role: false, runtime: true },
+        ]);
+        const after = await client.query<{ claims: string; attempts: string }>(
+          `select
+            (select count(*)::text from app.deposit_payment_claims) as claims,
+            (select count(*)::text from app.deposit_execution_attempts) as attempts`,
+        );
+        expect(after.rows).toEqual(before.rows);
+      } finally {
+        await client.query('reset session authorization').catch(() => undefined);
+        await client.query('rollback');
+      }
+    });
+
+    it('does not record a CBE v2 unavailable-source session after Owner turns Bank Off', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const actor = await fixtureTelegramActor(client, getOwnerAdminId(), false);
+        const playerId = await fixtureEligiblePlayer(client, actor.customerId);
+        const inboundId = await fixtureInboundEvent(client, actor.identityId);
+        await client.query(`update app.owner_provider_deposit_controls set enabled=false
+          where provider_code='cbe_bank'`);
+        await client.query('savepoint before_off_session');
+        await expect(
+          client.query(
+            `select recorded from app.record_telegram_cbe_bank_v2_unavailable_session(
+              $1::uuid,$2::text,$3::text,null::text)`,
+            [inboundId, playerId, digest()],
+          ),
+        ).rejects.toThrow();
+        await client.query('rollback to savepoint before_off_session');
+        const rows = await client.query<{ total: string }>(
+          `select count(*)::text as total from app.cbe_bank_v2_unavailable_sessions
+            where origin_inbound_event_id=$1::uuid`,
+          [inboundId],
+        );
+        expect(rows.rows).toEqual([{ total: '0' }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('resumes the global gate without changing an individually Off method', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await client.query(`create or replace function
+          app.owner_provider_deposit_readiness(p_provider_code text)
+          returns text language sql security definer set search_path=pg_catalog
+          as $$ select 'ready'::text $$`);
+        await client.query(`update app.owner_deposit_availability set enabled=true
+          where singleton`);
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true,receiver_rotation_pending=false
+          where provider_code in ('telebirr','cbe_birr')`);
+        await client.query(`insert into app.payment_providers
+          (code,display_name,adapter_key,status)
+          values ('cbe_bank','CBE Bank','cbe-bank-vat-receipt-v1','active')
+          on conflict (code) do nothing`);
+        await client.query(`insert into app.owner_provider_deposit_controls
+          (provider_code,enabled) values ('cbe_bank',false)
+          on conflict (provider_code) do update set enabled=excluded.enabled`);
+        await client.query(
+          `select app.set_owner_provider_deposit_control(
+          $1::uuid,$2::uuid,'cbe_birr',false)`,
+          [getOwnerAuthUserId(), randomUUID()],
+        );
+        const off = await client.query<{ changed_at: Date }>(
+          `select changed_at from app.owner_provider_deposit_controls
+           where provider_code='cbe_birr'`,
+        );
+        await client.query(
+          `select app.set_owner_deposit_availability(
+          $1::uuid,$2::uuid,false)`,
+          [getOwnerAuthUserId(), randomUUID()],
+        );
+        await client.query(
+          `select app.set_owner_deposit_availability(
+          $1::uuid,$2::uuid,true)`,
+          [getOwnerAuthUserId(), randomUUID()],
+        );
+        const states = await client.query<{
+          provider_code: string;
+          enabled: boolean;
+          changed_at: Date;
+        }>(`select provider_code,enabled,changed_at
+          from app.owner_provider_deposit_controls
+          where provider_code in ('telebirr','cbe_birr','cbe_bank')
+          order by provider_code`);
+        expect(states.rows.find((row) => row.provider_code === 'cbe_birr')).toMatchObject({
+          enabled: false,
+          changed_at: off.rows[0]!.changed_at,
+        });
+        expect(states.rows.find((row) => row.provider_code === 'telebirr')?.enabled).toBe(true);
+        expect(states.rows.find((row) => row.provider_code === 'cbe_bank')?.enabled).toBe(false);
+        const publicState = await client.query<{ provider_code: string; accepting: boolean }>(
+          `select provider_code,accepting from app.public_provider_deposit_controls()
+           where provider_code in ('telebirr','cbe_birr') order by provider_code`,
+        );
+        expect(publicState.rows).toEqual([
+          { provider_code: 'cbe_birr', accepting: false },
+          { provider_code: 'telebirr', accepting: true },
+        ]);
+        const implicitResumes = await client.query<{ total: string }>(
+          `select count(*)::text as total from app.owner_provider_deposit_control_requests
+           where provider_code='cbe_birr' and requested_enabled
+             and recorded_at >= $1::timestamptz`,
+          [off.rows[0]!.changed_at],
+        );
+        expect(implicitResumes.rows).toEqual([{ total: '0' }]);
+        await client.query(
+          `select app.set_owner_provider_deposit_control(
+          $1::uuid,$2::uuid,'cbe_birr',true)`,
+          [getOwnerAuthUserId(), randomUUID()],
+        );
+        const explicitResume = await client.query<{ enabled: boolean }>(
+          `select enabled from app.owner_provider_deposit_controls
+           where provider_code='cbe_birr'`,
+        );
+        expect(explicitResume.rows).toEqual([{ enabled: true }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('keeps new wallet Off intervals after global Resume while preserving old history', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await client.query(`update app.owner_deposit_availability set enabled=true
+          where singleton`);
+        await client.query(`update app.owner_provider_deposit_controls
+          set enabled=true where provider_code='cbe_birr'`);
+        const boundary = (
+          await client.query<{ enabled_at: Date }>(
+            `select enabled_at from app.owner_global_resume_independence_cutover
+             where singleton`,
+          )
+        ).rows[0]!.enabled_at.getTime();
+        const at = (minutes: number) => new Date(boundary + minutes * 60_000);
+        for (const [enabled, minute] of [
+          [false, -3],
+          [false, 1],
+          [true, 4],
+        ] as const) {
+          await client.query(
+            `insert into app.owner_provider_deposit_control_requests
+              (request_id,provider_code,requested_enabled,actor_admin_id,recorded_at)
+              values($1::uuid,'cbe_birr',$2::boolean,$3::uuid,$4::timestamptz)`,
+            [randomUUID(), enabled, getOwnerAdminId(), at(minute)],
+          );
+        }
+        for (const minute of [-2, 2]) {
+          await client.query(
+            `insert into app.owner_deposit_availability_requests
+              (request_id,requested_enabled,actor_admin_id,recorded_at)
+              values($1::uuid,true,$2::uuid,$3::timestamptz)`,
+            [randomUUID(), getOwnerAdminId(), at(minute)],
+          );
+        }
+        const history = await client.query<{
+          old_global_resume: boolean;
+          new_global_resume: boolean;
+          method_resume: boolean;
+        }>(
+          `select
+          app.owner_payment_has_pause_history('cbe_birr',$1,$2) as old_global_resume,
+          app.owner_payment_has_pause_history('cbe_birr',$1,$3) as new_global_resume,
+          app.owner_payment_has_pause_history('cbe_birr',$1,$4) as method_resume`,
+          [at(7), at(-1), at(3), at(5)],
+        );
+        expect(history.rows).toEqual([
+          { old_global_resume: false, new_global_resume: true, method_resume: false },
+        ]);
+      } finally {
+        await client.query('rollback');
       }
     });
 
@@ -4053,6 +4293,135 @@ export function registerCbeBankLocalSqlTests(
         bankReceiver,
       };
     }
+
+    it('keeps a paused CBE Bank receipt pending beyond 70 minutes, even after an old false final', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const fixture = await freshCutoverCandidate(client);
+        await client.query(
+          `select app.set_owner_provider_deposit_control(
+          $1::uuid,$2::uuid,'cbe_bank',false)`,
+          [getOwnerAuthUserId(), randomUUID()],
+        );
+        const held = await client.query<{ status: string; last_reason: string }>(
+          `select status,last_reason from app.cbe_bank_lookup_jobs
+           where candidate_id=$1::uuid`,
+          [fixture.candidateId],
+        );
+        expect(held.rows).toEqual([{ status: 'held_review', last_reason: 'owner_pause' }]);
+        await client.query(`alter table app.cbe_bank_deposit_candidates
+          disable trigger cbe_bank_candidates_immutable`);
+        await client.query(
+          `update app.cbe_bank_deposit_candidates
+          set submitted_at=clock_timestamp()-interval '71 minutes'
+          where id=$1::uuid`,
+          [fixture.candidateId],
+        );
+        await client.query(`alter table app.cbe_bank_deposit_candidates
+          enable trigger cbe_bank_candidates_immutable`);
+        await client.query(`update app.cbe_bank_route_control
+          set cutover_at=clock_timestamp()-interval '1 day' where singleton`);
+        await client.query(`select * from app.claim_telegram_deposit_outcome_notification()`);
+        const automaticFinal = await client.query<{ total: string }>(
+          `select count(*)::text as total from app.telegram_deposit_outcome_deliveries
+           where bank_candidate_id=$1::uuid and notification_stage='final'`,
+          [fixture.candidateId],
+        );
+        expect(automaticFinal.rows).toEqual([{ total: '0' }]);
+        const pending = await client.query<{
+          payment_status: string;
+          status_detail: string;
+          review_reason: string;
+        }>(
+          `select payment_status,status_detail,review_reason
+          from app.list_owner_cbe_bank_submitted_payments($1::uuid,'pending',50,0)
+          where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), fixture.candidateId],
+        );
+        expect(pending.rows).toEqual([
+          {
+            payment_status: 'pending',
+            status_detail: 'Owner review: payment method paused',
+            review_reason: 'owner_pause',
+          },
+        ]);
+        await client.query(
+          `insert into app.telegram_deposit_outcome_deliveries(
+            bank_candidate_id,notification_stage,private_chat_id,
+            reference_masked,outcome_code,status,lease_token,
+            telegram_message_id,sent_at)
+            select $1::uuid,'final',telegram_identity.private_chat_id,
+              '***BCDE','not_verified','sent',gen_random_uuid(),1,
+              clock_timestamp()
+            from app.telegram_identities telegram_identity
+            where telegram_identity.customer_identity_id=$2::uuid`,
+          [fixture.candidateId, fixture.actor.identityId],
+        );
+        const legacyPending = await client.query<{
+          payment_status: string;
+          review_reason: string;
+        }>(
+          `select payment_status,review_reason
+          from app.list_owner_cbe_bank_submitted_payments($1::uuid,'pending',50,0)
+          where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), fixture.candidateId],
+        );
+        expect(legacyPending.rows).toEqual([
+          {
+            payment_status: 'pending',
+            review_reason: 'owner_pause',
+          },
+        ]);
+        const rejected = await client.query<{ candidate_id: string }>(
+          `select candidate_id
+           from app.list_owner_cbe_bank_submitted_payments($1::uuid,'rejected',50,0)
+           where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), fixture.candidateId],
+        );
+        expect(rejected.rows).toHaveLength(0);
+        const decision = await client.query<{ result: { status: string } }>(
+          `select app.resolve_owner_cbe_bank_unavailable_payment(
+            $1::uuid,$2::uuid,$3::uuid,'approve',3100,$4::uuid,true,true) as result`,
+          [
+            getOwnerAuthUserId(),
+            fixture.candidateId,
+            randomUUID(),
+            fixture.bankReceiver.receiver_revision_id,
+          ],
+        );
+        expect(decision.rows[0]?.result.status).toBe('approve');
+        const correction = await client.query<{ stage: string; claims: string; jobs: string }>(
+          `select delivery.notification_stage as stage,
+            (select count(*)::text from app.cbe_bank_settlement_lineages
+              where candidate_id=$1::uuid) as claims,
+            (select count(*)::text from app.deposit_jobs job
+              join app.cbe_bank_settlement_lineages lineage
+                on lineage.execution_job_id=job.id
+              where lineage.candidate_id=$1::uuid) as jobs
+           from app.telegram_deposit_outcome_deliveries delivery
+           where delivery.bank_candidate_id=$1::uuid
+             and delivery.notification_stage='manual_correction'`,
+          [fixture.candidateId],
+        );
+        expect(correction.rows).toEqual([
+          {
+            stage: 'manual_correction',
+            claims: '0',
+            jobs: '0',
+          },
+        ]);
+        const approved = await client.query<{ payment_status: string }>(
+          `select payment_status
+           from app.list_owner_cbe_bank_submitted_payments($1::uuid,'approved',50,0)
+           where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), fixture.candidateId],
+        );
+        expect(approved.rows).toEqual([{ payment_status: 'approved' }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
 
     async function completeBankRead(
       client: Client,

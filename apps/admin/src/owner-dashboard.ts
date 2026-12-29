@@ -5112,7 +5112,7 @@ function renderDepositAvailability(value, methods, catalog) {
   depositAvailabilityStatus.className = value.enabled && unavailable.length === 0
     ? 'status-ok' : 'request-meta';
   depositAvailabilityStatus.textContent = !value.enabled
-    ? 'Off — new deposits are paused. Unfinished payments are held for Owner review.'
+    ? 'Off — new deposits are paused. Unfinished payments are held for Owner review. Individually Off methods stay Off when deposits resume.'
     : unavailable.length === 0
       ? 'On — ' + methods.map((method) =>
           catalog?.methods.find((entry) => entry.code === method.providerCode)?.displayName ||
@@ -5121,7 +5121,7 @@ function renderDepositAvailability(value, methods, catalog) {
           ' accept new deposits.'
       : 'On — ' + (methods.length - unavailable.length) + ' of ' + methods.length +
         ' methods accept new deposits. Check the method cards below.';
-  depositAvailabilityToggle.textContent = value.enabled ? 'Pause all deposits' : 'Turn on deposits';
+  depositAvailabilityToggle.textContent = value.enabled ? 'Pause all deposits' : 'Resume deposits';
   depositAvailabilityToggle.disabled = false;
 }
 
@@ -5231,7 +5231,8 @@ async function setDepositAvailability() {
   const requestId = crypto.randomUUID();
   depositAvailabilityToggle.disabled = true;
   depositAvailabilityStatus.textContent = enabled
-    ? 'Checking both methods and resuming deposits…' : 'Pausing new deposits…';
+    ? 'Checking methods and resuming deposits; individually Off methods stay Off…'
+    : 'Pausing new deposits…';
   try {
     const response = await ownerRequest('/v1/owner/deposit-availability', {
       method: 'POST',
@@ -5247,7 +5248,7 @@ async function setDepositAvailability() {
     if (!response.ok) {
       await loadPaymentMethods();
       depositAvailabilityStatus.textContent = response.status === 409
-        ? 'Could not resume: a method is not ready. Check the details below.'
+        ? 'Could not resume: an enabled method is not ready. Check the details below.'
         : 'The change could not be confirmed. Refresh and try again.';
       return;
     }

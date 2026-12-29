@@ -25,6 +25,16 @@ const passingRow = {
 } as const;
 
 describe('Player-ID action catalog preflight', () => {
+  it('accepts only the old or new bounded runtime connection limit during rollout', () => {
+    for (const sql of [
+      PLAYER_ACTION_CATALOG_PREFLIGHT_SQL,
+      PLAYER_ACTION_ALL_CANDIDATES_CATALOG_PREFLIGHT_SQL,
+    ]) {
+      expect(sql).toContain('role.rolconnlimit in (2, 4)');
+      expect(sql).not.toContain('role.rolconnlimit = 2');
+    }
+  });
+
   it('accepts either Owner-switch grant state but requires its hardened function', () => {
     const signature = 'app.telegram_payment_method_owner_enabled(text)';
     for (const sql of [

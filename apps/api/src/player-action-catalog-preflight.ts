@@ -173,7 +173,7 @@ function buildPlayerActionCatalogPreflightSql(
         and role.rolcanlogin and not role.rolinherit and not role.rolsuper
         and not role.rolcreatedb and not role.rolcreaterole
         and not role.rolreplication and not role.rolbypassrls
-        and role.rolconnlimit = 2
+        and role.rolconnlimit in (2, 4)
     ) as runtime_login_is_safe,
     (
       select count(*) = 1 and pg_catalog.bool_and(

@@ -163,7 +163,10 @@ begin
           and role.rolpassword is null and not role.rolinherit
           and not role.rolsuper and not role.rolcreatedb
           and not role.rolcreaterole and not role.rolreplication
-          and not role.rolbypassrls and role.rolconnlimit = expected.connection_limit)
+          and not role.rolbypassrls and (
+            role.rolconnlimit = expected.connection_limit
+            or (expected.runtime_name = 'fetanagent_player_actions_runtime'
+              and role.rolconnlimit = 4)))
       or (select count(*) from pg_catalog.pg_auth_members membership
         join pg_catalog.pg_roles member_role on member_role.oid = membership.member
         where member_role.rolname = expected.runtime_name) <> 1

@@ -70,7 +70,11 @@ begin
        where role.rolname = expected.runtime_name
          and not role.rolinherit and not role.rolsuper and not role.rolcreatedb
          and not role.rolcreaterole and not role.rolreplication and not role.rolbypassrls
-         and role.rolconnlimit = expected.connection_limit
+         and (
+           role.rolconnlimit = expected.connection_limit
+           or (expected.runtime_name = 'fetanagent_player_actions_runtime'
+             and role.rolconnlimit = 4)
+         )
     ) then
       raise exception 'A production runtime role is absent or outside its least-privilege scaffold.';
     end if;

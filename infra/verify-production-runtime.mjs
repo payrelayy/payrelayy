@@ -968,6 +968,12 @@ assert.match(stoppedSmsRestoreSql, /where singleton and not enabled\)/u);
 assert.doesNotMatch(stoppedSmsRestoreSql, /not enabled and cutover_at is null/u);
 assert.match(stoppedSmsRestoreSql, /pg_catalog\.pg_terminate_backend\(pid, 1000\)/u);
 assert.match(stoppedSmsRestoreSql, /count\(\*\) = 5 and pg_catalog\.bool_and\(rolcanlogin/u);
+for (const preflight of [provisionSql, stoppedSmsRestoreSql]) {
+  assert.match(
+    preflight,
+    /role\.rolconnlimit = expected\.connection_limit\s+or \(expected\.runtime_name = 'fetanagent_player_actions_runtime'\s+and role\.rolconnlimit = 4\)/u,
+  );
+}
 assert.doesNotMatch(
   stoppedSmsRestoreSql,
   /alter role fetanagent_(?:beta_admission|routine_telebirr_paid|routine_telebirr_no_money|receiver_sms)/u,

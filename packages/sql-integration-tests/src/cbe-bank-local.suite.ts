@@ -4156,6 +4156,67 @@ export function registerCbeBankLocalSqlTests(
       expect(after.rows).toEqual([{ ...before.rows[0], runtime_execute: false }]);
     });
 
+    it('restores only the private Owner Off preflight grant after the API handoff', async () => {
+      const client = getClient();
+      const migrationName =
+        '20261229150000_restore_telegram_owner_off_preflight_grant_after_api_handoff.sql';
+      const before = await client.query<{ claims: string; attempts: string }>(
+        `select (select count(*)::text from app.deposit_payment_claims) as claims,
+          (select count(*)::text from app.deposit_execution_attempts) as attempts`,
+      );
+      await client.query(await readFile(join(getMigrationsDirectory(), migrationName), 'utf8'));
+      await client.query('insert into sql_integration.applied_migrations(filename) values($1)', [
+        migrationName,
+      ]);
+
+      const access = await client.query<{
+        group_execute: boolean;
+        runtime_execute: boolean;
+        public_execute: boolean;
+        anon_execute: boolean;
+        authenticated_execute: boolean;
+        service_execute: boolean;
+      }>(`select
+          has_function_privilege('fetanagent_player_actions',routine.oid,'EXECUTE') as group_execute,
+          has_function_privilege('fetanagent_player_actions_runtime',routine.oid,'EXECUTE') as runtime_execute,
+          has_function_privilege('public',routine.oid,'EXECUTE') as public_execute,
+          has_function_privilege('anon',routine.oid,'EXECUTE') as anon_execute,
+          has_function_privilege('authenticated',routine.oid,'EXECUTE') as authenticated_execute,
+          has_function_privilege('service_role',routine.oid,'EXECUTE') as service_execute
+        from pg_proc routine
+        where routine.oid = 'app.telegram_payment_method_owner_enabled(text)'::regprocedure`);
+      expect(access.rows).toEqual([
+        {
+          group_execute: true,
+          runtime_execute: true,
+          public_execute: false,
+          anon_execute: false,
+          authenticated_execute: false,
+          service_execute: false,
+        },
+      ]);
+
+      await client.query('begin');
+      try {
+        await client.query('set session authorization fetanagent_player_actions_runtime');
+        for (const providerCode of ['telebirr', 'cbe_birr', 'cbe_bank']) {
+          const result = await client.query<{ enabled: boolean }>(
+            'select app.telegram_payment_method_owner_enabled($1::text) as enabled',
+            [providerCode],
+          );
+          expect(typeof result.rows[0]?.enabled).toBe('boolean');
+        }
+      } finally {
+        await client.query('reset session authorization').catch(() => undefined);
+        await client.query('rollback');
+      }
+      const after = await client.query<{ claims: string; attempts: string }>(
+        `select (select count(*)::text from app.deposit_payment_claims) as claims,
+          (select count(*)::text from app.deposit_execution_attempts) as attempts`,
+      );
+      expect(after.rows).toEqual(before.rows);
+    });
+
     it('does not record a CBE v2 unavailable-source session after Owner turns Bank Off', async () => {
       const client = getClient();
       await client.query('begin');

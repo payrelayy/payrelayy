@@ -726,18 +726,17 @@ export function registerTelegramDepositReviewNoticeSqlTests(
             device_enrollment_id,assignment_signer_id,receiver_profile_digest,
             expected_receiver_name_digest,
             issuance_mode,issued_at,expires_at)
-          values ($1::uuid,$2::uuid,$3::uuid,$4::integer,$5::text,$6::timestamptz,
-            $7::text,$8::text,$9::text,$10::text,$11::uuid,$12::uuid,
-            $13::text,$14::text,'paid',clock_timestamp()-interval '1 minute',
-            clock_timestamp()+interval '4 minutes')
+          select $1::uuid,candidate.id,candidate.receiver_account_id,
+            candidate.receiver_account_version,candidate.candidate_reference_fingerprint,
+            candidate.submitted_at,$3::text,$4::text,$5::text,$6::text,
+            $7::uuid,$8::uuid,$9::text,$10::text,'paid',
+            clock_timestamp()-interval '1 minute',clock_timestamp()+interval '4 minutes'
+          from app.routine_telebirr_untrusted_proof_requests candidate
+          where candidate.id=$2::uuid
           returning challenge_id`,
           [
             challengeId,
             candidateId,
-            receiver.id,
-            receiver.version,
-            fingerprint,
-            candidate.rows[0]!.submitted_at,
             trust.deviceId,
             trust.deviceKeyId,
             trust.deviceKeyDigest,

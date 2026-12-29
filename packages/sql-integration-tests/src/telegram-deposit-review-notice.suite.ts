@@ -140,6 +140,123 @@ export function registerTelegramDepositReviewNoticeSqlTests(
         'insert into sql_integration.applied_migrations(filename) values($1)',
         [migrationName],
       );
+      const hotfixName = '20261229223000_bound_telegram_review_notice_scan.sql';
+      await getClient().query(
+        await readFile(join(getMigrationsDirectory(), hotfixName), 'utf8'),
+      );
+      await getClient().query(
+        'insert into sql_integration.applied_migrations(filename) values($1)',
+        [hotfixName],
+      );
+    });
+
+    it('keeps the private scan gate and Bank predicate inaccessible to public roles', async () => {
+      const grants = await getClient().query<{
+        role_name: string;
+        scan_execute: boolean;
+        bank_execute: boolean;
+        scan_read: boolean;
+      }>(`
+        select role_name,
+          pg_catalog.has_function_privilege(role_name,
+            'app.claim_telegram_deposit_review_notice_scan(timestamptz)',
+            'EXECUTE') as scan_execute,
+          pg_catalog.has_function_privilege(role_name,
+            'app.telegram_cbe_bank_verified_hold_notice_eligible(uuid)',
+            'EXECUTE') as bank_execute,
+          pg_catalog.has_table_privilege(role_name,
+            'app.telegram_deposit_review_notice_scan_state',
+            'SELECT') as scan_read
+        from (values ('public'),('anon'),('authenticated'),('service_role'))
+          as roles(role_name)
+        order by role_name
+      `);
+      expect(grants.rows).toEqual([
+        { role_name: 'anon', scan_execute: false, bank_execute: false, scan_read: false },
+        { role_name: 'authenticated', scan_execute: false, bank_execute: false, scan_read: false },
+        { role_name: 'public', scan_execute: false, bank_execute: false, scan_read: false },
+        { role_name: 'service_role', scan_execute: false, bank_execute: false, scan_read: false },
+      ]);
+    });
+
+    it('scans for new review notices within ten seconds without creating a false Bank final', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const candidateId = await verifiedStaleBankHold(
+          client,
+          getOwnerAdminId(),
+          getOwnerAuthUserId(),
+        );
+        await client.query(`update app.telegram_deposit_review_notice_scan_state
+          set next_scan_at=clock_timestamp()+interval '10 seconds' where singleton`);
+        await client.query('select * from app.claim_telegram_deposit_outcome_notification()');
+        const before = await client.query<{ total: string }>(
+          `select count(*)::text as total from app.telegram_deposit_outcome_deliveries
+           where bank_candidate_id=$1::uuid`,
+          [candidateId],
+        );
+        expect(before.rows).toEqual([{ total: '0' }]);
+        await client.query(`update app.telegram_deposit_review_notice_scan_state
+          set next_scan_at=clock_timestamp()-interval '1 second' where singleton`);
+        await client.query('select * from app.claim_telegram_deposit_outcome_notification()');
+        const after = await client.query<{ notification_stage: string; outcome_code: string }>(
+          `select notification_stage,outcome_code
+           from app.telegram_deposit_outcome_deliveries
+           where bank_candidate_id=$1::uuid`,
+          [candidateId],
+        );
+        expect(after.rows).toEqual([
+          { notification_stage: 'review_notice', outcome_code: 'review_needed' },
+        ]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('keeps the indexed Bank predicate and Owner list aligned with verified review eligibility', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const verifiedId = await verifiedStaleBankHold(
+          client,
+          getOwnerAdminId(),
+          getOwnerAuthUserId(),
+        );
+        const comparison = await client.query<{ indexed: boolean; original: boolean }>(
+          `select app.telegram_cbe_bank_verified_hold_notice_eligible($1::uuid) as indexed,
+            exists (select 1 from app.telegram_deposit_review_notice_eligible() eligible
+              where eligible.bank_candidate_id=$1::uuid) as original`,
+          [verifiedId],
+        );
+        expect(comparison.rows).toEqual([{ indexed: true, original: true }]);
+        const listed = await client.query<{ payment_status: string; status_detail: string }>(
+          `select payment_status,status_detail
+           from app.list_owner_cbe_bank_submitted_payments($1::uuid,'pending',50,0)
+           where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), verifiedId],
+        );
+        expect(listed.rows).toEqual([
+          { payment_status: 'pending', status_detail: 'Owner review: verified payment' },
+        ]);
+        const unverifiedId = await verifiedStaleBankHold(
+          client,
+          getOwnerAdminId(),
+          getOwnerAuthUserId(),
+          'source_unavailable',
+          2,
+          false,
+        );
+        const unverified = await client.query<{ indexed: boolean; original: boolean }>(
+          `select app.telegram_cbe_bank_verified_hold_notice_eligible($1::uuid) as indexed,
+            exists (select 1 from app.telegram_deposit_review_notice_eligible() eligible
+              where eligible.bank_candidate_id=$1::uuid) as original`,
+          [unverifiedId],
+        );
+        expect(unverified.rows).toEqual([{ indexed: false, original: false }]);
+      } finally {
+        await client.query('rollback');
+      }
     });
 
     it('keeps a verified 71-minute CBE Bank payment open and emits one review notice, not a false final', async () => {
@@ -730,7 +847,7 @@ export function registerTelegramDepositReviewNoticeSqlTests(
             candidate.receiver_account_version,candidate.candidate_reference_fingerprint,
             candidate.submitted_at,$3::text,$4::text,$5::text,$6::text,
             $7::uuid,$8::uuid,$9::text,$10::text,'paid',
-            clock_timestamp()-interval '1 minute',clock_timestamp()+interval '4 minutes'
+            clock_timestamp()-interval '1 minute',clock_timestamp()+interval '3 minutes'
           from app.routine_telebirr_untrusted_proof_requests candidate
           where candidate.id=$2::uuid
           returning challenge_id`,

@@ -22,6 +22,7 @@ import { registerDepositExecutionCommandSqlTests } from './deposit-execution-com
 import { registerRoutineTelebirrProcessingPolicySqlTests } from './routine-telebirr-processing-policy.suite.js';
 import { registerRoutineTelebirrPaidIntentSnapshotSqlTests } from './routine-telebirr-paid-intent-snapshot.suite.js';
 import { registerTelegramDepositOutcomeNotificationsSqlTests } from './telegram-deposit-outcome-notifications.suite.js';
+import { registerTelegramDepositReviewNoticeSqlTests } from './telegram-deposit-review-notice.suite.js';
 import {
   activeCertificate,
   registerRoutineTelebirrExecutionBrokerSqlTests,
@@ -386,6 +387,8 @@ const pauseTelegramOwnerOffPreflightGrantMigrationName =
   '20261229140000_pause_telegram_owner_off_preflight_grant_for_api_handoff.sql';
 const restoreTelegramOwnerOffPreflightGrantMigrationName =
   '20261229150000_restore_telegram_owner_off_preflight_grant_after_api_handoff.sql';
+const telegramDepositReviewNoticeMigrationName =
+  '20261229220000_telegram_deposit_review_notices.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -920,6 +923,7 @@ describe('disposable SQL migration baseline', () => {
         name !== keepPausedCbeBankPaymentsPendingMigrationName &&
         name !== pauseTelegramOwnerOffPreflightGrantMigrationName &&
         name !== restoreTelegramOwnerOffPreflightGrantMigrationName &&
+        name !== telegramDepositReviewNoticeMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11696,7 +11700,8 @@ describe('production deposit policy cutovers', () => {
         name !== preserveMethodOffOnGlobalResumeMigrationName &&
         name !== keepPausedCbeBankPaymentsPendingMigrationName &&
         name !== pauseTelegramOwnerOffPreflightGrantMigrationName &&
-        name !== restoreTelegramOwnerOffPreflightGrantMigrationName,
+        name !== restoreTelegramOwnerOffPreflightGrantMigrationName &&
+        name !== telegramDepositReviewNoticeMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',
@@ -12257,6 +12262,12 @@ describe('production deposit policy cutovers', () => {
     () => ownerAuthUserId,
   );
   registerCbeBankLocalSqlTests(
+    () => postCutoverClient,
+    () => postCutoverOwnerAdminId,
+    () => ownerAuthUserId,
+    () => environment.migrationsDirectory,
+  );
+  registerTelegramDepositReviewNoticeSqlTests(
     () => postCutoverClient,
     () => postCutoverOwnerAdminId,
     () => ownerAuthUserId,

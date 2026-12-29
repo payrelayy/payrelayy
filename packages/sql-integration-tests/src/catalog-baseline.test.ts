@@ -384,6 +384,8 @@ const keepPausedCbeBankPaymentsPendingMigrationName =
   '20261229132000_keep_paused_cbe_bank_payments_pending.sql';
 const pauseTelegramOwnerOffPreflightGrantMigrationName =
   '20261229140000_pause_telegram_owner_off_preflight_grant_for_api_handoff.sql';
+const restoreTelegramOwnerOffPreflightGrantMigrationName =
+  '20261229150000_restore_telegram_owner_off_preflight_grant_after_api_handoff.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -917,6 +919,7 @@ describe('disposable SQL migration baseline', () => {
         name !== preserveMethodOffOnGlobalResumeMigrationName &&
         name !== keepPausedCbeBankPaymentsPendingMigrationName &&
         name !== pauseTelegramOwnerOffPreflightGrantMigrationName &&
+        name !== restoreTelegramOwnerOffPreflightGrantMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11692,7 +11695,8 @@ describe('production deposit policy cutovers', () => {
         name !== telegramPaymentOwnerOffPreflightMigrationName &&
         name !== preserveMethodOffOnGlobalResumeMigrationName &&
         name !== keepPausedCbeBankPaymentsPendingMigrationName &&
-        name !== pauseTelegramOwnerOffPreflightGrantMigrationName,
+        name !== pauseTelegramOwnerOffPreflightGrantMigrationName &&
+        name !== restoreTelegramOwnerOffPreflightGrantMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

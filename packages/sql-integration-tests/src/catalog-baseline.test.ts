@@ -29,6 +29,7 @@ import {
 } from './routine-telebirr-execution-broker.suite.js';
 import { registerRoutineModalConfirmationSqlTests } from './routine-modal-confirmation.suite.js';
 import { registerRoutineTelebirrUntrustedProofSqlTests } from './routine-telebirr-untrusted-proof.suite.js';
+import { registerRoutineTelebirrProofRetentionSqlTests } from './routine-telebirr-proof-retention.suite.js';
 import { registerRoutineTelebirrRotatedInstructionReviewSqlTests } from './routine-telebirr-rotated-instruction-review.suite.js';
 import { registerRoutineTelebirrNoMoneyRuntimeSqlTests } from './routine-telebirr-no-money-runtime.suite.js';
 import { registerRoutineTelebirrPaidPollRuntimeSqlTests } from './routine-telebirr-paid-poll-runtime.suite.js';
@@ -393,6 +394,8 @@ const boundTelegramReviewNoticeScanMigrationName =
   '20261229223000_bound_telegram_review_notice_scan.sql';
 const playerActionConnectionHeadroomMigrationName =
   '20261229233000_player_action_connection_headroom.sql';
+const keepAuditedTelebirrProofsDuringRetentionMigrationName =
+  '20261229234500_keep_audited_telebirr_proofs_during_retention.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -930,6 +933,7 @@ describe('disposable SQL migration baseline', () => {
         name !== telegramDepositReviewNoticeMigrationName &&
         name !== boundTelegramReviewNoticeScanMigrationName &&
         name !== playerActionConnectionHeadroomMigrationName &&
+        name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11722,7 +11726,8 @@ describe('production deposit policy cutovers', () => {
         name !== pauseTelegramOwnerOffPreflightGrantMigrationName &&
         name !== restoreTelegramOwnerOffPreflightGrantMigrationName &&
         name !== telegramDepositReviewNoticeMigrationName &&
-        name !== boundTelegramReviewNoticeScanMigrationName,
+        name !== boundTelegramReviewNoticeScanMigrationName &&
+        name !== keepAuditedTelebirrProofsDuringRetentionMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',
@@ -12292,6 +12297,11 @@ describe('production deposit policy cutovers', () => {
     () => postCutoverClient,
     () => postCutoverOwnerAdminId,
     () => ownerAuthUserId,
+    () => environment.migrationsDirectory,
+  );
+  registerRoutineTelebirrProofRetentionSqlTests(
+    () => postCutoverClient,
+    () => postCutoverOwnerAdminId,
     () => environment.migrationsDirectory,
   );
 });

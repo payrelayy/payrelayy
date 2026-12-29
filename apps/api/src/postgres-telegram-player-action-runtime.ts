@@ -324,9 +324,22 @@ async function ownerPaymentMethodEnabled(
   database: TelegramPlayerActionDatabase,
   providerCode: 'telebirr' | 'cbe_birr' | 'cbe_bank',
 ): Promise<boolean> {
-  const row = oneRow(
-    (await database.query(OWNER_PAYMENT_METHOD_PREFLIGHT_SQL, [providerCode])).rows,
-  );
+  let rows: readonly unknown[];
+  try {
+    rows = (await database.query(OWNER_PAYMENT_METHOD_PREFLIGHT_SQL, [providerCode])).rows;
+  } catch (error) {
+    // The private function's grant is intentionally absent while the old API
+    // drains during a release. No new proof may enter in that interval.
+    if (
+      isRecord(error) &&
+      error.code === '42501' &&
+      typeof error.message === 'string' &&
+      error.message.includes('permission denied for function telegram_payment_method_owner_enabled')
+    )
+      return false;
+    throw error;
+  }
+  const row = oneRow(rows);
   if (Object.keys(row).length !== 1 || typeof row.owner_enabled !== 'boolean')
     throw new TelegramPlayerActionRuntimeUnavailableError();
   return row.owner_enabled;
@@ -2432,8 +2445,9 @@ export function createPostgresTelegramPlayerActionRuntime(
         );
         if (!catalogReady) return false;
         if (config.financialActionsMode === 'live') {
-          // Fail readiness if the compatible Owner-switch preflight migration
-          // has not landed. An intentional Owner Off result is still healthy.
+          // The catalog requires the hardened function to exist. Its grant may
+          // be absent during the predecessor handoff; proof intake then fails
+          // closed while readiness stays available for the release.
           await ownerPaymentMethodEnabled(pool, 'telebirr');
         }
         return true;

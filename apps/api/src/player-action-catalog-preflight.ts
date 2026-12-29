@@ -1,5 +1,9 @@
 const GROUP_ROLE = 'fetanagent_player_actions';
 const RUNTIME_ROLE = 'fetanagent_player_actions_runtime';
+// During the release handoff the predecessor needs this private grant revoked
+// to preserve its exact catalog surface. The successor accepts either grant
+// state, but still requires the migrated, hardened function to exist.
+const OWNER_PAYMENT_METHOD_FUNCTION = 'app.telegram_payment_method_owner_enabled(text)';
 
 const ALLOWED_FUNCTIONS = [
   'app.reserve_telegram_private_action_nonce(text,timestamptz)',
@@ -96,6 +100,7 @@ function buildPlayerActionCatalogPreflightSql(
 ): string {
   const allowedFunctions = [
     ...ALLOWED_FUNCTIONS,
+    OWNER_PAYMENT_METHOD_FUNCTION,
     ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
     ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
     ...(routineCandidateEnabled ? [ROUTINE_CANDIDATE_FUNCTION] : []),
@@ -114,6 +119,7 @@ function buildPlayerActionCatalogPreflightSql(
       : []),
   ];
   const optionalFunctions = [
+    OWNER_PAYMENT_METHOD_FUNCTION,
     ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
     ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
     ...(cbeBankCandidateEnabled
@@ -322,6 +328,7 @@ function buildPlayerActionCatalogPreflightSql(
               'app.request_telegram_referral_payout(uuid,text)',
               'app.claim_telegram_referral_notification()',
               'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
+              OWNER_PAYMENT_METHOD_FUNCTION,
               ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
               ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
               ...(cbeBankCandidateEnabled
@@ -346,7 +353,8 @@ function buildPlayerActionCatalogPreflightSql(
       from pg_catalog.pg_proc as routine
       join pg_catalog.pg_roles as owner on owner.oid = routine.proowner
       where routine.oid in (${allowedFunctionSql})
-    ) as allowed_functions_hardened,
+    ) and pg_catalog.to_regprocedure('${OWNER_PAYMENT_METHOD_FUNCTION}') is not null
+      as allowed_functions_hardened,
     not exists (
       select 1
       from pg_catalog.pg_proc as routine

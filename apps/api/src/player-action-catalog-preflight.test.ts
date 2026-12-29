@@ -25,6 +25,22 @@ const passingRow = {
 } as const;
 
 describe('Player-ID action catalog preflight', () => {
+  it('accepts either Owner-switch grant state but requires its hardened function', () => {
+    const signature = 'app.telegram_payment_method_owner_enabled(text)';
+    for (const sql of [
+      PLAYER_ACTION_CATALOG_PREFLIGHT_SQL,
+      PLAYER_ACTION_ALL_CANDIDATES_CATALOG_PREFLIGHT_SQL,
+    ]) {
+      expect(sql).toContain(
+        `has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE')`,
+      );
+      expect(sql).toContain(`(pg_catalog.to_regprocedure('${signature}') is not null)::integer`);
+      expect(sql).toContain(`pg_catalog.to_regprocedure('${signature}') is not null`);
+      expect(sql).toContain(`routine.oid not in (`);
+      expect(sql).toContain(`pg_catalog.to_regprocedure('${signature}')`);
+      expect(sql).toContain("then array['search_path=pg_catalog, pg_temp']::text[]");
+    }
+  });
   it('accepts staged CBE Bank receipt and retry intakes before and after their private grants', async () => {
     const queries: string[] = [];
     await expect(

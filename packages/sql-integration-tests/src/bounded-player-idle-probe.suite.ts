@@ -3,9 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Client } from 'pg';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { activeCertificate } from './routine-telebirr-execution-broker.suite.js';
+import {
+  COMPANION_DEVICE_BRIDGE_CATALOG_PREFLIGHT_SQL,
+} from '../../../apps/companion-device-bridge/src/catalog-preflight.js';
 
 const sha = (value: string): string => `sha256:${createHash('sha256').update(value).digest('hex')}`;
 const encodeBoundedPlayerPollRequestId = (issuedAt: string, entropy: Buffer): string =>
@@ -18,12 +21,94 @@ export function registerBoundedPlayerIdleProbeSqlTests(
   createSecondClient: () => Client,
 ): void {
   describe('review-draft bounded Player idle probe SQL', () => {
-    beforeAll(async () => {
+    const probeSignature =
+      'app.probe_telegram_player_validation_idle_v2(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,text)';
+    const runtimeRole = 'fetanagent_companion_device_bridge_runtime';
+    const capabilityGroup = 'fetanagent_companion_device_bridge';
+    const readPreflightAsRuntime = async (client: Client): Promise<Record<string, boolean>> => {
+      await client.query(`set session authorization ${runtimeRole}`);
+      try {
+        const result = await client.query<Record<string, boolean>>(
+          COMPANION_DEVICE_BRIDGE_CATALOG_PREFLIGHT_SQL,
+        );
+        expect(result.rows).toHaveLength(1);
+        return result.rows[0]!;
+      } finally {
+        await client.query('reset session authorization');
+      }
+    };
+
+    it('rejects an unexpected reachable Security Definer while optional v2 is absent', async () => {
+      const client = getClient();
+      expect(
+        (await client.query('select pg_catalog.to_regprocedure($1) is null as absent', [
+          probeSignature,
+        ])).rows,
+      ).toEqual([{ absent: true }]);
+      await client.query('begin');
+      try {
+        await client.query(`create function app.unexpected_companion_preflight_v2_test()
+          returns integer language sql security definer set search_path = pg_catalog as $$ select 1 $$`);
+        await client.query(`revoke all on function app.unexpected_companion_preflight_v2_test() from public`);
+        await client.query(`grant execute on function app.unexpected_companion_preflight_v2_test()
+          to ${capabilityGroup}`);
+        const checks = await readPreflightAsRuntime(client);
+        expect(checks.exact_reachable_function_surface_allowed).toBe(false);
+        expect(checks.no_reachable_unallowlisted_security_definer).toBe(false);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('admits both exact catalog states while v2 is ungranted and then granted', async () => {
+      const client = getClient();
+      const baseline = await readPreflightAsRuntime(client);
+      expect(baseline.exact_reachable_function_surface_allowed).toBe(true);
+      expect(baseline.no_reachable_unallowlisted_security_definer).toBe(true);
       const sql = await readFile(
         join(getRepositoryRoot(), 'infra/sql/draft-player-validation-idle-probe-v2.sql'),
         'utf8',
       );
-      await getClient().query(sql);
+      await client.query(sql);
+      expect(
+        (await client.query('select pg_catalog.to_regprocedure($1) is not null as present', [
+          probeSignature,
+        ])).rows,
+      ).toEqual([{ present: true }]);
+      expect((await client.query(
+        `select routine.pronargs = 10
+           and routine.pronargdefaults = 0
+           and routine.proretset
+           and routine.prorettype = 'pg_catalog.record'::regtype::oid
+           and pg_catalog.lower(pg_catalog.pg_get_function_result(routine.oid)) =
+             'table(probe_state text)' as pinned_contract
+         from pg_catalog.pg_proc routine
+         where routine.oid = pg_catalog.to_regprocedure($1)`,
+        [probeSignature],
+      )).rows).toEqual([{ pinned_contract: true }]);
+
+      const ungranted = await readPreflightAsRuntime(client);
+      expect(ungranted.exact_reachable_function_surface_allowed).toBe(true);
+      expect(ungranted.no_reachable_unallowlisted_security_definer).toBe(true);
+      expect(ungranted.allowed_functions_hardened).toBe(true);
+      expect(ungranted.allowed_functions_execution_private).toBe(true);
+      expect(ungranted.allowed_function_contracts_exact).toBe(
+        baseline.allowed_function_contracts_exact,
+      );
+      await client.query('begin');
+      try {
+        await client.query(`grant execute on function ${probeSignature} to ${capabilityGroup}`);
+        const granted = await readPreflightAsRuntime(client);
+        expect(granted.exact_reachable_function_surface_allowed).toBe(true);
+        expect(granted.no_reachable_unallowlisted_security_definer).toBe(true);
+        expect(granted.allowed_functions_hardened).toBe(true);
+        expect(granted.allowed_functions_execution_private).toBe(true);
+        expect(granted.allowed_function_contracts_exact).toBe(
+          baseline.allowed_function_contracts_exact,
+        );
+      } finally {
+        await client.query('rollback');
+      }
     });
 
     it('keeps the v2 SQL ungranted and admits only an idle issuance-bound key', async () => {

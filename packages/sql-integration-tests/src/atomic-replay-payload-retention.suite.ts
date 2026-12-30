@@ -36,12 +36,8 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
         'insert into sql_integration.applied_migrations(filename) values($1)',
         [migrationName],
       );
-      // CREATE INDEX CONCURRENTLY must run as separate top-level statements.
-      await getClient().query(
-        `create index concurrently routine_telebirr_replay_retention_age_request_idx
-          on app.routine_telebirr_broker_requests (completed_at, request_id)
-          where operation = 'lease' and result_body = 'null'::jsonb`,
-      );
+      // Player needs a separate index; broker must use its production-existing
+      // certificate-and-age index, so never add a broker shortcut in tests.
       await getClient().query(
         `create index concurrently telegram_player_validation_poll_retention_age_request_idx
           on app.telegram_player_validation_http_replays (received_at, request_id)
@@ -266,6 +262,95 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
       } finally {
         await client.query('rollback');
       }
+    });
+
+    it('keeps the certificate FK and advances equal-time rows across a certificate boundary', async () => {
+      const client = getClient();
+      const indexState = await client.query<{ existing: boolean; shortcut_absent: boolean }>(
+        `select
+          exists (select 1 from pg_index i where i.indexrelid =
+            'app.routine_telebirr_broker_recent_lease'::regclass
+            and i.indisvalid and i.indisready) as existing,
+          to_regclass('app.routine_telebirr_replay_retention_age_request_idx')
+            is null as shortcut_absent`,
+      );
+      expect(indexState.rows).toEqual([{ existing: true, shortcut_absent: true }]);
+      const certificates = await client.query<{ certificate_id: string }>(
+        `select certificate_id::text from app.agent_platform_companion_enrollment_certificates
+          order by certificate_id desc limit 2`,
+      );
+      expect(certificates.rows).toHaveLength(2);
+      const lastCertificate = certificates.rows[0]!.certificate_id;
+      const previousCertificate = certificates.rows[1]!.certificate_id;
+      await client.query('begin');
+      try {
+        await client.query('set local enable_seqscan=off');
+        const plan = await client.query<{ 'QUERY PLAN': string }>(
+          `explain select source.request_id from app.routine_telebirr_broker_requests source
+            where source.certificate_id=$1::uuid and source.operation='lease'
+              and source.result_body='null'::jsonb
+              and source.completed_at < clock_timestamp()-interval '7 days'
+            order by source.completed_at, source.request_id limit 1 for update`,
+          [lastCertificate],
+        );
+        expect(plan.rows.map((row) => row['QUERY PLAN']).join('\n')).toContain(
+          'routine_telebirr_broker_recent_lease',
+        );
+      } finally {
+        await client.query('rollback');
+      }
+      const insertSql = `insert into app.routine_telebirr_broker_requests (
+        request_id, http_replay_identity, http_request_body_digest, command_digest,
+        certificate_id, operation, command_body, result_body, assessed_at, completed_at
+      ) values ($1::uuid,$2,$3,$4,$5::uuid,'lease','{}'::jsonb,'null'::jsonb,$6,$6)`;
+      await expect(
+        client.query(insertSql, [randomUUID(), digest(), digest(), digest(), null, aged()]),
+      ).rejects.toThrow(/null value|not-null/iu);
+      await expect(
+        client.query(insertSql, [randomUUID(), digest(), digest(), digest(), randomUUID(), aged()]),
+      ).rejects.toThrow(/foreign key/iu);
+      const sameTime = new Date('2000-01-01T00:00:00.000Z');
+      const ids = [randomUUID(), randomUUID()].sort();
+      for (const requestId of ids) {
+        await client.query(insertSql, [
+          requestId,
+          digest(),
+          digest(),
+          digest(),
+          lastCertificate,
+          sameTime,
+        ]);
+      }
+      await client.query(
+        `update app.replay_payload_retention_progress
+          set sweep_cutoff=clock_timestamp()-interval '7 days',
+            last_broker_certificate_id=$1::uuid,
+            last_broker_completed_at=clock_timestamp(),
+            last_broker_request_id='ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid
+          where source_name='broker'`,
+        [previousCertificate],
+      );
+      for (const requestId of ids) {
+        const result = await client.query<{ scanned: number; deleted: number }>(
+          'select * from app.prune_routine_telebirr_replay_payload_batch(1)',
+        );
+        expect(result.rows[0]).toMatchObject({ scanned: 1, deleted: 1 });
+        const progress = await client.query<{ certificate_id: string; request_id: string }>(
+          `select last_broker_certificate_id::text as certificate_id,
+            last_broker_request_id::text as request_id
+            from app.replay_payload_retention_progress where source_name='broker'`,
+        );
+        expect(progress.rows).toEqual([{ certificate_id: lastCertificate, request_id: requestId }]);
+      }
+      const reserved = await client.query<{ source_count: number; key_count: number }>(
+        `select
+          (select count(*)::integer from app.routine_telebirr_broker_requests
+            where request_id=any($1::uuid[])) as source_count,
+          (select count(*)::integer from app.routine_telebirr_broker_replay_fingerprints
+            where request_id=any($1::uuid[])) as key_count`,
+        [ids],
+      );
+      expect(reserved.rows).toEqual([{ source_count: 0, key_count: 2 }]);
     });
 
     it('restores source, compact key, and cursor together after a crashed batch transaction', async () => {

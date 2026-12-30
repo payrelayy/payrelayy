@@ -231,22 +231,35 @@ searches at [1,000 results](https://docs.github.com/en/rest/actions/workflow-run
 this code stops at 801 runs in one four-day bucket to leave room for its API budget.
 The current bucket's first page is read again after the final active-run check
 to catch a new run that started and completed during the scan. A scan lasting
-over five minutes or crossing UTC midnight stops. At six proposed dispatches/hour,
-at most 137 bucket page reads plus 10 active-run reads per dispatch make 882
-reads/hour, before other repository usage, below
+over five minutes or crossing UTC midnight stops. A scheduled dispatch carries
+`history_gate=serialized`; the protected prune job repeats the entire outcome
+scan **after entering** the `supabase-production-release` concurrency group and
+immediately before its first database write. It requires its own exact active
+run ID, title, SHA, and first attempt, and refuses another active run. Thus a
+failed or re-run predecessor completed while this run waited cannot be hidden
+by the earlier dispatcher snapshot. A scheduled workflow rerun cannot delete;
+an operator must investigate and use a new reviewed run. Manual one-batch seed
+runs retain `history_gate=none` so the circuit can be reset after investigation;
+their production environment, explicit phrase, capacity guards, and durable
+progress checks still apply. The in-run guarantee depends on every version of
+this prune workflow retaining its original `supabase-production-release`
+concurrency group; remove that group only under a separate safety review.
+
+At two proposed dispatches/hour, the dispatcher and serialized job together
+make at most 568 GitHub history/active reads/hour, before other repository
+usage, below
 the usual [1,000/hour `GITHUB_TOKEN` limit](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
-Rate limits, a burst above 200 daily runs, and a read-to-dispatch race still
-stop or constrain activation; the production-release concurrency group
-serializes actual prune execution. The manual workflow independently checks
+Rate limits and a burst above 200 daily runs still stop or constrain
+activation. The manual workflow independently checks
 the protected before/after source counters against every confirmed batch and
 fails if another operator, stale read, or unreported deletion changes them.
 An empty eligible sweep is valid only when its durable sweep count advances.
 
-The module has proposed source routing for minutes 7/27/47 (broker) and
-17/37/57 (Player), but **no workflow invokes it**. The checked-in policy
+The module has proposed source routing for minute 7 (broker) and minute 37
+(Player) of each hour, but **no workflow invokes it**. The checked-in policy
 allows one 250-row batch per proposed dispatch. Even if a future schedule
-used all of those times, the theoretical maximum would be only 36,000
-selected rows/day, far below the earlier ~158,000 new replay rows/day sample
+used both slots, the theoretical maximum would be only 12,000 selected
+rows/day combined, far below the earlier ~158,000 new replay rows/day sample
 if all new rows become eligible. This is a reviewable starting bound, **not**
 a seven-day deletion service. A later activation PR must add a separate
 workflow, preserve the manual production-release concurrency group for actual
@@ -264,7 +277,14 @@ successful 10-batch pilots on December 30 each removed 2,500 eligible rows
 in about 70 seconds end to end; cluster WAL growth observed around the runs
 was about 16–17 MiB each, including unrelated writes. They do not establish
 steady-state latency, autovacuum capacity, seven-day retention, or physical
-page reuse. At the following read-only check, the broker and Player source
+page reuse. A later 50-batch broker pilot stopped at the 32 MiB cluster-wide
+WAL limit after durable broker progress advanced by 10,750 rows; do not
+schedule 50-batch runs. A separate 25-batch Player pilot completed with
+durable progress advancing by 6,250 rows. Neither run proves that 25 batches
+per source is sustainable under repeated live load. The failed broker run
+must be investigated and followed by fresh successful manual source seeds
+before any future schedule can pass its circuit breaker.
+At the following read-only check, the broker and Player source
 tables still occupied about 6.48 and 3.28 GB. Their estimated dead rows were
 about 5,500 and 5,100, and their last autovacuums were on December 29. Review
 autovacuum behavior separately before sustained deletion; do not tune it from
@@ -275,8 +295,8 @@ the 800-run cap and the GitHub API budget is healthy, then recheck backup/restor
 filesystem free space, database size, replica lag, WAL, locks, and broader
 deposit and credit latency. Seed the circuit breaker with a fresh, guarded
 successful one-batch manual prune for **each** source using the typed workflow.
-Then use at most one 250-row batch per proposed slot for one hour: three
-broker and three Player runs, at most 1,500 selected rows total. Keep the
+Then use at most one 250-row batch per proposed slot for one hour: one
+broker and one Player run, at most 500 selected rows total. Keep the
 6 GiB preflight and 5 GiB in-run disk reserves, 14 GiB database checkpoint,
 32 MiB WAL per run, and unchanged financial switches. Stop after the first
 failed, cancelled, or missing run, no durable progress despite an eligible
@@ -285,14 +305,23 @@ shrinking free space, or degraded deposit or credit latency. Compare the
 protected before/after snapshots and inspect every downstream prune outcome;
 the dispatch job's success alone proves nothing about deletion.
 
-At ten batches in all six hourly slots, the theoretical maximum is 360,000
-selected rows/day, or 180,000 per source. This exceeds the earlier combined
-140,000–158,000 daily arrivals only if slots run, batches remain eligible,
-and the measured source-specific rates stay below that capacity. It would
-also imply roughly 2.3 GiB cluster WAL/day at the two pilot rates. Do not
-adopt that cadence from one hour of data. Compare multiple
+At the dormant scheduler maximum of 25 batches in both hourly slots, the theoretical
+maximum is 300,000 selected rows/day, or 150,000 per source. This is a
+**temporary catch-up ceiling**, not a recommended continuous schedule. It
+would consume substantial GitHub-hosted runner time and WAL even if the
+read-only idle probes reduce new replay writes. Linear extrapolation from the
+70-second/10-batch pilots alone suggests about 140 runner minutes/day for
+the batch work at 25 batches twice/hour, before setup, both GitHub history
+scans, retries, or interruptions; this is a planning estimate, not a measured
+production duration or bill. Compare multiple
 days of source arrivals and durable deletions, filesystem headroom, dead tuples and vacuum,
-replication, and customer latency first. Turn on the daily monitor's
+replication, customer latency, and runner-minute cost first. After a complete
+backlog sweep, propose a separately reviewed lower-frequency steady-state
+schedule sized to measured daily source arrivals and seven-day age, such as
+one bounded run per source per day only if its observed capacity is sufficient.
+The present two-hour freshness gate would need a reviewed change for a daily
+schedule, and a missed or failed run must stop deletion until investigated.
+Turn on the daily monitor's
 `expected_active` no-progress alert only with a separately reviewed rolling
 schedule and source-specific durable progress evidence. Ordinary deletes may
 reuse pages without reducing the physical or billed disk size.

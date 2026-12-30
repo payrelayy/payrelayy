@@ -8,6 +8,7 @@ import {
   recentUtcBuckets,
   requireHealthyRecentPrunes,
   SCHEDULE_SOURCES,
+  verifySerializedPruneHistory,
 } from './schedule-replay-payload-prune.mjs';
 
 const SHA = 'a'.repeat(40);
@@ -24,7 +25,7 @@ const CONTEXT = {
   sha: SHA,
 };
 
-function planFor(cron = '7,27,47 * * * *') {
+function planFor(cron = '7 * * * *') {
   return planScheduledPrune({ policy: POLICY, ...CONTEXT, cron });
 }
 
@@ -57,6 +58,39 @@ function healthyRuns() {
     completedRun({ id: 101, source: 'broker', updatedAt: '2026-12-30T11:40:00Z' }),
     completedRun({ id: 102, source: 'player_validation' }),
   ];
+}
+
+const CURRENT_RUN = {
+  id: 500,
+  attempt: 1,
+  sha: SHA,
+  source: 'broker',
+  maximumBatches: '1',
+};
+
+function activeScheduledRun(overrides = {}) {
+  return {
+    ...completedRun({
+      id: CURRENT_RUN.id,
+      source: CURRENT_RUN.source,
+      createdAt: '2026-12-30T11:55:00Z',
+      updatedAt: '2026-12-30T11:56:00Z',
+    }),
+    status: 'in_progress',
+    conclusion: null,
+    run_attempt: 1,
+    ...overrides,
+  };
+}
+
+function verifyInRun(runs = healthyRuns(), options = {}) {
+  return verifySerializedPruneHistory({
+    token: 'test-token',
+    currentRun: CURRENT_RUN,
+    nowMs: NOW,
+    fetchImpl: mockRunHistory([...runs, activeScheduledRun()]),
+    ...options,
+  });
 }
 
 function mockRunHistory(runs = healthyRuns()) {
@@ -103,6 +137,7 @@ test('each trusted cron selects one source and only bounded manual workflow inpu
         mode: 'prune',
         source,
         maximum_batches: '1',
+        history_gate: 'serialized',
         confirm_operation: 'PRUNE ELIGIBLE PRODUCTION REPLAY PAYLOADS',
       },
     });
@@ -120,7 +155,7 @@ test('enabled policy refuses a different repository, event, ref, sha, cron or ba
   for (const variant of variants) {
     assert.throws(() => planScheduledPrune({ policy: POLICY, ...CONTEXT, ...variant }));
   }
-  for (const maximumBatches of [0, 51, 1.5, '1']) {
+  for (const maximumBatches of [0, 26, 50, 1.5, '1']) {
     assert.throws(() =>
       planScheduledPrune({
         policy: {
@@ -128,10 +163,21 @@ test('enabled policy refuses a different repository, event, ref, sha, cron or ba
           maximum_batches: { broker: maximumBatches, player_validation: 1 },
         },
         ...CONTEXT,
-        cron: '7,27,47 * * * *',
+        cron: '7 * * * *',
       }),
     );
   }
+  assert.equal(
+    planScheduledPrune({
+      policy: {
+        enabled: true,
+        maximum_batches: { broker: 25, player_validation: 25 },
+      },
+      ...CONTEXT,
+      cron: '7 * * * *',
+    }).inputs.maximum_batches,
+    '25',
+  );
 });
 
 test('active or approval-waiting manual prune prevents a second dispatch', async () => {
@@ -159,7 +205,7 @@ test('active or approval-waiting manual prune prevents a second dispatch', async
 test('clean active-run checks dispatch one exact manual prune request', async () => {
   const requests = [];
   const result = await dispatchScheduledPrune({
-    plan: planFor('17,37,57 * * * *'),
+    plan: planFor('37 * * * *'),
     token: 'test-token',
     nowMs: NOW,
     fetchImpl: async (url, options) => {
@@ -172,7 +218,7 @@ test('clean active-run checks dispatch one exact manual prune request', async ()
   const posts = requests.filter((request) => request.options.method === 'POST');
   assert.equal(posts.length, 1);
   assert.ok(posts[0].url.endsWith('/production-replay-payload-prune.yml/dispatches'));
-  assert.deepEqual(JSON.parse(posts[0].options.body), planFor('17,37,57 * * * *'));
+  assert.deepEqual(JSON.parse(posts[0].options.body), planFor('37 * * * *'));
 });
 
 test('GitHub read failure and malformed response fail before dispatch', async () => {
@@ -207,6 +253,19 @@ test('a modified dispatch target or rejected POST cannot be treated as success',
         throw new Error('must not call GitHub');
       },
     }),
+  );
+  await assert.rejects(
+    dispatchScheduledPrune({
+      plan: {
+        ...planFor(),
+        inputs: { ...planFor().inputs, maximum_batches: '50' },
+      },
+      token: 'test-token',
+      fetchImpl: async () => {
+        throw new Error('must not call GitHub');
+      },
+    }),
+    /invalid dispatch plan/u,
   );
   let posts = 0;
   await assert.rejects(
@@ -360,7 +419,7 @@ test('68 UTC days form disjoint four-day buckets and stay under the token budget
   }
   const yearBoundary = recentUtcBuckets(Date.parse('2027-01-01T00:00:00Z'));
   assert.deepEqual(yearBoundary.at(-1), { start: '2026-12-29', end: '2027-01-01' });
-  assert.equal(MAX_SCHEDULED_HISTORY_READS_PER_HOUR, 882);
+  assert.equal(MAX_SCHEDULED_HISTORY_READS_PER_HOUR, 568);
   assert.ok(MAX_SCHEDULED_HISTORY_READS_PER_HOUR < 1000);
 });
 
@@ -426,6 +485,125 @@ test('a full second bucket page is read before dispatch', async () => {
   });
   assert.equal(result, 'dispatched');
   assert.equal(requests.filter((url) => url.includes('page=2')).length, 1);
+});
+
+test('serialized job repeats complete history after entering the release group', async () => {
+  const requests = [];
+  await verifyInRun(healthyRuns(), {
+    fetchImpl: async (url, options) => {
+      requests.push({ url: String(url), method: options.method });
+      return mockRunHistory([...healthyRuns(), activeScheduledRun()])(url, options);
+    },
+  });
+  assert.equal(requests.length, 18);
+  assert.ok(requests.every((request) => request.method === 'GET'));
+});
+
+test('the current job can update while the completed-history page remains stable', async () => {
+  let currentBucketReads = 0;
+  await verifyInRun(healthyRuns(), {
+    fetchImpl: async (url, options) => {
+      const search = new URL(url).searchParams;
+      const self = activeScheduledRun({
+        updated_at:
+          search.get('created') === '2026-12-27..2026-12-30' && ++currentBucketReads === 2
+            ? '2026-12-30T11:59:00Z'
+            : '2026-12-30T11:56:00Z',
+      });
+      return mockRunHistory([...healthyRuns(), self])(url, options);
+    },
+  });
+});
+
+test('a failure after dispatcher approval denies the queued job before its first write', async () => {
+  const dispatch = await dispatchScheduledPrune({
+    plan: planFor(),
+    token: 'test-token',
+    nowMs: NOW,
+    fetchImpl: mockRunHistory(),
+  });
+  assert.equal(dispatch, 'dispatched');
+  await assert.rejects(
+    verifyInRun([
+      ...healthyRuns(),
+      {
+        ...completedRun({
+          id: 501,
+          source: 'broker',
+          conclusion: 'failure',
+          createdAt: '2026-10-31T10:00:00Z',
+          updatedAt: '2026-12-30T11:59:00Z',
+        }),
+        run_attempt: 2,
+      },
+    ]),
+    /latest broker prune did not succeed/u,
+  );
+});
+
+test('serialized job denies another active run, missing self, or a rerun attempt', async () => {
+  await assert.rejects(
+    verifyInRun([...healthyRuns(), activeScheduledRun({ id: 501, status: 'queued' })]),
+    /main-branch prune is still active/u,
+  );
+  await assert.rejects(
+    verifyInRun(healthyRuns(), { fetchImpl: mockRunHistory(healthyRuns()) }),
+    /current serialized prune run was not found/u,
+  );
+  await assert.rejects(
+    verifyInRun(healthyRuns(), { currentRun: { ...CURRENT_RUN, attempt: 2 } }),
+    /invalid serialized prune identity/u,
+  );
+  await assert.rejects(
+    verifyInRun(healthyRuns(), {
+      fetchImpl: mockRunHistory([...healthyRuns(), activeScheduledRun({ run_attempt: 2 })]),
+    }),
+    /current serialized prune run changed/u,
+  );
+});
+
+test('a fast failure in the current bucket or an expired in-run scan denies deletion', async () => {
+  let currentBucketReads = 0;
+  await assert.rejects(
+    verifyInRun(healthyRuns(), {
+      fetchImpl: async (url, options) => {
+        const search = new URL(url).searchParams;
+        if (search.get('created') === '2026-12-27..2026-12-30' && ++currentBucketReads === 2) {
+          return mockRunHistory([
+            ...healthyRuns(),
+            activeScheduledRun(),
+            completedRun({
+              id: 501,
+              source: 'broker',
+              conclusion: 'failure',
+              updatedAt: '2026-12-30T11:59:00Z',
+            }),
+          ])(url, options);
+        }
+        return mockRunHistory([...healthyRuns(), activeScheduledRun()])(url, options);
+      },
+    }),
+    /run history changed/u,
+  );
+  await assert.rejects(
+    verifyInRun(healthyRuns(), { clockImpl: () => NOW + 6 * 60_000 }),
+    /scan crossed its time window/u,
+  );
+  await assert.rejects(
+    verifyInRun(
+      [
+        completedRun({
+          id: 101,
+          source: 'broker',
+          createdAt: '2026-12-30T10:01:00Z',
+          updatedAt: '2026-12-30T10:02:00Z',
+        }),
+        healthyRuns()[1],
+      ],
+      { clockImpl: () => NOW + 3 * 60_000 },
+    ),
+    /created too long ago/u,
+  );
 });
 
 test('bucket search cap, changed page count, and final active check fail closed', async () => {
@@ -659,6 +837,14 @@ test('no scheduled workflow exists, policy is off, and manual safety gates remai
   assert.match(manualWorkflow, /MAX_RUN_WAL_BYTES: '33554432'/u);
   assert.match(manualWorkflow, /MAX_DATABASE_BYTES: '15032385536'/u);
   assert.match(manualWorkflow, /require-production-ci\.mjs/u);
+  assert.match(manualWorkflow, /history_gate:\s*\r?\n\s*description:/u);
+  assert.match(manualWorkflow, /CONFIRMED_HISTORY_GATE: \$\{\{ inputs\.history_gate \}\}/u);
+  assert.match(manualWorkflow, /GH_TOKEN: \$\{\{ github\.token \}\}/u);
+  const serializedGate = manualWorkflow.indexOf(
+    'node infra/operations/schedule-replay-payload-prune.mjs --verify-serialized-prune',
+  );
+  const firstBatch = manualWorkflow.indexOf('for ((batch=1; batch<=CONFIRMED_BATCHES; batch++))');
+  assert.ok(serializedGate > 0 && firstBatch > serializedGate);
   assert.match(
     manualWorkflow,
     /^run-name: Replay \$\{\{ inputs\.mode \}\} \$\{\{ inputs\.source \}\}/mu,

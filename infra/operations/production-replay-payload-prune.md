@@ -278,7 +278,12 @@ in about 70 seconds end to end; cluster WAL growth observed around the runs
 was about 16–17 MiB each, including unrelated writes. They do not establish
 steady-state latency, autovacuum capacity, seven-day retention, or physical
 page reuse. A later 50-batch broker pilot stopped at the 32 MiB cluster-wide
-WAL limit before completing all batches; do not schedule 50-batch runs.
+WAL limit after durable broker progress advanced by 10,750 rows; do not
+schedule 50-batch runs. A separate 25-batch Player pilot completed with
+durable progress advancing by 6,250 rows. Neither run proves that 25 batches
+per source is sustainable under repeated live load. The failed broker run
+must be investigated and followed by fresh successful manual source seeds
+before any future schedule can pass its circuit breaker.
 At the following read-only check, the broker and Player source
 tables still occupied about 6.48 and 3.28 GB. Their estimated dead rows were
 about 5,500 and 5,100, and their last autovacuums were on December 29. Review

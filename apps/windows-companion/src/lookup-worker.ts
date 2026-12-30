@@ -46,6 +46,9 @@ const PLAYER_VALIDATION_RESULT_FILE = 'player-validation.result.secure.json';
 const MAXIMUM_LEDGER_BYTES = 4_096;
 const MAXIMUM_RESPONSE_BYTES = 64 * 1_024;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
+const PLAYER_IDLE_PROBE_TIMEOUT_MS = 2_000;
+const PLAYER_IDLE_PROBE_QUIET_MS = 10_000;
+const PLAYER_IDLE_PROBE_FALLBACK_COOLDOWN_MS = 10_000;
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/u;
 
 export type CompanionLookupWorkerState =
@@ -317,6 +320,7 @@ async function post(
   body: unknown,
   fetchImplementation: typeof fetch,
   signal: AbortSignal,
+  timeoutMs = 15_000,
 ): Promise<Response> {
   try {
     return await fetchImplementation(endpoint, {
@@ -328,7 +332,7 @@ async function post(
         'content-type': AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
     });
   } catch (error) {
     if (signal.aborted) throw error;
@@ -601,11 +605,15 @@ async function pollPlayerValidationAssignment(
   signal: AbortSignal,
   now: Date,
   boundedIdleProbe: boolean,
+  previousPollWasIdle: boolean,
   nowProvider: () => Date,
+  onProbeFallback: () => void,
 ): Promise<SignedKemerBetPlayerValidationAssignment | undefined> {
   const contentDigest = digestCompanionPlayerValidationPollContent(device.certificate.bodyDigest);
   if (!contentDigest) unavailable();
-  if (boundedIdleProbe && device.playerValidationIdleProbeEndpoint) {
+  // A busy stream uses the durable v1 lease directly. The stateless hint is useful
+  // only after a real v1 poll found no assignment.
+  if (boundedIdleProbe && previousPollWasIdle && device.playerValidationIdleProbeEndpoint) {
     const probeRequest = device.createSignedHttpRequest(
       AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
       contentDigest,
@@ -617,6 +625,7 @@ async function pollPlayerValidationAssignment(
         { certificate: device.certificate, httpRequest: probeRequest },
         fetchImplementation,
         signal,
+        PLAYER_IDLE_PROBE_TIMEOUT_MS,
       );
       if (probeResponse.status === 200) {
         const parsedProbe = await parsedResponse(probeResponse);
@@ -629,6 +638,7 @@ async function pollPlayerValidationAssignment(
       // Response loss or an untrusted hint cannot suppress the durable v1 poll.
       if (signal.aborted) unavailable();
     }
+    onProbeFallback();
   }
   const httpRequest = device.createSignedHttpRequest(
     AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
@@ -760,10 +770,14 @@ export async function createCompanionPlayerValidationWorker(
   };
 
   let inFlight = false;
+  let previousPollWasIdle = false;
+  let lastAssignmentFinishedAtMs: number | undefined;
+  let nextIdleProbeAtMs = 0;
   const runOnce = async (): Promise<CompanionPlayerValidationRunOutcome> => {
     if (options.signal.aborted) return 'stopped';
     if (inFlight) unavailable();
     inFlight = true;
+    let processedAssignment = false;
     try {
       let now = nowProvider();
       let assignmentCandidate = await unprotectValue(assignmentPath, 'assignment', protector);
@@ -775,19 +789,31 @@ export async function createCompanionPlayerValidationWorker(
       if (!assignment && (await readOptional(assignmentPath)) !== undefined) {
         report('assignment_expired');
         await clearPlayerValidationLedger(deviceRoot);
+        previousPollWasIdle = false;
       }
 
       if (!assignment) {
         const pollStarted = performance.now();
         try {
+          const probeAfterIdle =
+            previousPollWasIdle &&
+            performance.now() >= nextIdleProbeAtMs &&
+            (lastAssignmentFinishedAtMs === undefined ||
+              performance.now() - lastAssignmentFinishedAtMs >= PLAYER_IDLE_PROBE_QUIET_MS);
+          previousPollWasIdle = false;
           assignment = await pollPlayerValidationAssignment(
             options.device,
             fetchImplementation,
             options.signal,
             now,
             options.boundedIdleProbe === true,
+            probeAfterIdle,
             nowProvider,
+            () => {
+              nextIdleProbeAtMs = performance.now() + PLAYER_IDLE_PROBE_FALLBACK_COOLDOWN_MS;
+            },
           );
+          previousPollWasIdle = !assignment;
           if (options.boundedIdleProbe === true) now = nowProvider();
         } finally {
           const elapsedMs = Math.round(performance.now() - pollStarted);
@@ -799,7 +825,10 @@ export async function createCompanionPlayerValidationWorker(
         }
         await protectValue(assignmentPath, 'assignment', assignment, protector);
         report('assignment_verified');
+      } else {
+        previousPollWasIdle = false;
       }
+      processedAssignment = true;
 
       const storedResultCandidate = await unprotectValue(resultPath, 'result', protector);
       let result = decodeSignedKemerBetPlayerValidationResult(storedResultCandidate);
@@ -888,6 +917,7 @@ export async function createCompanionPlayerValidationWorker(
       report('temporarily_unavailable');
       return 'temporarily_unavailable';
     } finally {
+      if (processedAssignment) lastAssignmentFinishedAtMs = performance.now();
       inFlight = false;
     }
   };

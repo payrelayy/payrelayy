@@ -35,11 +35,17 @@ broker's separate no-action path is also released and adopted.
    answer is visible on the next probe.
 3. The bridge signs a five-second hint bound to the exact request ID, HTTP
    body digest, certificate, device, and signer. It returns `idle` or
-   `work_possible` in the same read-only response shape. The Companion skips
-   v1 only for a verified, current, request-bound `idle` hint. Possible work,
+   `work_possible` in the same read-only response shape. The Companion polls
+   v1 directly on startup and after every assignment. A completed v1 empty
+   poll enters the v2 idle path only after ten quiet seconds since the last
+   assignment. A stream of assignments, including one with a brief empty
+   poll, has no extra probe per assignment. It skips v1 only for a verified, current,
+   request-bound `idle` hint. Possible work,
    a malformed or unsigned hint, an expired hint, an HTTP error, or a lost
    response triggers a **fresh v1 poll**. The v1 poll owns the durable claim
-   and permanent audit, regardless of whether it ultimately finds work.
+   and permanent audit, regardless of whether it ultimately finds work. After
+   any v2 fallback, the Companion uses v1 alone for ten seconds so a failing
+   probe cannot delay every new assignment.
 4. A v1 insert trigger rejects all `pv2_` request IDs before a legacy poll can
    reserve a key. This keeps version namespaces separate. Historical v1
    request IDs and fingerprints remain permanent; v2 has no durable claim to
@@ -52,7 +58,10 @@ cannot suppress work because only the pinned server signature on the exact
 request is accepted. The existing v1 204 remains unsigned and unchanged.
 The normal extra delay is one two-second poll interval plus network and SQL
 time; there is no strict wall-clock bound during host or network stalls.
-The probe request has a 15-second client timeout before the v1 fallback.
+The optional idle probe has a two-second client timeout before the v1 fallback.
+It cannot add a probe round trip to each assignment in a busy stream. A cold
+start, a sufficiently long idle-to-work transition, or a failed probe can still
+add one bounded probe or v1 poll; measure those transitions during the canary.
 
 A `pending` request that v1 repeatedly finds ineligible still yields
 `work_possible`, so v1 can continue making permanent no-work keys. This
@@ -69,8 +78,9 @@ pending request age during the canary.
 - Bridge tests verify a signed idle or work-possible response and absence of
   assignment claims. Contract tests reject tampered body, request binding,
   signature, wrong key, and extended lifetime. Windows tests confirm that
-  only verified idle skips v1; possible work, unsigned/malformed/forged/stale
-  hints, and response loss all use the fresh v1 path.
+  only verified idle skips v1; a busy stream and a brief gap use v1 directly;
+  possible work, unsigned/malformed/forged/stale hints, and response loss all
+  use fresh v1 with a bounded retry cooldown.
 - Catalog tests execute the bridge's actual preflight SQL against a disposable
   database. They reject a reachable rogue Security Definer while v2 is absent,
   and admit exact v2 catalogs both before and after the narrow bridge grant.
@@ -113,8 +123,9 @@ pending request age during the canary.
    unchanged. After a stable observation window, opt in other Companions.
 4. Roll back by disabling the Companion flag first; all requests return to
    v1. The v2 route and function can stay dormant. Never delete existing v1
-   replay keys or financial records as part of rollback. Only after all
-   Companions have left the v1 idle path will new Player idle key growth stop.
+   replay keys or financial records as part of rollback. Each Companion still
+   makes a v1 poll on startup and after work, so monitor residual idle-key
+   growth rather than assuming it becomes exactly zero.
 
 The preparation migration grants no bridge access and does not enable the
 Companion flag. Activation still needs a compatible bridge release, the

@@ -75,7 +75,7 @@ async function fetchDiskUtilization(projectRef, token) {
 
 async function main() {
   const projectRef = process.env.PRODUCTION_PROJECT_REF;
-  const token = process.env.SUPABASE_ACCESS_TOKEN;
+  const token = process.env.SUPABASE_DISK_READ_TOKEN;
   const minimumFree = Number(process.env.REPLAY_MIN_FREE_BYTES);
   if (
     !/^[a-z0-9]{20}$/u.test(projectRef ?? '') ||

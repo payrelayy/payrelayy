@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { parseDatabaseDiskUtilization } from './check-replay-payload-disk.mjs';
 
@@ -59,4 +61,22 @@ test('rejects absent, non-integral, unsafe, and inconsistent filesystem counters
 test('rejects malformed and oversized responses without printing payload contents', () => {
   assert.throws(() => parseDatabaseDiskUtilization('{', now));
   assert.throws(() => parseDatabaseDiskUtilization('x'.repeat(16_385), now));
+});
+
+test('general Supabase token cannot satisfy the dedicated disk-read token gate', () => {
+  const result = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL('./check-replay-payload-disk.mjs', import.meta.url))],
+    {
+      encoding: 'utf8',
+      env: {
+        PRODUCTION_PROJECT_REF: 'a'.repeat(20),
+        REPLAY_MIN_FREE_BYTES: String(5 * gib),
+        SUPABASE_ACCESS_TOKEN: 'old-general-token',
+      },
+    },
+  );
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Protected disk preflight configuration is incomplete/u);
 });

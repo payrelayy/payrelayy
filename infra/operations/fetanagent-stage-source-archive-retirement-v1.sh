@@ -34,7 +34,7 @@ readonly GIT_UNREACHABLE_SHA='373b87626020b6e9f06ba1fec9bb3ba11d4fa94cc9c6fd4b2d
 
 readonly CANDIDATE_BUNDLE='/var/lib/fetanagent/.retired-stage-source-history-v1.bundle.next'
 readonly BUNDLE_SHA='a050ad52c874a84550ee35b4a9c47e52b3cb4f5d9faaf2b6864c65348b3ec819'
-readonly BUNDLE_BYTES='332155'
+readonly BUNDLE_BYTES='3321555'
 readonly STATE='/var/lib/fetanagent/retired-stage-source-history-v1'
 readonly INTENT="$STATE/intent-v1"
 readonly REFS="$STATE/refs-v1"

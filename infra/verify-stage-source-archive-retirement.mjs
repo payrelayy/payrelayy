@@ -41,7 +41,7 @@ test('the one-use action seals historical Git objects before deleting two exact 
     source,
     /readonly BUNDLE_SHA='a050ad52c874a84550ee35b4a9c47e52b3cb4f5d9faaf2b6864c65348b3ec819'/u,
   );
-  assert.match(source, /readonly BUNDLE_BYTES='332155'/u);
+  assert.match(source, /readonly BUNDLE_BYTES='3321555'/u);
   assert.match(source, /GIT_NO_LAZY_FETCH=1/u);
   assert.match(source, /require_file "\$CANDIDATE_BUNDLE" '0:0:400:1' "\$BUNDLE_SHA"/u);
   assert.match(source, /mv -- "\$CANDIDATE_BUNDLE" "\$BUNDLE"/u);

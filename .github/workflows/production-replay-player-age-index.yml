@@ -94,7 +94,7 @@ jobs:
       - name: Check live capacity and optionally build the Player index
         shell: bash
         env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DISK_READ_TOKEN: ${{ secrets.SUPABASE_DISK_READ_TOKEN }}
           SUPABASE_CA_CERTIFICATE_PEM: ${{ secrets.SUPABASE_CA_CERTIFICATE_PEM }}
           PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
@@ -110,8 +110,11 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          [[ -n "$PGPASSWORD" && -n "$SUPABASE_CA_CERTIFICATE_PEM" &&
-             -n "$SUPABASE_ACCESS_TOKEN" ]]
+          if [[ -z "$SUPABASE_DISK_READ_TOKEN" ]]; then
+            echo '::error::Protected SUPABASE_DISK_READ_TOKEN is missing.' >&2
+            exit 1
+          fi
+          [[ -n "$PGPASSWORD" && -n "$SUPABASE_CA_CERTIFICATE_PEM" ]]
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           protected="$(mktemp -d "$RUNNER_TEMP/replay-player-age-index.XXXXXX")"
           builder_pid=''

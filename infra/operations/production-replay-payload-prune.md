@@ -103,6 +103,10 @@ batch timeout must fail closed without advancing the cursor.
 The live filesystem available bytes are not exposed by the read-only
 connector and must be measured by the protected [Supabase disk-utilization API](https://supabase.com/docs/reference/api/v1-get-disk-utilization) preflight. Its `config/disk/util` endpoint needs `Disk config: Read only` permission (`infra_disk_config_read`) and returns the filesystem size, available bytes, and timestamp together. Measurements older than five minutes fail closed. A BRIN
 alternative would need its own bounded, tie-safe lookup proof before use.
+The two replay retention workflows use a dedicated protected
+`SUPABASE_DISK_READ_TOKEN` with that read permission. A missing token or a 403
+stops the workflow before any index or pruning operation; the general
+`SUPABASE_ACCESS_TOKEN` and database credentials retain their separate uses.
 Read-only preflight reports the measured bytes and whether the six GiB reserve
 is met even if it is below the reserve; build and prune modes still fail closed
 below their required free-space limits.

@@ -577,7 +577,7 @@ assert.doesNotMatch(compose, /^volumes:\s*$/m, 'named volumes are forbidden');
 assert.doesNotMatch(compose, /^\s+(?:ports|expose|devices|privileged|network_mode|ipc):/m);
 assert.doesNotMatch(compose, /docker\.sock|\/var\/run\/docker|service_role|telegram/i);
 assert.doesNotMatch(compose, /staging_service|owner_control_service/);
-assert.doesNotMatch(compose, /spzpiyxheappsfyswewl|xzztugbgtulptnbpoelr/i);
+assert.doesNotMatch(compose, /db\.[a-z0-9]{20}\.supabase\.co|xzztugbgtulptnbpoelr/i);
 
 assert.match(dockerfile, /FROM build-base AS executor-build/);
 assert.match(dockerfile, /pnpm --filter @fetanagent\/executor\.\.\. run build/);
@@ -1861,62 +1861,11 @@ assert.match(
   'the explicit original-profile CLI mode must not alias the strict completed-snapshot verifier',
 );
 for (const documentationContract of [
-  /Source traversal alone omits the exact top-level `SingletonCookie`, `SingletonLock`,\s+and `SingletonSocket`/u,
-  /distinct `verify-original` command[\s\S]*?cannot weaken completed-snapshot verification/u,
-  /explicitly trusted, supervised enrollment ceremony/u,
-  /compromised enrollment renderer is outside the confidentiality\/containment guarantee/u,
-  /Compromised-renderer containment begins only after that\s+terminal close/u,
-  /exact 230-byte v3 UUID, identity-HMAC fingerprint, and stable Profile\s+pin/u,
-  /two-field v1 binding[\s\S]*?cannot be\s+upgraded in place/u,
-  /explicit, user-confirmed retirement and same-claim\s+reseal ceremony/u,
-  /normal deploy, start, and seal commands never retire it automatically/u,
-  /previously reviewed v1 file SHA-256 and the exact retirement confirmation/u,
-  /I-UNDERSTAND-THIS-RETIRES-THE-EXACT-V1-BINDING-FOR-V2-RESEAL/u,
-  /manual\s+`retire-v1-for-v2-reseal` workflow mode/u,
-  /global helper gate blocks helper\/release replacement and unrelated state-expanding commands/u,
-  /explicit same-commit retirement resume, private-session start\/readiness\/seal/u,
-  /UUID\/fingerprint projection matches the archived v1 artifact/u,
-  /distinct\s+`resealed-awaiting-recheck` state/u,
-  /only the same-release independent recheck plus safe\s+teardown or diagnostics may proceed/u,
-  /gate unlocks only after that recheck commits the immutable\s+canonical binding and exact success receipt/u,
-  /migration alone does not require rotating the provider token/u,
-  /later\s+provider-token rotation\s+does require a new supervised v2 seal/u,
-  /`recover-v1-retirement-after-expiry`/u,
-  /I-UNDERSTAND-THIS-RECOVERS-THE-EXACT-V1-RETIREMENT-RELEASE/u,
-  /separate explicit `confirm_v1_retirement_release_sha`/u,
-  /requires that exact 40-character retirement\s+release to be an ancestor of the current workflow commit/u,
-  /expected helper plus role\s+provision\/disable SQL as canonical LF blobs with `git show <release>:<fixed-path>`/u,
-  /never substitutes the current `GITHUB_SHA`/u,
-  /Before bundle creation, upload, database-role provisioning, or any remote mutation/u,
-  /`kemerbet-v1-retirement-recovery-ready <explicit-release>` preflight/u,
-  /clean initial boundary or an exact helper-recognized safe-to-reset crash\s+residue/u,
-  /malformed or foreign residue fails while every mutation flag remains false/u,
-  /disable stale roles, run the SHA-verified helper `stop`, and\s+call the read-only preflight again/u,
-  /second result must be exactly clean before a local bundle is\s+created/u,
-  /incomplete temp-only binding prefix is discarded/u,
-  /exact complete\s+230-byte temp must first project to the archived v1 identity/u,
-  /atomically hard-links it\s+to the absent final name, removes the temp link, synchronizes the directory/u,
-  /reattests the same\s+inode, single link, and content/u,
-  /final-plus-same-inode temp likewise removes only the temp link and\s+preserves the final v2 artifact/u,
-  /preserved final artifact is then offline-finalized to exact\s+`resealed-awaiting-recheck` continuity/u,
-  /exact 23-file bundle/u,
-  /run-unique mode-`0700` staging\s+directory/u,
-  /captures that directory's device\/inode/u,
-  /atomic no-replace rename plus parent-directory synchronization/u,
-  /provisions fresh\s+24-hour database roles, invokes only `reinstall-kemerbet-v1-retirement-secrets`/u,
-  /starts the exact\s+private core, arms its derived expiry, then starts and verifies the bot and public edge/u,
-  /exactly the two durable project volumes\s+`fetanagent-staging-beta_kemerbet_sessions` and\s+`fetanagent-staging-beta_kemerbet_session_control`/u,
-  /exact local driver\/scope, three\s+Compose labels, canonical Docker mount paths, mode\/owner contract, zero holders/u,
-  /Any readiness snapshot\/RPC\/output volume,\s+third project volume, holder, label\/option drift, or other transient residue fails closed/u,
-  /exact staging, incoming, or atomic `\.consumed` path/u,
-  /preflight failure cannot clean or mutate pre-existing residue/u,
-  /A resealed state\s+must never reopen the private sign-in ceremony/u,
-  /first candidate bearer may reach only\s+the fixed read-only Profile request until its stable Profile HMAC matches the v3 pin/u,
-  /Any malformed profile, wrong agent, bearer drift, race,\s+abort, timeout, or disconnect is sticky-fatal/u,
-  /trusted Layer-7 proxy is part of the trusted computing base/u,
-  /proxy RCE or proxy-process\s+compromise is outside this fail-closed guarantee/u,
-  /terminates KemerBet TLS[\s\S]*?current bearer and Player identifier[\s\S]*?only egress route/u,
-  /depends on the pinned, reviewed image and source/u,
+  /not part of the\s+current production deployment/u,
+  /separate reviewed\s+production go\/no-go/u,
+  /The one-shot\s+request guard also rejects duplicate/u,
+  /a stale or uncertain attempt is never cancelled back into executable work/u,
+  /## Activation blockers/u,
 ]) {
   assert.match(executorRunbook, documentationContract);
 }

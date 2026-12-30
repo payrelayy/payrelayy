@@ -1,5 +1,8 @@
 # FetanAgent public domain runbook
 
+This is a historical publication record. Use the current production runtime workflow and
+[`infra/README.md`](README.md) for deployment. Do not rerun the original publication sequence.
+
 The safe DNS and HTTPS architecture keeps Porkbun authoritative for `fetanagent.com`, preserves the
 existing Porkbun email-forwarding records, and exposes only a hardened Caddy gateway. The gateway
 serves the static landing page at `fetanagent.com` and proxies only the authenticated Owner-control
@@ -52,8 +55,7 @@ Delete only the Porkbun parking records that conflict with the explicit hosts, t
 Do not add an AAAA record during the initial cutover. Add IPv6 only after public HTTPS has been
 independently verified over IPv6. Remove the wildcard Porkbun parking CNAME only if it conflicts
 with the explicit `owner`, `device`, or `www` records; it is not needed by FetanAgent. The `device`
-record is a later gated addition: do not create it until the checks in
-[`telebirr-device-pilot.md`](telebirr-device-pilot.md) reach their DNS step.
+record requires a separate review of the live production gateway and device bridge.
 
 ## Fail-closed publication sequence
 
@@ -73,9 +75,8 @@ record is a later gated addition: do not create it until the checks in
 6. If the smoke fails, the workflow removes the gateway automatically. The private bot and Owner
    service remain unchanged.
 
-The `device` A record is not part of the original public-home publication. Add it only after the
-database-free bridge and both private brokers are healthy behind the reviewed gateway, following
-the separate fail-closed sequence in [`telebirr-device-pilot.md`](telebirr-device-pilot.md).
+The `device` A record was outside the original public-home publication. Any later change requires
+current production bridge, private broker, and gateway health evidence.
 
 The workflow `stop` mode removes only the public gateway. It does not delete certificate state,
 stop the private beta, disable database logins, or modify DNS. Remove or park the DNS records

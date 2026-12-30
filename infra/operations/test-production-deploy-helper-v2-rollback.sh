@@ -45,7 +45,7 @@ docker() {
   esac
 }
 require_no_other_telegram_bot exactly-one
-bot_project='fetanagent-staging-beta'
+bot_project='unrelated-telegram-poller'
 if (require_no_other_telegram_bot at-most-one) >/dev/null 2>&1; then
   die 'a second Telegram poller was accepted'
 fi
@@ -104,4 +104,4 @@ cmp -s -- "$call_log" <(printf 'compose %s down\nmarker \nbridge %s\n' \
   "$candidate" "${candidate##*/}") ||
   { printf 'no-predecessor rollback restarted another service\n' >&2; exit 1; }
 
-printf 'production rollback without hosted staging verified\n'
+printf 'production v2 rollback and bot uniqueness verified\n'

@@ -128,7 +128,7 @@ for (const [name, mutate] of [
   [
     'staging project',
     (e) => {
-      e.PRODUCTION_PROJECT_REF = 'spzpiyxheappsfyswewl';
+      e.PRODUCTION_PROJECT_REF = 'abcdefghijklmnopqrst';
     },
   ],
   [

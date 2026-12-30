@@ -124,5 +124,4 @@ These commands build and test artifacts only; they do not provision or start the
 pnpm --filter "@fetanagent/trusted-telebirr-verifier..." run build
 pnpm --filter @fetanagent/trusted-telebirr-verifier run test
 node infra/verify-trusted-telebirr-verifier-deployment.mjs
-node infra/verify-telebirr-shadow-verifier-deployment.mjs
 ```

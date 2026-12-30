@@ -908,7 +908,7 @@ assert.match(productionTunnel, /StrictHostKeyChecking=yes/);
 assert.match(productionTunnel, /ExitOnForwardFailure=yes/);
 assert.match(productionTunnel, /ConnectTimeout=5/);
 assert.match(productionTunnel, /ConnectionAttempts=1/);
-assert.doesNotMatch(productionTunnel, /spzpiyxheappsfyswewl/);
+assert.doesNotMatch(productionTunnel, /db\.(?!xzztugbgtulptnbpoelr\b)[a-z0-9]{20}\.supabase\.co/u);
 
 assert.match(
   productionRunbook,

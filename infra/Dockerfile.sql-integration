@@ -162,6 +162,8 @@ COPY --from=dependencies /workspace/packages/sql-integration-tests/node_modules 
 COPY --from=dependencies /workspace/apps/api/node_modules ./apps/api/node_modules
 COPY --from=dependencies /workspace/packages/config/node_modules ./packages/config/node_modules
 COPY --from=dependencies /workspace/packages/contracts/node_modules ./packages/contracts/node_modules
+COPY infra/operations/draft-telebirr-device-command-response-retention.sql \
+  ./infra/operations/draft-telebirr-device-command-response-retention.sql
 COPY supabase/migrations ./supabase/migrations
 
 # Vite creates a transient bundled config here. Keep all test source and

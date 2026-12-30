@@ -187,6 +187,38 @@ export function registerTelebirrDeviceResponseRetentionProofSqlTests(
           ).rows,
         ).toEqual([{ count: 0 }]);
 
+        // Direct completion of a pruned identity must fail closed with a
+        // boolean. Unpruned completed responses keep their idempotent result.
+        expect(
+          (
+            await client.query<{ completed: boolean | null }>(
+              `select app.complete_private_telebirr_device_replay(
+                 $1::text, $2::jsonb, replay.request_expires_at) as completed
+                 from app.private_live_telebirr_device_command_replays replay
+                where replay.replay_identity = $1`,
+              [oldCompleted, response],
+            )
+          ).rows,
+        ).toEqual([{ completed: false }]);
+        expect(
+          (
+            await client.query<{ completed: boolean | null }>(
+              `select app.complete_private_telebirr_device_replay(
+                 $1::text, $2::jsonb, $3::timestamptz) as completed`,
+              [freshIdentity, response, freshExpiry],
+            )
+          ).rows,
+        ).toEqual([{ completed: true }]);
+        expect(
+          (
+            await client.query<{ completed: boolean | null }>(
+              `select app.complete_private_telebirr_device_replay(
+                 $1::text, $2::jsonb, $3::timestamptz) as completed`,
+              [freshIdentity, assignedResponse, freshExpiry],
+            )
+          ).rows,
+        ).toEqual([{ completed: false }]);
+
         // The expired signed request is invalid, and a newly dated request
         // cannot reuse a completed identity even after response removal.
         await expectRejected(

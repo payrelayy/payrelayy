@@ -24,6 +24,79 @@ alter table app.private_live_telebirr_device_command_replays
       ))
   );
 
+-- Keep the existing completion contract boolean after a no-work payload is
+-- pruned. This is the live routine with only the completed-row comparison
+-- changed to return false when the stored response is SQL NULL.
+create or replace function app.complete_private_telebirr_device_replay(
+  p_replay_identity text,
+  p_response jsonb,
+  p_request_expires_at timestamptz
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $$
+declare
+  now_at timestamptz;
+  replay app.private_live_telebirr_device_command_replays%rowtype;
+  response_key_count integer;
+begin
+  perform app.require_telebirr_device_state_session();
+
+  now_at := pg_catalog.date_trunc('milliseconds', pg_catalog.clock_timestamp());
+  if p_replay_identity is null
+    or p_replay_identity !~ '^sha256:[0-9a-f]{64}$'
+    or p_request_expires_at is null
+    or p_response is null
+    or pg_catalog.jsonb_typeof(p_response) <> 'object'
+    or pg_catalog.pg_column_size(p_response) > 262144 then
+    return false;
+  end if;
+
+  select pg_catalog.count(*)::integer
+    into response_key_count
+    from pg_catalog.jsonb_object_keys(p_response);
+  if response_key_count <> 2
+    or not p_response ? 'acknowledgement'
+    or not p_response ? 'assignment'
+    or pg_catalog.jsonb_typeof(p_response -> 'acknowledgement') <> 'object'
+    or (
+      p_response -> 'assignment' <> 'null'::jsonb
+      and pg_catalog.jsonb_typeof(p_response -> 'assignment') <> 'object'
+    ) then
+    return false;
+  end if;
+
+  select command_replay.*
+    into replay
+    from app.private_live_telebirr_device_command_replays command_replay
+   where command_replay.replay_identity = p_replay_identity
+   for update;
+  if replay.replay_identity is null
+    or replay.request_expires_at
+      is distinct from pg_catalog.date_trunc('milliseconds', p_request_expires_at) then
+    return false;
+  end if;
+
+  if replay.state = 'completed' then
+    return coalesce(replay.response = p_response, false);
+  end if;
+  if now_at >= replay.request_expires_at then
+    return false;
+  end if;
+
+  update app.private_live_telebirr_device_command_replays command_replay
+     set state = 'completed',
+         claim_lease_expires_at = null,
+         response = p_response,
+         completed_at = now_at,
+         updated_at = now_at
+   where command_replay.replay_identity = replay.replay_identity;
+  return true;
+end;
+$$;
+
 -- The production build would need a separate reviewed CONCURRENTLY operation.
 create index private_live_telebirr_device_unpruned_completed_idx
   on app.private_live_telebirr_device_command_replays

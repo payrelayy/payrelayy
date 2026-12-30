@@ -32,13 +32,11 @@ The test covers current idempotent replay, old no-work response removal,
 retained identity conflict, held assignment response, uncompleted and recent
 exclusions, permanent completed-row delete rejection, role isolation, and the
 250-row cap. No payment claim, credit execution, or financial switch changes.
-
-One release detail still needs review: a direct call to the existing completion
-routine for an already pruned, expired replay returns SQL null from its response
-comparison. The runtime rejects a nonboolean result and fails closed. The
-normal bridge cannot reach it because claim rejects expired requests first.
-The production change should explicitly return false for this case if its
-operator interface requires a nonnull boolean for all expired commands.
+The draft replaces the completion routine with the same validation, row lock,
+and write path as production, except that a direct completion of a pruned row
+returns boolean false rather than SQL null. The test checks this alongside
+the unchanged true and false results for unpruned completed responses. The
+normal bridge cannot reach an expired row because claim rejects it first.
 
 This small table is not a main storage driver. Clearing JSON creates dead
 tuples until vacuum and does not guarantee that Supabase bills or provisioned

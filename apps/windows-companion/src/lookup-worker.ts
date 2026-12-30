@@ -605,8 +605,7 @@ async function pollPlayerValidationAssignment(
 ): Promise<SignedKemerBetPlayerValidationAssignment | undefined> {
   const contentDigest = digestCompanionPlayerValidationPollContent(device.certificate.bodyDigest);
   if (!contentDigest) unavailable();
-  if (boundedIdleProbe) {
-    if (!device.playerValidationIdleProbeEndpoint) unavailable();
+  if (boundedIdleProbe && device.playerValidationIdleProbeEndpoint) {
     const probeRequest = device.createSignedHttpRequest(
       AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
       contentDigest,

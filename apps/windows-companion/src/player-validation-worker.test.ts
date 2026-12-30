@@ -404,6 +404,36 @@ describe('dormant Windows companion single-Player validation worker', () => {
     expect(reports.events.map(({ state }) => state)).toEqual(['waiting_for_assignment']);
   });
 
+  it('uses the fresh v1 poll when the v2 flag is set but its endpoint is absent', async () => {
+    const root = await temporaryRoot();
+    const value = runtimeFixture();
+    const controller = new AbortController();
+    const reports = reporter(controller);
+    const fetchImplementation = vi.fn(
+      async (_input: string | URL | Request, _init?: RequestInit) =>
+        new Response(null, { status: 204 }),
+    );
+    const worker = await createCompanionPlayerValidationWorker({
+      dataRoot: root,
+      device: value.runtime,
+      session: { executeSingleLookup: vi.fn() },
+      signal: controller.signal,
+      report: reports.report,
+      fetch: fetchImplementation as unknown as typeof fetch,
+      now: () => new Date(now),
+      protector: protector(),
+      boundedIdleProbe: true,
+    });
+    await expect(worker.runOnce()).resolves.toBe('idle');
+    expect(fetchImplementation).toHaveBeenCalledOnce();
+    expect(fetchImplementation.mock.calls[0]![0]).toBe(value.runtime.playerValidationPollEndpoint);
+    const v1Request = JSON.parse(String(fetchImplementation.mock.calls[0]![1]?.body)) as {
+      httpRequest: SignedCompanionHttpRequest;
+    };
+    expect(v1Request.httpRequest.body.requestId).not.toMatch(/^pv2_/u);
+    expect(reports.events.map(({ state }) => state)).toEqual(['waiting_for_assignment']);
+  });
+
   it('accepts only a signed, request-bound idle hint when explicitly enabled', async () => {
     const root = await temporaryRoot();
     const value = runtimeFixture();

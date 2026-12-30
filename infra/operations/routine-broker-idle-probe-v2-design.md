@@ -1,12 +1,18 @@
 # Routine broker v2 bounded idle and liveness probe review draft
 
-This is an inactive implementation and disposable test fixture. The SQL is in
-`infra/sql/draft-routine-broker-idle-probe-v2.sql`, outside the migration
-directory. The server route and Companion consumer exist behind separate
+This is an inactive implementation and disposable test fixture. The additive
+preparation SQL is in
+`supabase/migrations/20261230132000_prepare_routine_broker_idle_probe_v2.sql`.
+It installs no runtime grant. The server route and Companion consumer exist behind separate
 default-off `INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED` flags in their
 respective protected environments; there is no production grant or deployment. The current
 signed v1 lease, one-use payment claim, final-action
 fence, and reconciliation path remain authoritative.
+The separate, review-only grant is
+`infra/sql/draft-routine-broker-idle-probe-v2-grant.sql`; it is not a migration.
+There is no payment count or admission cap: every possible work case takes the
+unchanged v1 lease and one-use financial fences, including at 20,000 or more
+executions per day.
 
 ## Why a v1 null lease cannot be discarded
 
@@ -86,8 +92,9 @@ reads and a bounded, throttled heartbeat update.
    `idle` only after signature, request binding, and timestamp checks; on
    `work_possible`, timeout, invalid response, verification error, or v2 server
    failure, they use a fresh unchanged v1 command.
-2. Add the heartbeat table, probe function, v1-compatible liveness function,
-   and Owner overview reader as a guarded migration without a runtime grant.
+2. Apply the guarded preparation migration, which adds the heartbeat table,
+   probe function, v1-compatible liveness function, and Owner overview reader
+   without a runtime grant.
    The old server must
    continue starting with the new function installed but ungranted. The broker's exact
    catalog preflight tolerates an absent or ungranted fifth function and pins

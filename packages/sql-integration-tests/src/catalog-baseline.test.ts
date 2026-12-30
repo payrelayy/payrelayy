@@ -324,6 +324,8 @@ const cbeBankOwnerGrantActivationMigrationName =
 const cbeBankBeneficiaryBindingMigrationName = '20261223194500_cbe_bank_beneficiary_binding.sql';
 const routineWorkerLivenessIndexMigrationName =
   '20261223201500_routine_worker_liveness_index_cutoff.sql';
+const routineBrokerIdleProbePreparationMigrationName =
+  '20261230132000_prepare_routine_broker_idle_probe_v2.sql';
 const cbeBankResolvedOutsideCreditReplyMigrationName =
   '20261223203554_cbe_bank_resolved_outside_credit_reply.sql';
 const cbeBankOwnerSubmittedPaymentsMigrationName =
@@ -907,6 +909,7 @@ describe('disposable SQL migration baseline', () => {
         name !== cbeBankOwnerGrantActivationMigrationName &&
         name !== cbeBankBeneficiaryBindingMigrationName &&
         name !== routineWorkerLivenessIndexMigrationName &&
+        name !== routineBrokerIdleProbePreparationMigrationName &&
         name !== cbeBankResolvedOutsideCreditReplyMigrationName &&
         name !== cbeBankOwnerSubmittedPaymentsMigrationName &&
         name !== cbeBankTransitionReadinessMigrationName &&
@@ -11700,6 +11703,7 @@ describe('production deposit policy cutovers', () => {
         name !== cbeBankOwnerGrantActivationMigrationName &&
         name !== cbeBankBeneficiaryBindingMigrationName &&
         name !== routineWorkerLivenessIndexMigrationName &&
+        name !== routineBrokerIdleProbePreparationMigrationName &&
         name !== cbeBankResolvedOutsideCreditReplyMigrationName &&
         name !== cbeBankOwnerSubmittedPaymentsMigrationName &&
         name !== cbeBankTransitionReadinessMigrationName &&

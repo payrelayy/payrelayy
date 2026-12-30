@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isProxy } from 'node:util/types';
 
 import { AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE } from '@fetanagent/agent-platform-companion-contracts';
@@ -7,8 +7,12 @@ import {
   ROUTINE_DEPOSIT_COMMAND_PATH,
   ROUTINE_DEPOSIT_CONTRACT_VERSION,
   ROUTINE_DEPOSIT_PROTOCOL_MODE,
+  ROUTINE_DEPOSIT_IDLE_PROBE_PATH,
   decodeRoutineDepositBinding,
+  digestRoutineDepositIdleProbe,
   digestRoutineDepositCommand,
+  encodeRoutineDepositIdleProbeId,
+  verifySignedRoutineDepositIdleProbeResponse,
   verifySignedRoutineDepositResponse,
   type RoutineDepositCommand,
   type RoutineDepositProtocolBinding,
@@ -35,6 +39,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const DIGEST = /^sha256:[0-9a-f]{64}$/u;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/u;
 const ROUTINE_ENDPOINT = `https://device.fetanagent.com${ROUTINE_DEPOSIT_COMMAND_PATH}`;
+const IDLE_PROBE_ENDPOINT = `https://device.fetanagent.com${ROUTINE_DEPOSIT_IDLE_PROBE_PATH}`;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -45,6 +50,7 @@ export interface RoutineDepositHttpStoreOptions {
   readonly trustedExecutionSignerPublicKeySpki: string;
   readonly trustedExecutionSignerPublicKeySpkiSha256: string;
   readonly signal: AbortSignal;
+  readonly idleProbeEnabled?: boolean;
   readonly workerInstanceId?: string;
   readonly fetch?: typeof fetch;
   readonly reportDiagnostic?: (event: RoutineDepositHttpStoreDiagnostic) => void;
@@ -52,6 +58,7 @@ export interface RoutineDepositHttpStoreOptions {
 
 export interface RoutineDepositHttpStoreDiagnostic {
   readonly operation:
+    | 'idle_probe'
     | 'lease'
     | 'fence'
     | 'record_dispatch'
@@ -70,8 +77,12 @@ export interface RoutineDepositHttpStoreDiagnostic {
     | 'response_signature_invalid'
     | 'binding_mismatch'
     | 'same_signed_request_retry'
+    | 'probe_window'
     | 'signed_response_verified';
   readonly httpStatus?: number;
+  readonly probeCount?: number;
+  readonly workPossibleCount?: number;
+  readonly fallbackCount?: number;
 }
 
 export class RoutineDepositHttpStoreUnavailableError extends Error {
@@ -215,6 +226,108 @@ export function createRoutineDepositHttpStore(
     return unavailable();
   }
   const fetchImplementation = options.fetch ?? fetch;
+  let probeCount = 0;
+  let workPossibleCount = 0;
+  let fallbackCount = 0;
+
+  function recordProbe(state: 'idle' | 'work_possible' | 'fallback'): void {
+    probeCount += 1;
+    if (state === 'work_possible') workPossibleCount += 1;
+    if (state === 'fallback') fallbackCount += 1;
+    if (probeCount < 100) return;
+    try {
+      options.reportDiagnostic?.(
+        Object.freeze({
+          operation: 'idle_probe',
+          stage: 'probe_window',
+          probeCount,
+          workPossibleCount,
+          fallbackCount,
+        }),
+      );
+    } catch {
+      // Diagnostics never decide whether a payment is leased.
+    }
+    probeCount = 0;
+    workPossibleCount = 0;
+    fallbackCount = 0;
+  }
+
+  async function probeIdle(): Promise<'idle' | 'work_possible' | 'fallback'> {
+    let entropy: Buffer | undefined;
+    try {
+      if (options.signal.aborted) return 'fallback';
+      const issuedAt = new Date().toISOString();
+      entropy = randomBytes(16);
+      const requestId = encodeRoutineDepositIdleProbeId(issuedAt, entropy);
+      if (!requestId) return 'fallback';
+      const probe = Object.freeze({
+        contractVersion: 2,
+        protocolMode: 'windows_companion_routine_deposit_idle_probe_v2',
+        capability: 'kemerbet.deposit.routine.bounded_idle_probe.v2',
+        requestId,
+        workerInstanceId,
+        expectedPlatformAgentAccountId: options.expectedPlatformAgentAccountId,
+      } as const);
+      const digest = digestRoutineDepositIdleProbe(probe, issuedAt);
+      if (!digest) return 'fallback';
+      const httpRequest = options.device.createSignedHttpRequest(
+        ROUTINE_DEPOSIT_IDLE_PROBE_PATH,
+        digest,
+        new Date(issuedAt),
+      );
+      if (
+        httpRequest.body.issuedAt !== issuedAt ||
+        httpRequest.body.canonicalPath !== ROUTINE_DEPOSIT_IDLE_PROBE_PATH ||
+        httpRequest.body.contentDigest !== digest
+      )
+        return 'fallback';
+      const timeoutSignal = AbortSignal.timeout(3_000);
+      const response = await fetchImplementation(IDLE_PROBE_ENDPOINT, {
+        method: 'POST',
+        redirect: 'error',
+        cache: 'no-store',
+        headers: {
+          accept: AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE,
+          'content-type': AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE,
+        },
+        body: JSON.stringify({ certificate: options.device.certificate, httpRequest, probe }),
+        signal: AbortSignal.any([options.signal, timeoutSignal]),
+      });
+      if (timeoutSignal.aborted || options.signal.aborted) {
+        await response.body?.cancel().catch(() => undefined);
+        return 'fallback';
+      }
+      if (
+        response.status !== 200 ||
+        response.headers.get('content-type') !== AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE
+      ) {
+        await response.body?.cancel().catch(() => undefined);
+        return 'fallback';
+      }
+      const bytes = await responseBytes(response);
+      try {
+        if (timeoutSignal.aborted || options.signal.aborted) return 'fallback';
+        const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+        if (!plainRecord(parsed) || !exactKeys(parsed, ['response'])) return 'fallback';
+        const signed = verifySignedRoutineDepositIdleProbeResponse(
+          parsed.response,
+          options.trustedExecutionSignerKeyId,
+          signerPublicKey,
+          probe,
+          issuedAt,
+          new Date(),
+        );
+        return signed?.body.result ?? 'fallback';
+      } finally {
+        bytes.fill(0);
+      }
+    } catch {
+      return 'fallback';
+    } finally {
+      entropy?.fill(0);
+    }
+  }
 
   function reportDiagnostic(
     operation: RoutineDepositCommand['operation'],
@@ -376,6 +489,11 @@ export function createRoutineDepositHttpStore(
 
   return Object.freeze({
     async leaseNext(): Promise<RoutineDepositLease | null> {
+      if (options.idleProbeEnabled === true) {
+        const state = await probeIdle();
+        recordProbe(state);
+        if (state === 'idle') return null;
+      }
       const request: RoutineDepositCommand = Object.freeze({
         ...base(randomUUID(), workerInstanceId, 'lease'),
         operation: 'lease',

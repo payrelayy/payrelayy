@@ -3,6 +3,7 @@ param(
   [string] $CheckDataRoot,
   [switch] $EnablePlayerIdFind,
   [switch] $EnablePlayerIdleProbeV2,
+  [switch] $EnableRoutineIdleProbeV2,
   [string] $NoMoneyPreflightPlayerId,
   [int] $NoMoneyPreflightAmountMinor
 )
@@ -13,8 +14,10 @@ try {
   $preflightPlayerProvided = $PSBoundParameters.ContainsKey('NoMoneyPreflightPlayerId')
   $preflightAmountProvided = $PSBoundParameters.ContainsKey('NoMoneyPreflightAmountMinor')
   if ($preflightPlayerProvided -ne $preflightAmountProvided -or
-      ($CheckOnly -and ($preflightPlayerProvided -or $EnablePlayerIdFind -or $EnablePlayerIdleProbeV2)) -or
+      ($CheckOnly -and ($preflightPlayerProvided -or $EnablePlayerIdFind -or
+          $EnablePlayerIdleProbeV2 -or $EnableRoutineIdleProbeV2)) -or
       ($EnablePlayerIdleProbeV2 -and -not $EnablePlayerIdFind) -or
+      ($EnableRoutineIdleProbeV2 -and $preflightPlayerProvided) -or
       ($EnablePlayerIdFind -and $preflightPlayerProvided)) {
     throw 'A complete no-money preflight is required for this mode.'
   }
@@ -34,8 +37,10 @@ try {
     'INTERNAL_COMPANION_PLAYER_VALIDATION_ENABLED',
     'INTERNAL_COMPANION_ROUTINE_PLAYER_VALIDATION_ENABLED',
     'INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED',
+    'INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED',
     'FETANAGENT_COMPANION_ROUTINE_PLAYER_FIND_ENABLED',
     'FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED',
+    'FETANAGENT_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED',
     'FETANAGENT_COMPANION_EXECUTION_PLATFORM_AGENT_ACCOUNT_ID',
     'FETANAGENT_COMPANION_ROUTINE_PLATFORM_AGENT_ACCOUNT_ID',
     'FETANAGENT_COMPANION_ROUTINE_PREFLIGHT_PLAYER_ID',
@@ -153,6 +158,9 @@ public static class FetanAgentConsoleInputMode {
   }
   if ($EnablePlayerIdleProbeV2) {
     $env:FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED = 'true'
+  }
+  if ($EnableRoutineIdleProbeV2) {
+    $env:FETANAGENT_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED = 'true'
   }
   if ($preflightPlayerProvided) {
     $env:FETANAGENT_COMPANION_ROUTINE_PREFLIGHT_PLAYER_ID = $NoMoneyPreflightPlayerId

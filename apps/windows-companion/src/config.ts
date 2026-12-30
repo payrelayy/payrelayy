@@ -22,6 +22,7 @@ export interface WindowsCompanionConfig {
   readonly executionV2Enabled: boolean;
   readonly executionV2ExpectedPlatformAgentAccountId?: string;
   readonly routineDepositsEnabled: boolean;
+  readonly routineIdleProbeEnabled?: boolean;
   readonly playerValidationEnabled: boolean;
   readonly routinePlayerValidationEnabled: boolean;
   readonly playerValidationIdleProbeV2Enabled: boolean;
@@ -99,6 +100,18 @@ export function loadWindowsCompanionConfig(
     throw new Error('FetanAgent Companion routine-deposit feature state is invalid.');
   }
   const routineDepositsEnabled = routineFlag === 'true';
+  const routineIdleProbeFlag = environment.INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED;
+  if (
+    routineIdleProbeFlag !== undefined &&
+    routineIdleProbeFlag !== 'true' &&
+    routineIdleProbeFlag !== 'false'
+  ) {
+    throw new Error('FetanAgent Companion routine idle-probe feature state is invalid.');
+  }
+  const routineIdleProbeEnabled = routineIdleProbeFlag === 'true';
+  if (routineIdleProbeEnabled && !routineDepositsEnabled) {
+    throw new Error('FetanAgent Companion routine idle probe requires routine deposits.');
+  }
   if (executionV2Enabled && routineDepositsEnabled) {
     throw new Error('FetanAgent Companion financial execution modes are mutually exclusive.');
   }
@@ -181,6 +194,7 @@ export function loadWindowsCompanionConfig(
       ? {}
       : { executionV2ExpectedPlatformAgentAccountId }),
     routineDepositsEnabled,
+    routineIdleProbeEnabled,
     playerValidationEnabled,
     routinePlayerValidationEnabled,
     playerValidationIdleProbeV2Enabled,
@@ -212,6 +226,7 @@ export function redactedWindowsCompanionConfig(config: WindowsCompanionConfig) {
     executionV2ExpectedAccountConfigured:
       config.executionV2ExpectedPlatformAgentAccountId !== undefined,
     routineDepositsEnabled: config.routineDepositsEnabled,
+    routineIdleProbeEnabled: config.routineIdleProbeEnabled === true,
     playerValidationEnabled: config.playerValidationEnabled,
     routinePlayerValidationEnabled: config.routinePlayerValidationEnabled,
     playerValidationIdleProbeV2Enabled: config.playerValidationIdleProbeV2Enabled,

@@ -25,7 +25,14 @@ import {
   ROUTINE_DEPOSIT_COMMAND_PATH,
   ROUTINE_DEPOSIT_CONTRACT_VERSION,
   ROUTINE_DEPOSIT_PROTOCOL_MODE,
+  ROUTINE_DEPOSIT_IDLE_PROBE_CAPABILITY,
+  ROUTINE_DEPOSIT_IDLE_PROBE_MODE,
+  ROUTINE_DEPOSIT_IDLE_PROBE_PATH,
   digestRoutineDepositCommand,
+  digestRoutineDepositIdleProbe,
+  decodeRoutineDepositCommand,
+  encodeRoutineDepositIdleProbeId,
+  verifySignedRoutineDepositIdleProbeResponse,
   verifySignedRoutineDepositResponse,
   type RoutineDepositCommand,
 } from '@fetanagent/agent-platform-companion-execution-contracts';
@@ -36,6 +43,7 @@ import {
   createRoutineDepositHandler,
   type RoutineDepositHandlerDependencies,
 } from './routine-deposit-handler.js';
+import { createRoutineIdleProbeHandler } from './routine-idle-probe-handler.js';
 import {
   createP256CompanionBridgeSigner,
   type CompanionBridgeHttpRequest,
@@ -174,6 +182,39 @@ function fixture() {
     });
   }
 
+  const probeIssuedAt = '2026-10-05T12:00:05.000Z';
+  const probe = Object.freeze({
+    contractVersion: 2,
+    protocolMode: ROUTINE_DEPOSIT_IDLE_PROBE_MODE,
+    capability: ROUTINE_DEPOSIT_IDLE_PROBE_CAPABILITY,
+    requestId: encodeRoutineDepositIdleProbeId(probeIssuedAt, Buffer.alloc(16))!,
+    workerInstanceId: command.workerInstanceId,
+    expectedPlatformAgentAccountId: command.expectedPlatformAgentAccountId,
+  } as const);
+  function probeRequest(): CompanionBridgeHttpRequest {
+    const original = httpRequest();
+    const body: CompanionHttpRequestBody = Object.freeze({
+      ...original.body,
+      canonicalPath: ROUTINE_DEPOSIT_IDLE_PROBE_PATH,
+      contentDigest: digestRoutineDepositIdleProbe(probe, probeIssuedAt)!,
+    });
+    const signed: SignedCompanionHttpRequest = Object.freeze({
+      ...original,
+      body,
+      bodyDigest: digestCompanionHttpRequestBody(body)!,
+      signature: p1363(device.privateKey, canonicalCompanionHttpRequestSignatureBytes(body)!),
+    });
+    return Object.freeze({
+      method: 'POST',
+      path: ROUTINE_DEPOSIT_IDLE_PROBE_PATH,
+      headers: Object.freeze([
+        ['content-type', AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE] as const,
+        ['accept', AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE] as const,
+      ]),
+      body: Buffer.from(JSON.stringify({ certificate, httpRequest: signed, probe }), 'utf8'),
+    });
+  }
+
   return {
     certificate,
     command,
@@ -186,10 +227,76 @@ function fixture() {
       executionSpki,
     ),
     request,
+    probe,
+    probeRequest,
   };
 }
 
 describe('routine deposit handler', () => {
+  it('signs a request-bound idle hint only after paired authentication', async () => {
+    const selected = fixture();
+    const probe = vi.fn().mockResolvedValueOnce('idle').mockResolvedValueOnce('work_possible');
+    const handler = createRoutineIdleProbeHandler({
+      noMoneySigner: selected.noMoneySigner,
+      executionSigner: selected.executionSigner,
+      now: () => new Date(assessedAt),
+      probe,
+    });
+    const response = await handler(selected.probeRequest());
+    expect(response.statusCode).toBe(200);
+    const parsed = JSON.parse(Buffer.from(response.body).toString('utf8')) as { response: unknown };
+    expect(
+      verifySignedRoutineDepositIdleProbeResponse(
+        parsed.response,
+        executionKeyId,
+        selected.executionSpki,
+        selected.probe,
+        '2026-10-05T12:00:05.000Z',
+        new Date(assessedAt),
+      )?.body.result,
+    ).toBe('idle');
+    expect(probe).toHaveBeenCalledOnce();
+    const changed = await handler(selected.probeRequest());
+    expect(changed.statusCode).toBe(200);
+    const changedBody = JSON.parse(Buffer.from(changed.body).toString('utf8')) as {
+      response: unknown;
+    };
+    expect(
+      verifySignedRoutineDepositIdleProbeResponse(
+        changedBody.response,
+        executionKeyId,
+        selected.executionSpki,
+        selected.probe,
+        '2026-10-05T12:00:05.000Z',
+        new Date(assessedAt),
+      )?.body.result,
+    ).toBe('work_possible');
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect((await handler(selected.request())).statusCode).toBe(400);
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it('cannot replay a bk2 idle request on the v1 lease path', async () => {
+    const selected = fixture();
+    expect(decodeRoutineDepositCommand({ ...selected.probe, operation: 'lease' })).toBeUndefined();
+    expect(
+      decodeRoutineDepositCommand({ ...selected.command, requestId: selected.probe.requestId }),
+    ).toBeUndefined();
+    const executeCommand = vi.fn<RoutineDepositHandlerDependencies['executeCommand']>(
+      async () => null,
+    );
+    const handler = createRoutineDepositHandler({
+      noMoneySigner: selected.noMoneySigner,
+      executionSigner: selected.executionSigner,
+      now: () => new Date(assessedAt),
+      executeCommand,
+    });
+    const v2Request = selected.probeRequest();
+    const replayed = { ...v2Request, path: ROUTINE_DEPOSIT_COMMAND_PATH };
+    expect((await handler(replayed)).statusCode).toBe(400);
+    expect(executeCommand).not.toHaveBeenCalled();
+  });
+
   it('authenticates the paired device and returns a distinctly execution-signed response', async () => {
     const selected = fixture();
     const executeCommand = vi.fn<RoutineDepositHandlerDependencies['executeCommand']>(

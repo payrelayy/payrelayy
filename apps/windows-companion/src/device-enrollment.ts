@@ -90,6 +90,7 @@ import {
   COMPANION_EXECUTION_RESULT_PATH,
   COMPANION_EXECUTION_STATUS_PATH,
   ROUTINE_DEPOSIT_COMMAND_PATH,
+  ROUTINE_DEPOSIT_IDLE_PROBE_PATH,
   decodeSignedAuthoritativeExecutionStatus,
   decodeSignedExecutionAssignment,
   decodeSignedExecutionEnrollment,
@@ -962,6 +963,7 @@ export type CompanionDeviceRequestPath =
   | typeof AGENT_PLATFORM_COMPANION_KEMERBET_SIGNIN_PATH
   | CompanionExecutionRequestPath
   | typeof ROUTINE_DEPOSIT_COMMAND_PATH
+  | typeof ROUTINE_DEPOSIT_IDLE_PROBE_PATH
   | typeof COMPANION_EXECUTION_HANDOFF_SIGN_PATH
   | typeof COMPANION_EXECUTION_OPERATOR_BOOTSTRAP_PATH
   | typeof COMPANION_EXECUTION_OPERATOR_QUERY_PATH;
@@ -1193,6 +1195,7 @@ export async function loadCompanionDeviceSigningRuntime(
         path !== COMPANION_EXECUTION_RESULT_PATH &&
         path !== COMPANION_EXECUTION_STATUS_PATH &&
         path !== ROUTINE_DEPOSIT_COMMAND_PATH &&
+        path !== ROUTINE_DEPOSIT_IDLE_PROBE_PATH &&
         path !== COMPANION_EXECUTION_HANDOFF_SIGN_PATH &&
         path !== COMPANION_EXECUTION_OPERATOR_BOOTSTRAP_PATH &&
         path !== COMPANION_EXECUTION_OPERATOR_QUERY_PATH) ||

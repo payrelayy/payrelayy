@@ -13,6 +13,7 @@ export * from './activation-attestation.js';
 export * from './execution-signer.js';
 export * from './guarded-pre-permit-stop.js';
 export * from './routine-deposit.js';
+export * from './routine-idle-probe.js';
 
 import {
   decodeSignedCompanionEnrollmentCertificate,

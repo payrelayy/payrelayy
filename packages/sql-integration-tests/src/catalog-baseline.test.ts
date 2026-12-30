@@ -28,6 +28,7 @@ import {
   registerRoutineTelebirrExecutionBrokerSqlTests,
 } from './routine-telebirr-execution-broker.suite.js';
 import { registerRoutineModalConfirmationSqlTests } from './routine-modal-confirmation.suite.js';
+import { registerRoutineBrokerIdleProbeDraftSqlTests } from './routine-broker-idle-probe-draft.suite.js';
 import { registerRoutineTelebirrUntrustedProofSqlTests } from './routine-telebirr-untrusted-proof.suite.js';
 import { registerRoutineTelebirrProofRetentionSqlTests } from './routine-telebirr-proof-retention.suite.js';
 import { registerCronRunHistoryRetentionSqlTests } from './cron-run-history-retention.suite.js';
@@ -10560,7 +10561,6 @@ registerVerificationSettlementSqlTests(
   () => client,
   () => createSqlIntegrationClient(environment),
 );
-
 describe('production deposit policy cutovers', () => {
   let postCutoverClient: Client;
   let postCutoverOwnerAdminId: string;
@@ -11042,6 +11042,13 @@ describe('production deposit policy cutovers', () => {
   afterAll(async () => {
     await postCutoverClient?.end();
   });
+
+  registerRoutineBrokerIdleProbeDraftSqlTests(
+    () => postCutoverClient,
+    () => ownerAuthUserId,
+    () => postCutoverOwnerAdminId,
+    () => environment.migrationsDirectory,
+  );
 
   it('bounds the Player-ID action runtime to four connections without added authority', async () => {
     const result = await postCutoverClient.query<{

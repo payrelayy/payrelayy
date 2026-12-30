@@ -13,6 +13,7 @@ describe('protected routine launcher no-money rehearsal', () => {
     expect(parseRoutineDepositLauncherInput(BASE).noMoneyPreflight).toBeUndefined();
     expect(parseRoutineDepositLauncherInput(BASE).routinePlayerValidationEnabled).toBe(false);
     expect(parseRoutineDepositLauncherInput(BASE).routinePlayerIdleProbeV2Enabled).toBe(false);
+    expect(parseRoutineDepositLauncherInput(BASE).routineIdleProbeV2Enabled).toBe(false);
   });
 
   it('allows one explicit read-only Find opt-in without changing the routine launch', () => {
@@ -32,6 +33,28 @@ describe('protected routine launcher no-money rehearsal', () => {
     });
     expect(input.routinePlayerValidationEnabled).toBe(true);
     expect(input.routinePlayerIdleProbeV2Enabled).toBe(true);
+  });
+
+  it('forwards the independent broker idle probe only from its protected marker', () => {
+    const input = parseRoutineDepositLauncherInput({
+      ...BASE,
+      FETANAGENT_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'true',
+    });
+    expect(input.routineIdleProbeV2Enabled).toBe(true);
+    expect(input.routinePlayerValidationEnabled).toBe(false);
+    expect(input.routinePlayerIdleProbeV2Enabled).toBe(false);
+    expect(input.noMoneyPreflight).toBeUndefined();
+  });
+
+  it('allows both protected idle probes with Player Find enabled', () => {
+    const input = parseRoutineDepositLauncherInput({
+      ...BASE,
+      FETANAGENT_COMPANION_ROUTINE_PLAYER_FIND_ENABLED: 'true',
+      FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED: 'true',
+      FETANAGENT_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'true',
+    });
+    expect(input.routinePlayerIdleProbeV2Enabled).toBe(true);
+    expect(input.routineIdleProbeV2Enabled).toBe(true);
   });
 
   it('accepts a complete, bounded rehearsal target', () => {
@@ -66,6 +89,14 @@ describe('protected routine launcher no-money rehearsal', () => {
     { INTERNAL_COMPANION_ROUTINE_PREFLIGHT_PLAYER_ID: 'SAMPLE-PLAYER' },
     { INTERNAL_COMPANION_ROUTINE_PLAYER_VALIDATION_ENABLED: 'true' },
     { INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED: 'true' },
+    { INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'true' },
+    { FETANAGENT_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'false' },
+    { FETANAGENT_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'TRUE' },
+    {
+      FETANAGENT_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'true',
+      FETANAGENT_COMPANION_ROUTINE_PREFLIGHT_PLAYER_ID: 'SAMPLE-PLAYER',
+      FETANAGENT_COMPANION_ROUTINE_PREFLIGHT_AMOUNT_MINOR: '2500',
+    },
     { FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED: 'true' },
     {
       FETANAGENT_COMPANION_ROUTINE_PLAYER_FIND_ENABLED: 'true',

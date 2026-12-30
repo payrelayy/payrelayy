@@ -26,6 +26,7 @@ function preflightRow(overrides: Readonly<Record<string, boolean>> = {}) {
     modal_command_hardened: true,
     exact_runtime: true,
     no_app_relation_privileges: true,
+    probe_grant_safe: true,
     schema_usage: true,
     ...overrides,
   };
@@ -72,6 +73,10 @@ describe('routine-deposit PostgreSQL runtime', () => {
     expect(ROUTINE_DEPOSIT_POSTGRES_PREFLIGHT_SQL).toContain(
       'app.routine_telebirr_pending_history_window',
     );
+    expect(ROUTINE_DEPOSIT_POSTGRES_PREFLIGHT_SQL).toContain(
+      "routine.prorettype = 'pg_catalog.text'::pg_catalog.regtype",
+    );
+    expect(ROUTINE_DEPOSIT_POSTGRES_PREFLIGHT_SQL).toContain('routine.oid is distinct from');
     expect(ROUTINE_DEPOSIT_POSTGRES_PREFLIGHT_SQL).toContain('has_any_column_privilege');
     expect(ROUTINE_DEPOSIT_POSTGRES_PREFLIGHT_SQL).toContain(
       "when relation.relkind = 'S' then pg_catalog.has_sequence_privilege",
@@ -107,6 +112,7 @@ describe('routine-deposit PostgreSQL runtime', () => {
   it('fails startup closed for false, extra, or missing catalog assertions', async () => {
     for (const row of [
       preflightRow({ schema_usage: false }),
+      preflightRow({ probe_grant_safe: false }),
       { ...preflightRow(), unexpected: true },
       {
         capability_member: true,

@@ -63,14 +63,36 @@ describe('Windows companion configuration', () => {
         'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     });
     expect(config.routineDepositsEnabled).toBe(true);
+    expect(config.routineIdleProbeEnabled).toBe(false);
     expect(config.routineExpectedPlatformAgentAccountId).toBe(
       'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     );
     expect(config.executionV2Enabled).toBe(false);
     expect(redactedWindowsCompanionConfig(config)).toMatchObject({
       routineDepositsEnabled: true,
+      routineIdleProbeEnabled: false,
       routineExpectedAccountConfigured: true,
     });
+    expect(
+      loadWindowsCompanionConfig({
+        NODE_ENV: 'test',
+        FETANAGENT_COMPANION_DATA_ROOT: 'D:\\FetanAgent Companion Test',
+        INTERNAL_COMPANION_ROUTINE_DEPOSITS_ENABLED: 'true',
+        INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'true',
+        FETANAGENT_COMPANION_ROUTINE_PLATFORM_AGENT_ACCOUNT_ID:
+          'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      }).routineIdleProbeEnabled,
+    ).toBe(true);
+    expect(
+      loadWindowsCompanionConfig({
+        NODE_ENV: 'test',
+        FETANAGENT_COMPANION_DATA_ROOT: 'D:\\FetanAgent Companion Test',
+        INTERNAL_COMPANION_ROUTINE_DEPOSITS_ENABLED: 'true',
+        INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'false',
+        FETANAGENT_COMPANION_ROUTINE_PLATFORM_AGENT_ACCOUNT_ID:
+          'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      }).routineIdleProbeEnabled,
+    ).toBe(false);
 
     expect(() =>
       loadWindowsCompanionConfig({

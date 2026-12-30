@@ -261,11 +261,17 @@ assert.match(releaseLauncher, /routine-deposit-launch\.json/u);
 assert.match(releaseLauncher, /if \(\$CheckOnly\)/u);
 assert.match(releaseLauncher, /\[switch\] \$EnablePlayerIdFind/u);
 assert.match(releaseLauncher, /\[switch\] \$EnablePlayerIdleProbeV2/u);
+assert.match(releaseLauncher, /\[switch\] \$EnableRoutineIdleProbeV2/u);
+assert.match(releaseLauncher, /\$CheckOnly -and \([\s\S]*?\$EnableRoutineIdleProbeV2\)/u);
+assert.match(releaseLauncher, /\$EnableRoutineIdleProbeV2 -and \$preflightPlayerProvided/u);
 assert.match(releaseLauncher, /\$EnablePlayerIdleProbeV2 -and -not \$EnablePlayerIdFind/u);
 assert.match(
   releaseLauncher,
   /FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED = 'true'/u,
 );
+assert.match(releaseLauncher, /FETANAGENT_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED = 'true'/u);
+assert.match(releaseLauncher, /'INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED'/u);
+assert.match(windowsLauncher, /INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'true'/u);
 assert.match(releaseLauncher, /'FETANAGENT_COMPANION_ROUTINE_PLAYER_FIND_ENABLED'/u);
 assert.match(releaseLauncher, /'NODE_OPTIONS'/u);
 assert.match(releaseLauncher, /\$document -cne \$canonicalDocument/u);

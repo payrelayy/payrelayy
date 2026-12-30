@@ -1,4 +1,4 @@
-# Routine broker v2 idle probe review draft
+# Routine broker v2 bounded idle and liveness probe review draft
 
 This is an inactive implementation and disposable test fixture. The SQL is in
 `infra/sql/draft-routine-broker-idle-probe-v2.sql`, outside the migration
@@ -24,9 +24,20 @@ The proposed v2 request has its own path, capability, version, and
 `bk2_` issuance-bound ID. The signed HTTP envelope binds the path and command
 digest. The server must verify the paired certificate and HTTP signature,
 then call the separate SQL probe. The SQL checks the active certificate,
-current broker activation, exact platform agent account, and one-minute request
-window. It never calls a lease, cancellation, assessment, fence, or
-reconciliation function and writes no row.
+current broker activation, exact platform agent account, and a request issued
+within ten seconds of the database clock. It never calls a lease, cancellation,
+assessment, fence, or reconciliation function and writes no broker replay row.
+It maintains one protected heartbeat row for the current activation, updating
+it at most once per 15 seconds. The stored last-seen time is the signed
+request issuance, not the server arrival time: reusing an old signed request
+cannot extend liveness. A failed heartbeat write makes the probe fail; the
+Companion then takes the unchanged v1 lease path.
+
+The existing 45-second activation readiness, 90-second independent Cron
+observation, and five-minute in-flight recovery checks continue to accept
+recent v1 leases. They also accept a heartbeat only when it matches the
+current activation and an active paired certificate. Owner Home's inline
+last-seen reader includes the same heartbeat and still shows v1 leases.
 
 Any potentially actionable attempt for the account yields `work_possible`.
 An isolated `review_required` attempt does not block the lane, matching the
@@ -49,9 +60,9 @@ exact v2 request ID and content digest. The draft contract verifies the P-256
 signature and a server timestamp within ten seconds of the Companion clock.
 Clock skew or a delayed reply falls back to v1. A bare 204 is insufficient for this
 broker because the current v1 responses are signed. A replay of a v2 request
-within its one-minute validity re-evaluates current state and still cannot
-move money. No bounded replay table or partition is needed for a read-only
-hint. The v2 ID cannot be used as a v1 command request ID because v1 accepts
+within the ten-second heartbeat window re-evaluates current state and still
+cannot move money or advance the stored issuance time. An older request falls
+back to v1 even if its HTTP envelope has not expired. The v2 ID cannot be used as a v1 command request ID because v1 accepts
 only UUIDs; the signed HTTP path and digest also differ. Expired v2 envelopes
 are rejected independently of any retained key.
 
@@ -67,14 +78,17 @@ replay insert counters, relation sizes, and queue state. Compare equal-duration
 windows after the pilot and check the redacted per-100 probe diagnostic. If
 the broker growth remains near baseline with no claimable jobs, turn off the
 Companion flag and investigate queue eligibility.
-Also sample the probe query plan and database load: a 500 ms poll trades
-permanent writes for repeated read-only scans.
+Also sample the probe query plan, heartbeat row size and update count, and
+database load: a 500 ms poll trades permanent replay writes for repeated
+reads and a bounded, throttled heartbeat update.
 
 1. Review the default-off signed handler and Companion consumer. They accept
    `idle` only after signature, request binding, and timestamp checks; on
    `work_possible`, timeout, invalid response, verification error, or v2 server
    failure, they use a fresh unchanged v1 command.
-2. Add SQL as a guarded migration without a runtime grant. The old server must
+2. Add the heartbeat table, probe function, v1-compatible liveness function,
+   and Owner overview reader as a guarded migration without a runtime grant.
+   The old server must
    continue starting with the new function installed but ungranted. The broker's exact
    catalog preflight tolerates an absent or ungranted fifth function and pins
    its owner, SECURITY DEFINER status, return type `text`, and settings when
@@ -82,9 +96,10 @@ permanent writes for repeated read-only scans.
    migration must not silently alter a live financial switch. Deploy the
    compatible server with its route flag still off before granting the broker
    runtime execution on the new function.
-3. Inspect the live Windows Companion process and protected launcher on the
-   Kamatera Windows host; their installed release and launcher arguments are
-   not yet confirmed. Forward the default-off Companion
+3. Inspect the protected launcher on the Kamatera Windows host. A read-only
+   Task Manager check found two Node processes from package `0888fd923e08`
+   and a PowerShell launch with `-EnablePlayerIdFind`; no v2 flag was present.
+   Forward the default-off Companion
    flag through that launcher without changing its current live arguments. Install the new
    Companion release, then enable a single canary only after the server and
    grant are ready. The routine poll interval defaults to 500 ms. A job

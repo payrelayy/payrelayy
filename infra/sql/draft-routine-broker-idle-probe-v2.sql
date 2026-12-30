@@ -1,11 +1,31 @@
 -- REVIEW DRAFT ONLY. This SQL is deliberately outside supabase/migrations.
 -- No runtime grant, route activation, or production apply is authorized by this file.
 -- A probe never leases, cancels, fences, reconciles, or writes a replay row.
+-- Its one-row, throttled heartbeat replaces the liveness signal otherwise
+-- supplied by permanent v1 idle lease records.
 -- A possible job always uses the existing v1 one-use broker command.
 begin;
 set local search_path = pg_catalog;
 set local lock_timeout = '1s';
 set local statement_timeout = '30s';
+
+create table app.routine_telebirr_worker_heartbeat_v2 (
+  singleton boolean primary key default true check (singleton),
+  activation_event_sequence bigint not null
+    references app.routine_telebirr_runtime_events (event_sequence) on delete restrict,
+  certificate_id uuid not null
+    references app.agent_platform_companion_enrollment_certificates (certificate_id)
+    on delete restrict,
+  signed_request_issued_at timestamptz not null,
+  recorded_at timestamptz not null
+);
+alter table app.routine_telebirr_worker_heartbeat_v2 owner to postgres;
+alter table app.routine_telebirr_worker_heartbeat_v2 enable row level security;
+alter table app.routine_telebirr_worker_heartbeat_v2 force row level security;
+revoke all on table app.routine_telebirr_worker_heartbeat_v2
+  from public, anon, authenticated, service_role,
+    fetanagent_routine_deposit_broker,
+    fetanagent_routine_deposit_broker_runtime;
 
 create function app.probe_routine_telebirr_broker_idle_v2(
   p_http_replay_identity text,
@@ -62,7 +82,7 @@ begin
     or p_command ->> 'protocolMode' is distinct from
       'windows_companion_routine_deposit_idle_probe_v2'
     or p_command ->> 'capability' is distinct from
-      'kemerbet.deposit.routine.read_only_idle_probe.v2'
+      'kemerbet.deposit.routine.bounded_idle_probe.v2'
     or coalesce(p_command ->> 'workerInstanceId' !~
       '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', true)
     or coalesce(p_command ->> 'expectedPlatformAgentAccountId' !~
@@ -105,6 +125,35 @@ begin
     ) then
     raise exception 'The routine idle probe activation is unavailable.';
   end if;
+
+  -- The paired device request is signed by the handler and independently
+  -- tied to the current activation above. A replay can never advance this
+  -- liveness timestamp past its original signed issuance. The short DB-clock
+  -- bound rejects old envelopes even if their HTTP expiry is still valid.
+  if p_request_issued_at <= pg_catalog.statement_timestamp() - interval '10 seconds'
+    or p_request_issued_at > pg_catalog.statement_timestamp() + interval '2 seconds'
+    or p_request_issued_at < v_activation.recorded_at then
+    raise exception 'The routine idle probe heartbeat is stale.';
+  end if;
+  insert into app.routine_telebirr_worker_heartbeat_v2 (
+    singleton, activation_event_sequence, certificate_id,
+    signed_request_issued_at, recorded_at
+  ) values (
+    true, v_activation.event_sequence, v_activation.certificate_id,
+    p_request_issued_at, pg_catalog.statement_timestamp()
+  ) on conflict (singleton) do update
+    set activation_event_sequence = excluded.activation_event_sequence,
+        certificate_id = excluded.certificate_id,
+        signed_request_issued_at = excluded.signed_request_issued_at,
+        recorded_at = excluded.recorded_at
+    where app.routine_telebirr_worker_heartbeat_v2.activation_event_sequence
+      < excluded.activation_event_sequence
+      or (
+        app.routine_telebirr_worker_heartbeat_v2.activation_event_sequence
+          = excluded.activation_event_sequence
+        and app.routine_telebirr_worker_heartbeat_v2.signed_request_issued_at
+          <= excluded.signed_request_issued_at - interval '15 seconds'
+      );
 
   -- A null v1 lease is NOT an idle proof: it may cancel a prepared attempt or
   -- require reconciliation for an expired final-action fence. Any such lane
@@ -162,6 +211,105 @@ revoke all on function app.probe_routine_telebirr_broker_idle_v2(
 ) from public, anon, authenticated, service_role,
   fetanagent_routine_deposit_broker,
   fetanagent_routine_deposit_broker_runtime;
+
+-- Preserve every v1 signed lease as a liveness signal. The bounded heartbeat
+-- is an additional signal only for the currently active, still-valid paired
+-- certificate. The supported age list remains exactly the v1 list.
+create or replace function app.routine_telebirr_signed_worker_recent(p_max_age interval)
+returns boolean
+language sql
+volatile
+security invoker
+set search_path = pg_catalog
+as $$
+  select p_max_age in (interval '45 seconds', interval '90 seconds', interval '5 minutes')
+    and exists (
+      select 1
+      from app.routine_telebirr_runtime_events activation
+      where activation.event_sequence = (
+        select pg_catalog.max(latest.event_sequence)
+        from app.routine_telebirr_runtime_events latest
+      )
+        and activation.event_kind = 'activate'
+        and activation.valid_until > pg_catalog.statement_timestamp()
+        and (
+          exists (
+            select 1 from app.routine_telebirr_broker_requests request
+            where request.certificate_id = activation.certificate_id
+              and request.operation = 'lease'
+              and request.completed_at >= activation.recorded_at
+              and request.completed_at > pg_catalog.statement_timestamp() - p_max_age
+          ) or exists (
+            select 1 from app.routine_telebirr_worker_heartbeat_v2 heartbeat
+            where heartbeat.singleton
+              and heartbeat.activation_event_sequence = activation.event_sequence
+              and heartbeat.certificate_id = activation.certificate_id
+              and heartbeat.signed_request_issued_at >= activation.recorded_at
+              and heartbeat.signed_request_issued_at <=
+                pg_catalog.statement_timestamp() + interval '2 seconds'
+              and heartbeat.signed_request_issued_at >
+                pg_catalog.statement_timestamp() - p_max_age
+              and app.agent_platform_companion_execution_certificate_is_active(
+                activation.certificate_id, activation.device_id,
+                activation.device_key_id, activation.no_money_signer_key_id,
+                pg_catalog.statement_timestamp()
+              )
+          )
+        )
+    )
+$$;
+alter function app.routine_telebirr_signed_worker_recent(interval) owner to postgres;
+revoke all on function app.routine_telebirr_signed_worker_recent(interval)
+  from public, anon, authenticated, service_role,
+    fetanagent_routine_deposit_broker,
+    fetanagent_routine_deposit_broker_runtime;
+
+-- Owner Home has an inline last-seen reader rather than the shared boolean
+-- function. Extend that exact reader without changing its Owner authorization
+-- or the existing v1 lease path.
+do $owner_overview$
+declare
+  v_definition text;
+  v_old_time constant text := 'pg_catalog.max(recent_lease.completed_at)';
+  v_new_time constant text :=
+    'pg_catalog.max(greatest(recent_lease.completed_at, recent_heartbeat.signed_request_issued_at))';
+  v_old_join constant text := ') recent_lease on true';
+  v_new_join constant text := $join$) recent_lease on true
+      left join lateral (
+        select heartbeat.signed_request_issued_at
+        from app.routine_telebirr_worker_heartbeat_v2 heartbeat
+        join app.routine_telebirr_runtime_events activation
+          on activation.event_sequence = heartbeat.activation_event_sequence
+        where heartbeat.singleton
+          and heartbeat.certificate_id = certificate.certificate_id
+          and activation.certificate_id = certificate.certificate_id
+          and activation.event_sequence = (
+            select pg_catalog.max(latest.event_sequence)
+            from app.routine_telebirr_runtime_events latest
+          )
+          and activation.event_kind = 'activate'
+          and activation.valid_until > v_checked_at
+          and heartbeat.signed_request_issued_at >= activation.recorded_at
+          and heartbeat.signed_request_issued_at <= v_checked_at + interval '2 seconds'
+        limit 1
+      ) recent_heartbeat on true$join$;
+begin
+  select pg_catalog.pg_get_functiondef(routine.oid) into v_definition
+  from pg_catalog.pg_proc routine
+  where routine.oid = 'app.get_owner_system_overview(uuid)'::pg_catalog.regprocedure
+    and routine.proowner = 'postgres'::pg_catalog.regrole
+    and routine.prosecdef
+    and routine.proconfig = array['search_path=pg_catalog, pg_temp']::text[]
+    and pg_catalog.strpos(routine.prosrc, v_old_time) > 0
+    and pg_catalog.strpos(routine.prosrc, v_old_join) > 0;
+  if v_definition is null then
+    raise exception 'The reviewed Owner Companion last-seen reader changed.';
+  end if;
+  v_definition := pg_catalog.replace(v_definition, v_old_time, v_new_time);
+  v_definition := pg_catalog.replace(v_definition, v_old_join, v_new_join);
+  execute v_definition;
+end;
+$owner_overview$;
 
 -- No grant or automated release. A separate activation must update exact
 -- bridge catalog preflight, route, client, and rollback before using this.

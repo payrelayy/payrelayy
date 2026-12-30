@@ -1,14 +1,14 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { isProxy } from 'node:util/types';
 
-/** Inert v2 read-only hint. A possible job must still use the existing v1 lease. */
+/** Inert v2 bounded idle hint and worker heartbeat. Possible work still uses v1. */
 export const ROUTINE_DEPOSIT_IDLE_PROBE_PATH =
   '/v3/companion/device/routine-deposits:idle-probe' as const;
 export const ROUTINE_DEPOSIT_IDLE_PROBE_VERSION = 2 as const;
 export const ROUTINE_DEPOSIT_IDLE_PROBE_MODE =
   'windows_companion_routine_deposit_idle_probe_v2' as const;
 export const ROUTINE_DEPOSIT_IDLE_PROBE_CAPABILITY =
-  'kemerbet.deposit.routine.read_only_idle_probe.v2' as const;
+  'kemerbet.deposit.routine.bounded_idle_probe.v2' as const;
 export const ROUTINE_DEPOSIT_IDLE_PROBE_RESPONSE_TRANSCRIPT =
   'agent-platform-companion-routine-idle-probe-response-transcript-v2' as const;
 

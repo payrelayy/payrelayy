@@ -62,6 +62,20 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
             randomBytes(32).toString('hex'),
           ],
         );
+        // Model a worker whose activation has already been live for minutes.
+        // This rollback-only event lets the 45/90-second readers be checked
+        // without waiting on wall-clock time or mutating immutable events.
+        await client.query(`insert into app.routine_telebirr_runtime_events (
+          request_key,event_kind,authorization_id,certificate_id,device_id,
+          device_key_id,no_money_signer_key_id,execution_signer_key_id,
+          platform_agent_account_id,valid_until,recorded_at
+        ) select $1::uuid,'activate',activation.authorization_id,
+          activation.certificate_id,activation.device_id,activation.device_key_id,
+          activation.no_money_signer_key_id,activation.execution_signer_key_id,
+          activation.platform_agent_account_id,activation.valid_until,
+          pg_catalog.statement_timestamp() - interval '2 minutes'
+          from app.routine_telebirr_runtime_events activation
+          order by activation.event_sequence desc limit 1`, [randomUUID()]);
         const bridgeSource = await readFile(
           join(
             getMigrationsDirectory(),
@@ -130,6 +144,19 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
           [signature],
         );
         expect(ungranted.rows).toEqual([{ allowed: false, text_result: true }]);
+        expect((await client.query<{ direct_access: boolean }>(
+          `select pg_catalog.has_table_privilege(
+            'fetanagent_routine_deposit_broker_runtime',
+            'app.routine_telebirr_worker_heartbeat_v2',
+            'select,insert,update,delete') as direct_access`,
+        )).rows).toEqual([{ direct_access: false }]);
+        expect((await client.query<{ owner_allowed: boolean; public_denied: boolean }>(
+          `select pg_catalog.has_function_privilege(
+              'fetanagent_owner_control_runtime',
+              'app.get_owner_system_overview(uuid)', 'execute') as owner_allowed,
+            not pg_catalog.has_function_privilege(
+              'public', 'app.get_owner_system_overview(uuid)', 'execute') as public_denied`,
+        )).rows).toEqual([{ owner_allowed: true, public_denied: true }]);
         expect(Object.values(await preflightAsRuntime()).every((value) => value === true)).toBe(
           true,
         );
@@ -155,13 +182,13 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
         expect((await preflightAsRuntime()).probe_grant_safe).toBe(false);
         await client.query('rollback to savepoint unsafe_catalog');
         await client.query('release savepoint unsafe_catalog');
-        const assessedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
-        const issuedAt = new Date(assessedAt.getTime() - 1000);
+        const issuedAt = new Date();
+        const assessedAt = new Date(issuedAt.getTime() + 1);
         const requestId = `bk2_${issuedAt.getTime()}_${randomBytes(16).toString('base64url')}`;
         const command = {
           contractVersion: 2,
           protocolMode: 'windows_companion_routine_deposit_idle_probe_v2',
-          capability: 'kemerbet.deposit.routine.read_only_idle_probe.v2',
+          capability: 'kemerbet.deposit.routine.bounded_idle_probe.v2',
           requestId,
           workerInstanceId: randomUUID(),
           expectedPlatformAgentAccountId: policy.accountId,
@@ -182,6 +209,21 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
           JSON.stringify(command),
           path,
         ];
+        const freshArgs = (): unknown[] => {
+          const currentIssuedAt = new Date();
+          return [
+            hash(), hash(), randomUUID(), certificate.certificateId,
+            certificate.deviceId, certificate.deviceKeyId,
+            currentIssuedAt, new Date(currentIssuedAt.getTime() + 60_000),
+            new Date(currentIssuedAt.getTime() + 1), certificate.signerKeyId,
+            'companion-execution-production-v1', hash(),
+            JSON.stringify({
+              ...command,
+              requestId: `bk2_${currentIssuedAt.getTime()}_${randomBytes(16).toString('base64url')}`,
+            }),
+            path,
+          ];
+        };
         const call = `select app.probe_routine_telebirr_broker_idle_v2(
           $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,
           $7::timestamptz,$8::timestamptz,$9::timestamptz,
@@ -221,7 +263,96 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
         await client.query(`update app.feature_switches set mode = 'disabled'::app.feature_mode
           where feature_key in ('payment_verification','deposit_execution')`);
         expect(await asRuntime(args)).toBe('idle');
+        const firstHeartbeat = await client.query<{
+          activation_event_sequence: string;
+          certificate_id: string;
+          signed_request_issued_at: Date;
+          recorded_at: Date;
+        }>(`select activation_event_sequence::text, certificate_id,
+          signed_request_issued_at, recorded_at
+          from app.routine_telebirr_worker_heartbeat_v2`);
+        expect(firstHeartbeat.rows).toHaveLength(1);
+        expect(firstHeartbeat.rows[0]?.certificate_id).toBe(certificate.certificateId);
+        expect(firstHeartbeat.rows[0]?.signed_request_issued_at).toEqual(issuedAt);
         expect(await asRuntime(args)).toBe('idle');
+        expect((await client.query(`select activation_event_sequence::text,
+          certificate_id, signed_request_issued_at, recorded_at
+          from app.routine_telebirr_worker_heartbeat_v2`)).rows).toEqual(firstHeartbeat.rows);
+        const live = await client.query<{ recent: boolean; observed: boolean }>(
+          `select app.routine_telebirr_signed_worker_recent(interval '45 seconds') as recent,
+            app.observe_routine_telebirr_worker_liveness() as observed`,
+        );
+        expect(live.rows).toEqual([{ recent: true, observed: true }]);
+        await client.query(`set local session authorization
+          'fetanagent_owner_control_runtime'`);
+        try {
+          const overview = await client.query<{ seen: Date }>(
+            `select (app.get_owner_system_overview($1::uuid)
+              ->> 'routineCompanionLastSeenAt')::timestamptz as seen`,
+            [getOwnerAuthUserId()],
+          );
+          expect(overview.rows[0]?.seen).toEqual(issuedAt);
+        } finally {
+          await client.query('reset session authorization');
+        }
+        await client.query('savepoint stale_heartbeat');
+        await client.query(`update app.routine_telebirr_worker_heartbeat_v2
+          set signed_request_issued_at = pg_catalog.statement_timestamp() - interval '46 seconds'`);
+        expect((await client.query<{ recent: boolean; recent90: boolean; observed: boolean }>(
+          `select app.routine_telebirr_signed_worker_recent(interval '45 seconds') as recent,
+            app.routine_telebirr_signed_worker_recent(interval '90 seconds') as recent90,
+            app.observe_routine_telebirr_worker_liveness() as observed`,
+        )).rows).toEqual([{ recent: false, recent90: true, observed: true }]);
+        const olderSeen = (await client.query<{ signed_request_issued_at: Date }>(
+          'select signed_request_issued_at from app.routine_telebirr_worker_heartbeat_v2',
+        )).rows[0]!.signed_request_issued_at;
+        await client.query(`set local session authorization
+          'fetanagent_owner_control_runtime'`);
+        try {
+          expect((await client.query<{ seen: Date }>(
+            `select (app.get_owner_system_overview($1::uuid)
+              ->> 'routineCompanionLastSeenAt')::timestamptz as seen`,
+            [getOwnerAuthUserId()],
+          )).rows[0]?.seen).toEqual(olderSeen);
+        } finally {
+          await client.query('reset session authorization');
+        }
+        await client.query(`update app.routine_telebirr_worker_heartbeat_v2
+          set signed_request_issued_at = pg_catalog.statement_timestamp() - interval '91 seconds'`);
+        expect((await client.query<{ observed: boolean }>(
+          'select app.observe_routine_telebirr_worker_liveness() as observed',
+        )).rows).toEqual([{ observed: false }]);
+        await client.query(`insert into app.routine_telebirr_broker_requests (
+          request_id,http_replay_identity,http_request_body_digest,command_digest,
+          certificate_id,operation,command_body,result_body,assessed_at
+        ) values ($1::uuid,$2::text,$3::text,$4::text,$5::uuid,
+          'lease','{}'::jsonb,'null'::jsonb,pg_catalog.statement_timestamp())`, [
+          randomUUID(), hash(), hash(), hash(), certificate.certificateId,
+        ]);
+        expect((await client.query<{ recent: boolean }>(
+          `select app.routine_telebirr_signed_worker_recent(interval '45 seconds') as recent`,
+        )).rows).toEqual([{ recent: true }]);
+        await client.query('rollback to savepoint stale_heartbeat');
+        await client.query('release savepoint stale_heartbeat');
+        expect((await client.query<{ recent: boolean }>(
+          `select app.routine_telebirr_signed_worker_recent(interval '45 seconds') as recent`,
+        )).rows).toEqual([{ recent: true }]);
+        await client.query('savepoint rotated_activation');
+        await client.query(`insert into app.routine_telebirr_runtime_events (
+          request_key,event_kind,authorization_id,certificate_id,device_id,
+          device_key_id,no_money_signer_key_id,execution_signer_key_id,
+          platform_agent_account_id,valid_until,reason_code
+        ) select $1::uuid,'disable',activation.authorization_id,
+          activation.certificate_id,activation.device_id,activation.device_key_id,
+          activation.no_money_signer_key_id,activation.execution_signer_key_id,
+          activation.platform_agent_account_id,activation.valid_until,'rotation'
+          from app.routine_telebirr_runtime_events activation
+          order by activation.event_sequence desc limit 1`, [randomUUID()]);
+        expect((await client.query<{ recent: boolean }>(
+          `select app.routine_telebirr_signed_worker_recent(interval '45 seconds') as recent`,
+        )).rows).toEqual([{ recent: false }]);
+        await client.query('rollback to savepoint rotated_activation');
+        await client.query('release savepoint rotated_activation');
         await client.query('savepoint invalid_probe');
         await client.query(`set local session authorization
           'fetanagent_routine_deposit_broker_runtime'`);
@@ -234,9 +365,27 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
         ).rejects.toThrow();
         await client.query('rollback to savepoint invalid_probe');
         await client.query('release savepoint invalid_probe');
+        await client.query('savepoint expired_probe');
+        const staleIssuedAt = new Date(Date.now() - 11_000);
+        const staleArgs = [
+          ...freshArgs().slice(0, 6), staleIssuedAt,
+          new Date(staleIssuedAt.getTime() + 60_000), new Date(),
+          ...args.slice(9, 12),
+          JSON.stringify({
+            ...command,
+            requestId: `bk2_${staleIssuedAt.getTime()}_${randomBytes(16).toString('base64url')}`,
+          }),
+          path,
+        ];
+        await expect(asRuntime(staleArgs)).rejects.toThrow();
+        await client.query('rollback to savepoint expired_probe');
+        await client.query('release savepoint expired_probe');
+        expect((await client.query<{ signed_request_issued_at: Date }>(
+          'select signed_request_issued_at from app.routine_telebirr_worker_heartbeat_v2',
+        )).rows[0]?.signed_request_issued_at).toEqual(issuedAt);
         await client.query(`update app.feature_switches set mode = 'live'::app.feature_mode
           where feature_key in ('payment_verification','deposit_execution')`);
-        expect(await asRuntime(args)).toBe('idle');
+        expect(await asRuntime(freshArgs())).toBe('idle');
         await client.query('savepoint paused_lane');
         await client.query(
           `insert into app.routine_telebirr_runtime_pauses (
@@ -246,10 +395,10 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
           order by event.event_sequence desc limit 1`,
           [randomUUID(), certificate.certificateId],
         );
-        expect(await asRuntime(args)).toBe('idle');
+        expect(await asRuntime(freshArgs())).toBe('idle');
         await client.query('rollback to savepoint paused_lane');
         await client.query('release savepoint paused_lane');
-        expect(await asRuntime(args)).toBe('idle');
+        expect(await asRuntime(freshArgs())).toBe('idle');
         await client.query('savepoint revoked_device');
         await client.query(
           `insert into app.agent_platform_companion_device_revocations (
@@ -263,12 +412,18 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
             new Date(assessedAt.getTime() - 1000),
           ],
         );
-        await expect(asRuntime(args)).rejects.toThrow();
+        expect((await client.query<{ recent: boolean }>(
+          `select app.routine_telebirr_signed_worker_recent(interval '45 seconds') as recent`,
+        )).rows).toEqual([{ recent: false }]);
+        await expect(asRuntime(freshArgs())).rejects.toThrow();
         await client.query('rollback to savepoint revoked_device');
         await client.query('release savepoint revoked_device');
-        expect(await asRuntime(args)).toBe('idle');
+        expect(await asRuntime(freshArgs())).toBe('idle');
         await paidJob(client, 2501);
-        expect(await asRuntime(args)).toBe('work_possible');
+        expect(await asRuntime(freshArgs())).toBe('work_possible');
+        expect((await client.query<{ count: number }>(
+          'select count(*)::integer as count from app.routine_telebirr_worker_heartbeat_v2',
+        )).rows).toEqual([{ count: 1 }]);
         expect(
           (
             await client.query<{ count: number }>(

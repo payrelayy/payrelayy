@@ -264,7 +264,7 @@ export function createRoutineDepositHttpStore(
       const probe = Object.freeze({
         contractVersion: 2,
         protocolMode: 'windows_companion_routine_deposit_idle_probe_v2',
-        capability: 'kemerbet.deposit.routine.read_only_idle_probe.v2',
+        capability: 'kemerbet.deposit.routine.bounded_idle_probe.v2',
         requestId,
         workerInstanceId,
         expectedPlatformAgentAccountId: options.expectedPlatformAgentAccountId,

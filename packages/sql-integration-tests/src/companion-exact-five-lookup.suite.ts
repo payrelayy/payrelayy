@@ -376,7 +376,7 @@ function resultEnvelope(
   };
 }
 
-const claimSql = `
+export const claimSql = `
   select * from app.claim_agent_platform_companion_lookup_assignment(
     $1::text, $2::text, $3::text, $4::text, $5::text, $6::text,
     $7::timestamptz, $8::timestamptz, $9::timestamptz, $10::text
@@ -391,7 +391,7 @@ const acceptSql = `
   )
 `;
 
-async function retireLegacyProfiles(client: Client): Promise<void> {
+export async function retireLegacyProfiles(client: Client): Promise<void> {
   await client.query(`
     update app.private_owner_kemerbet_agent_profile_revisions profile
        set retired_at = clock_timestamp()
@@ -407,7 +407,7 @@ async function retireLegacyProfiles(client: Client): Promise<void> {
   `);
 }
 
-function idlePollValues(paired: Awaited<ReturnType<typeof createPairedDevice>>): SqlValue[] {
+export function idlePollValues(paired: Awaited<ReturnType<typeof createPairedDevice>>): SqlValue[] {
   const assessedAt = canonicalNow();
   return [
     sha(`idle-replay:${randomUUID()}`),

@@ -1,26 +1,29 @@
 # FetanAgent
 
-For the current non-financial operations scope, Owner download troubleshooting, and the meaning
-of Telegram polling health, see
-[`docs/nonfinancial-operations.md`](docs/nonfinancial-operations.md). The production web, Owner,
-Telegram transport, and device-enrollment services are deployed; older staging/default-off
-descriptions below inventory earlier implementation boundaries, not the current deployment state.
-Neither running services nor a connected companion establish payment capability or public-launch
-readiness. Financial execution remains disabled.
+FetanAgent has production bot, Owner, and deposit services. Check the current Owner controls,
+deployed revision, and reviewed
+[production runtime workflow](.github/workflows/production-runtime.yml) before making
+operational or financial decisions. The implementation inventory below records earlier development
+boundaries and is not a statement of current switches, provider availability, or payment status.
 
-The canonical plain-language path from the current public, financially disabled release through the
-five-account real-money pilot and a later separate public launch is
-[`docs/real-money-go-live-phases.md`](docs/real-money-go-live-phases.md). Use that phase map for
-progress reporting and do not skip its exit gates.
+For historical non-financial operations and Telegram polling behavior, see
+[`docs/nonfinancial-operations.md`](docs/nonfinancial-operations.md). The original five-account
+pilot plan is preserved in the archived
+[`docs/real-money-go-live-phases.md`](docs/real-money-go-live-phases.md); it is not a deployment
+runbook for the retired staging Supabase project, Droplet, or GitHub environment.
 
 FetanAgent's initial customer release is Telegram-bot-only, following the operator's scope decision
 on 2026-09-03. Completing and validating the bot's deposit, withdrawal, status, and support flows is
 the priority. Customer app/web development is deferred until the bot is complete and reliable;
 customer web accounts, email/password sign-in, and PWA deployment are not initial-launch requirements.
-Existing private Owner controls and the local KemerBet companion remain operational support for the
-bot. This scope decision does not change any running service or financial activation gate. Product
-copy is English-only. The [phase map](docs/real-money-go-live-phases.md) governs the Telegram-first
-delivery sequence.
+Existing private Owner controls and the local KemerBet companion support the bot. Product copy is
+English-only. The archived [phase map](docs/real-money-go-live-phases.md) records the original
+Telegram-first delivery sequence.
+
+## Historical implementation inventory
+
+The source inventory below was written during the original staging buildout. Its default-off and
+unprovisioned statements describe that period, not the current production deployment.
 
 The repository implements an English-only Telegram bot with public action onboarding, a unified
 default-off customer deposit intake/status boundary for web and Telegram, a disabled authoritative
@@ -66,12 +69,12 @@ The path remains operationally disabled: no selector, binding, HMAC key, browser
 login, live database switch, or authoritative-verifier service is deployed or provisioned with
 runtime credentials by the repository.
 
-## Current safety status
+## Historical safety inventory
 
 The customer-web details below inventory preserved source for a future phase. They are not
 additional deliverables for the initial Telegram launch; shared financial safeguards still apply.
 
-The current foundation is deliberately safe:
+At the time of this inventory, the foundation was deliberately disabled by default:
 
 - `apps/customer-web` and `@fetanagent/customer-web-auth-runtime` implement a reviewed SSR/PWA Auth
   foundation. A pinned non-root Docker target and isolated image smoke now build the real service,
@@ -156,7 +159,7 @@ The current foundation is deliberately safe:
 - the historical generic private Telegram inbox procedure is retired. Telegram action onboarding
   creates a customer identity without an invitation; Player validation and financial eligibility
   remain separate gates. The former beta invite route and Owner controls are retired;
-- the staging bot can now show an admitted-user menu and record a non-claiming KemerBet Player-ID
+- the former staging bot could show an admitted-user menu and record a non-claiming KemerBet Player-ID
   request as `pending` through a dedicated database role and durable action nonce store.
 - pending or merely found Player IDs are not usable for deposits; the legacy audited ownership
   confirmation creates only the validated association and does not grant financial eligibility;
@@ -165,7 +168,7 @@ The current foundation is deliberately safe:
   `verification_pending` atomically with one private verify job. Every new intent still requires a
   separate latest `eligible` decision; no current customer runtime can write that decision, and all
   financial feature switches remain disabled;
-- the private staging operations service may append a redacted local-fixture assessment and one
+- the former private staging operations service could append a redacted local-fixture assessment and one
   advisory review decision, but neither record is provider evidence or a payment approval; and
 - the Stage 1A CBE Birr shadow contract and private job/result boundary remain advisory and
   operationally inert: internal enqueue/list access accepts only normalized safe facts, processing
@@ -208,14 +211,14 @@ read or receive `TELEGRAM_BOT_TOKEN`; only the bot runtime reads it, and only wh
 explicitly enabled. Deploy with separate per-process secret sets rather than a shared production
 environment file.
 
-## Current and planned components
+## Historical component inventory
 
 | Component                                                   | Responsibility                                                                                                                       |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `apps/customer-web`                                         | Deferred customer SSR/PWA workspace; preserved source for a later release                                                            |
 | `apps/api`                                                  | Private Telegram actions, protected deposit intake/status, and audit boundaries                                                      |
-| `apps/admin`                                                | Private staging operations and one-use no-money Android pairing issuer; not the public neutral workspace                             |
-| `apps/bot`                                                  | Initial customer surface; existing staging transport to complete and validate                                                        |
+| `apps/admin`                                                | Owner operations and one-use Android pairing issuer; this row records the earlier no-money stage                                     |
+| `apps/bot`                                                  | Telegram customer surface; this row records the former staging transport stage                                                       |
 | `apps/worker`                                               | Disabled pure shadow planners; no provider transport or database runner                                                              |
 | `apps/maintenance`                                          | Internal nonce-retention privilege preflight; no scheduler or purge command                                                          |
 | `apps/executor`                                             | Guarded one-shot KemerBet executor/runtime; deployment remains unprovisioned                                                         |
@@ -272,8 +275,8 @@ FetanAgent-created customer, team-workspace, documentation, PDF, and exported-fi
 English only in version 1. Payment evidence and names may remain in the source language because they
 are data, not interface copy. See [docs/language-policy.md](docs/language-policy.md).
 
-See [docs/real-money-go-live-phases.md](docs/real-money-go-live-phases.md) for the initial Telegram
-release scope and gates. [docs/standalone-web-pwa.md](docs/standalone-web-pwa.md) preserves the
+See the archived [docs/real-money-go-live-phases.md](docs/real-money-go-live-phases.md) for the
+original Telegram release scope and gates. [docs/standalone-web-pwa.md](docs/standalone-web-pwa.md) preserves the
 deferred web product design, session/recovery status, optional Telegram-history link, PWA lifecycle,
 and vocabulary. See [docs/architecture.md](docs/architecture.md),
 [docs/database-access.md](docs/database-access.md),

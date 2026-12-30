@@ -1,8 +1,14 @@
 # Telegram deposit proof tracking
 
-This is the first implemented slice of the
+> **Archived September 2026 simulation release.** This describes the former dry-run proof
+> tracking flow, not current customer deposit behavior. The staging API and bot named below have
+> been retired. Do not deploy them or use this document for a release; consult the current
+> [production runtime workflow](../.github/workflows/production-runtime.yml) and Owner
+> controls for live state.
+
+This was the first implemented slice of the
 [Telegram-first deposit milestone](real-money-go-live-phases.md#next-delivery-milestone--telegram-deposit-from-submission-to-confirmed-result).
-It makes the existing amount-free dry-run proof submission trackable. It does not verify a payment,
+It made the amount-free dry-run proof submission trackable. It did not verify a payment,
 create a financial job, or activate the KemerBet companion.
 
 ## Customer flow
@@ -17,9 +23,9 @@ create a financial job, or activate the KemerBet companion.
    button. No amount, raw payment reference, or Player ID is encoded into that reference.
 3. The customer can press the button or send `/deposit_status p1.<opaque token>` in their private
    chat. Repeated checks and a restarted bot use the same persisted proof request.
-4. The response identifies the payment provider and says the reference was received in staging.
-   It explicitly states that no payment was verified, credited, or moved. `/help` explains the
-   button-first flow and the staging boundary without requiring command syntax.
+4. In that simulation release, the response identified the payment provider and said the reference
+   was received in staging. It explicitly stated that no payment was verified, credited, or moved.
+   `/help` explained the button-first flow and that historical staging boundary.
 
 An unknown request, a request belonging to another customer or Telegram identity, and an
 unavailable request receive the same customer-facing status-unavailable response. A copied button
@@ -76,19 +82,19 @@ unprefixed `/deposit_status <token>` command continues to identify legacy deposi
 never retries a failed proof lookup against the deposit-intent getter, or treats the two IDs as
 interchangeable. Both command and callback routes use the same authenticated proof lookup.
 
-## Rollout and remaining work
+## Historical rollout and remaining work at that time
 
-Release `8e46eabb770680cd4885a09815df7f8e0aec73e1` is deployed to the existing staging API/bot.
+Release `8e46eabb770680cd4885a09815df7f8e0aec73e1` was deployed to the former staging API/bot.
 The private status migration, exact eleven-function catalog, real bot identity, retained-queue
 startup, and public HTTPS checks were verified on 2026-09-03. The supported commands are also
 published in Telegram's private-chat command menu. See the
 original Git history for exact GitHub runs, Supabase ledger mapping, availability deadline, and
 limits of the checks.
 
-The migration and updated API must be deployed together because the exact runtime function
-allowlist changes from ten to eleven. An old database fails the new preflight, and an old API
-preflight rejects the added function. Coordinate the normal API/bot rollout and readiness check;
-do not broaden grants or disable the preflight to make mismatched versions start.
+At that release, the migration and API had to be deployed together because the exact runtime
+function allowlist changed from ten to eleven. An old database failed the new preflight, and an
+old API preflight rejected the added function. This compatibility note is historical, not a
+deployment instruction for the retired staging API or bot.
 
 Existing `deposit_proof_requests` are immutable simulation records. A later change to a runtime
 financial switch does not turn these records into live requests or change their tracking status.

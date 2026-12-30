@@ -1,9 +1,15 @@
 # Inactive VM runbook
 
-## Purpose and scope
+> **Archived inactive-VM record.** The staging Droplet and staging deployment path have been
+> retired. This runbook preserves the former build-only boundary for audit history; it must not
+> be used to provision, restart, or deploy a FetanAgent VM. Use the reviewed
+> [production runtime workflow](../../.github/workflows/production-runtime.yml) and
+> current Owner controls for live operations.
 
-This runbook governs the FetanAgent London VM while it is an **inactive build
-environment only**. It is not a customer-facing service runbook.
+## Purpose and scope at the time
+
+This runbook governed the FetanAgent London VM while it was an **inactive build
+environment only**. It was not a customer-facing service runbook.
 
 At this stage, the VM may contain a sealed source release and a locally built
 inactive API image. It must not run a FetanAgent container, publish a port,
@@ -27,9 +33,8 @@ Before and after any build-only validation, the operator must be able to show:
 - no application secret has been placed in the repository, image, Compose file,
   shell history, or chat transcript.
 
-Read-only evidence commands may be run by an approved VM administrator. Adapt
-the release path and image tag to the reviewed release; do not use these
-commands to select an unreviewed branch.
+The read-only evidence commands below were for an approved VM administrator at that time.
+Do not use them to select an unreviewed branch or operate a current host.
 
 ```bash
 set -euo pipefail
@@ -85,7 +90,8 @@ image whose tag or revision label does not match the sealed release.
 
 ## Backup acceptance
 
-Enabling DigitalOcean backups is not sufficient for staging eligibility. Record
+Enabling DigitalOcean backups was not sufficient for the former staging eligibility. The old
+check recorded
 the following evidence only after DigitalOcean shows an automatically-created
 backup image for the correct VM, with type `backup` and status `available`:
 
@@ -114,7 +120,8 @@ found:
 
 ## Go/no-go checklist
 
-All items below must be true before proposing a private staging deployment:
+The following was the former private staging checklist. It no longer grants deployment
+eligibility and must not be used to bring the retired VM back online:
 
 - [ ] A first DigitalOcean backup artifact has been verified and a restore-test
       plan has been approved.
@@ -130,8 +137,8 @@ All items below must be true before proposing a private staging deployment:
       bot outbox and private transport wiring, have been separately reviewed.
 - [ ] A reviewed HTTPS/domain/proxy plan exists before any public endpoint.
 
-Until every item is checked, the only allowed FetanAgent actions are source
-inspection and build-only validation under the inactive contract.
+At the time, the inactive contract allowed only source inspection and build-only validation.
+Current operations require a separate, reviewed production procedure.
 
 ## Repeatable evidence drill
 
@@ -140,7 +147,8 @@ this runbook. It is intentionally fail-closed and read-only: it neither starts
 nor pulls a container, reads a secret, changes a system service, or changes the
 firewall.
 
-Run it only as root against a sealed, reviewed release:
+The historical command below was run only as root against a sealed, reviewed release. Do not run
+it against a current host or use it to revive the retired staging VM:
 
 ```bash
 /srv/fetanagent/releases/<reviewed-commit>/infra/operations/verify-inactive-vm.sh \

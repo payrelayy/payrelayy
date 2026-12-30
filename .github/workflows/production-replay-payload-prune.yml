@@ -360,6 +360,14 @@ jobs:
             >>"$GITHUB_STEP_SUMMARY"
           [[ "$CONFIRMED_MODE" == 'prune' ]] || exit 0
 
+          baseline_progress="$(psql_scalar "select scanned_rows, mirrored_rows, deleted_rows,
+            completed_sweeps from app.replay_payload_retention_progress
+            where source_name = '$CONFIRMED_SOURCE'")"
+          [[ "$baseline_progress" =~ ^[0-9]+\|[0-9]+\|[0-9]+\|[0-9]+$ ]] || {
+            echo '::error::The source baseline progress counters were unavailable.' >&2
+            exit 1
+          }
+
           case "$CONFIRMED_SOURCE" in
             broker)
               batch_sql="select scanned, mirrored, deleted, sweep_complete
@@ -410,6 +418,14 @@ jobs:
           IFS='|' read -r available_bytes provisioned_bytes <<<"$disk"
           final_media_latency="$(media_intake_latency_sample)"
           [[ "$final_media_latency" =~ ^[0-9]+\|([0-9]+(\.[0-9]+)?|n/a)$ ]]
+          durable_progress="$(psql_scalar "select scanned_rows, mirrored_rows, deleted_rows,
+            completed_sweeps from app.replay_payload_retention_progress
+            where source_name = '$CONFIRMED_SOURCE'")"
+          node infra/operations/verify-replay-prune-progress.mjs \
+            "$CONFIRMED_SOURCE" "$baseline_progress" "$durable_progress" \
+            "$scanned_total|$mirrored_total|$deleted_total" "$completed"
+          printf 'Durable source progress (scanned|mirrored|deleted|sweeps): %s\n' \
+            "$durable_progress" >>"$GITHUB_STEP_SUMMARY"
           printf 'Rows scanned this run: %s\nNew fingerprints: %s\nPayloads pruned: %s\nSweep complete: %s\nLongest batch wall time ms: %s\nFinal WAL bytes: %s\nFinal database bytes: %s\nFinal filesystem available bytes: %s\nMedia intake sample after (count|p95 seconds): %s\nWaiting lock count after: %s\n' \
             "$scanned_total" "$mirrored_total" "$deleted_total" "$completed" \
             "$max_batch_ms" "$wal_bytes" "$database_bytes" "$available_bytes" \

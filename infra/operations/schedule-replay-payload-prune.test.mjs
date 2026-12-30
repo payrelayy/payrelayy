@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   dispatchScheduledPrune,
   planScheduledPrune,
+  recentUtcDays,
   requireHealthyRecentPrunes,
   SCHEDULE_SOURCES,
 } from './schedule-replay-payload-prune.mjs';
@@ -31,6 +32,7 @@ function completedRun({
   source,
   mode = 'prune',
   conclusion = 'success',
+  createdAt = '2026-12-30T11:30:00Z',
   updatedAt = '2026-12-30T11:45:00Z',
   title,
 }) {
@@ -44,7 +46,7 @@ function completedRun({
     status: 'completed',
     conclusion,
     display_title: title ?? `Replay ${mode} ${source} (1 batches)`,
-    created_at: '2026-12-30T08:00:00Z',
+    created_at: createdAt,
     updated_at: updatedAt,
   };
 }
@@ -59,11 +61,21 @@ function healthyRuns() {
 function mockRunHistory(runs = healthyRuns()) {
   return async (url, options) => {
     if (options.method === 'POST') return { status: 204 };
-    if (String(url).includes('status=completed'))
+    const search = new URL(url).searchParams;
+    const created = search.get('created');
+    if (created) {
+      const [dayStart, dayEnd] = created.split('..');
+      assert.equal(dayStart, dayEnd);
+      const matches = runs.filter((run) => run.created_at.startsWith(dayStart));
+      const start = (Number(search.get('page')) - 1) * 100;
       return {
         status: 200,
-        json: async () => ({ total_count: runs.length, workflow_runs: runs }),
+        json: async () => ({
+          total_count: matches.length,
+          workflow_runs: matches.slice(start, start + 100),
+        }),
       };
+    }
     return { status: 200, json: async () => ({ total_count: 0, workflow_runs: [] }) };
   };
 }
@@ -153,7 +165,7 @@ test('clean active-run checks dispatch one exact manual prune request', async ()
     },
   });
   assert.equal(result, 'dispatched');
-  assert.equal(requests.filter((request) => request.options.method === 'GET').length, 6);
+  assert.equal(requests.filter((request) => request.options.method === 'GET').length, 48);
   const posts = requests.filter((request) => request.options.method === 'POST');
   assert.equal(posts.length, 1);
   assert.ok(posts[0].url.endsWith('/production-replay-payload-prune.yml/dispatches'));
@@ -291,12 +303,17 @@ test('both sources need a fresh typed successful prune; legacy titles and stale 
     () =>
       requireHealthyRecentPrunes(
         [
-          completedRun({ id: 101, source: 'broker', updatedAt: '2026-12-30T09:00:00Z' }),
+          completedRun({
+            id: 101,
+            source: 'broker',
+            createdAt: '2026-12-30T08:00:00Z',
+            updatedAt: '2026-12-30T09:00:00Z',
+          }),
           healthyRuns()[1],
         ],
         { nowMs: NOW },
       ),
-    /stale/u,
+    /created too long ago/u,
   );
 });
 
@@ -312,6 +329,213 @@ test('a new reviewed main SHA needs fresh successful source seeds', () => {
       }),
     /another main SHA/u,
   );
+});
+
+test('a weeks-old successful re-run cannot seed a new schedule', () => {
+  const rerun = completedRun({
+    id: 103,
+    source: 'broker',
+    createdAt: '2026-12-02T10:00:00Z',
+    updatedAt: '2026-12-30T11:59:00Z',
+  });
+  assert.throws(
+    () => requireHealthyRecentPrunes([...healthyRuns(), rerun], { nowMs: NOW }),
+    /created too long ago/u,
+  );
+});
+
+test('UTC-day lookback covers the longest GitHub run plus a day of margin', () => {
+  const days = recentUtcDays(NOW);
+  assert.equal(days.length, 37);
+  assert.equal(days[0], '2026-11-24');
+  assert.equal(days.at(-1), '2026-12-30');
+  assert.equal(new Set(days).size, days.length);
+  const yearBoundary = recentUtcDays(Date.parse('2027-01-01T00:00:00Z'));
+  assert.equal(yearBoundary.at(-1), '2027-01-01');
+  assert.equal(yearBoundary.at(-2), '2026-12-31');
+});
+
+test('a failure created weeks earlier but completed after the seeds opens the circuit', async () => {
+  const runs = [
+    ...healthyRuns(),
+    completedRun({
+      id: 103,
+      source: 'broker',
+      conclusion: 'failure',
+      createdAt: '2026-12-02T10:00:00Z',
+      updatedAt: '2026-12-30T11:59:00Z',
+    }),
+  ];
+  await assert.rejects(
+    dispatchScheduledPrune({
+      plan: planFor(),
+      token: 'test-token',
+      nowMs: NOW,
+      fetchImpl: mockRunHistory(runs),
+    }),
+    /latest broker prune did not succeed/u,
+  );
+});
+
+test('a full second daily page is read before dispatch', async () => {
+  const preflights = Array.from({ length: 99 }, (_, index) =>
+    completedRun({ id: 200 + index, source: 'broker', mode: 'preflight_only' }),
+  );
+  const requests = [];
+  const result = await dispatchScheduledPrune({
+    plan: planFor(),
+    token: 'test-token',
+    nowMs: NOW,
+    fetchImpl: async (url, options) => {
+      requests.push(String(url));
+      return mockRunHistory([...healthyRuns(), ...preflights])(url, options);
+    },
+  });
+  assert.equal(result, 'dispatched');
+  assert.equal(requests.filter((url) => url.includes('page=2')).length, 1);
+});
+
+test('daily search cap, changed page count, and final active check fail closed', async () => {
+  const crowded = [
+    ...healthyRuns(),
+    ...Array.from({ length: 199 }, (_, index) =>
+      completedRun({ id: 300 + index, source: 'broker', mode: 'preflight_only' }),
+    ),
+  ];
+  await assert.rejects(
+    dispatchScheduledPrune({
+      plan: planFor(),
+      token: 'test-token',
+      nowMs: NOW,
+      fetchImpl: mockRunHistory(crowded),
+    }),
+    /completed-run response invalid/u,
+  );
+  const paged = crowded.slice(0, 101);
+  await assert.rejects(
+    dispatchScheduledPrune({
+      plan: planFor(),
+      token: 'test-token',
+      nowMs: NOW,
+      fetchImpl: async (url, options) => {
+        const response = await mockRunHistory(paged)(url, options);
+        if (String(url).includes('page=2')) {
+          return {
+            status: 200,
+            json: async () => ({
+              total_count: 102,
+              workflow_runs: [
+                ...paged.slice(100),
+                completedRun({ id: 999, source: 'broker', mode: 'preflight_only' }),
+              ],
+            }),
+          };
+        }
+        return response;
+      },
+    }),
+    /run history changed/u,
+  );
+  let activeReads = 0;
+  let posted = false;
+  const result = await dispatchScheduledPrune({
+    plan: planFor(),
+    token: 'test-token',
+    nowMs: NOW,
+    fetchImpl: async (url, options) => {
+      if (options.method === 'POST') posted = true;
+      if (String(url).includes('status=waiting') && ++activeReads === 2) {
+        return {
+          status: 200,
+          json: async () => ({ total_count: 1, workflow_runs: [{ id: 123 }] }),
+        };
+      }
+      return mockRunHistory()(url, options);
+    },
+  });
+  assert.equal(result, 'active-prune-exists');
+  assert.equal(posted, false);
+});
+
+test('duplicate page IDs and a row outside its UTC creation day stop dispatch', async () => {
+  const preflights = Array.from({ length: 99 }, (_, index) =>
+    completedRun({ id: 400 + index, source: 'broker', mode: 'preflight_only' }),
+  );
+  const runs = [...healthyRuns(), ...preflights];
+  for (const change of [
+    (response) => ({ ...response, workflow_runs: [runs[0]] }),
+    (response) => ({
+      ...response,
+      workflow_runs: [{ ...response.workflow_runs[0], created_at: '2026-12-29T23:59:59Z' }],
+    }),
+  ]) {
+    let posted = false;
+    await assert.rejects(
+      dispatchScheduledPrune({
+        plan: planFor(),
+        token: 'test-token',
+        nowMs: NOW,
+        fetchImpl: async (url, options) => {
+          if (options.method === 'POST') posted = true;
+          const response = await mockRunHistory(runs)(url, options);
+          if (!String(url).includes('page=2')) return response;
+          const data = await response.json();
+          return { status: 200, json: async () => change(data) };
+        },
+      }),
+    );
+    assert.equal(posted, false);
+  }
+});
+
+test('a fast run created after the first current-day read stops dispatch', async () => {
+  let currentDayReads = 0;
+  let posted = false;
+  await assert.rejects(
+    dispatchScheduledPrune({
+      plan: planFor(),
+      token: 'test-token',
+      nowMs: NOW,
+      fetchImpl: async (url, options) => {
+        if (options.method === 'POST') posted = true;
+        const search = new URL(url).searchParams;
+        if (search.get('created') === '2026-12-30..2026-12-30' && ++currentDayReads === 2) {
+          return mockRunHistory([
+            ...healthyRuns(),
+            completedRun({
+              id: 999,
+              source: 'broker',
+              conclusion: 'failure',
+              updatedAt: '2026-12-30T11:59:00Z',
+            }),
+          ])(url, options);
+        }
+        return mockRunHistory()(url, options);
+      },
+    }),
+    /run history changed/u,
+  );
+  assert.equal(posted, false);
+});
+
+test('a scan crossing five minutes or UTC midnight stops before dispatch', async () => {
+  for (const finishedAt of [NOW + 6 * 60_000, Date.parse('2026-12-31T00:00:00Z')]) {
+    let posted = false;
+    await assert.rejects(
+      dispatchScheduledPrune({
+        plan: planFor(),
+        token: 'test-token',
+        nowMs: NOW,
+        clockImpl: () => finishedAt,
+        fetchImpl: async (url, options) => {
+          if (options.method === 'POST') posted = true;
+          return mockRunHistory()(url, options);
+        },
+      }),
+      /scan crossed its time window/u,
+    );
+    assert.equal(posted, false);
+  }
 });
 
 test('the dispatcher denies a new main SHA before POST', async () => {
@@ -368,7 +592,7 @@ test('malformed or incomplete completed-run history fails closed', async () => {
         nowMs: NOW,
         fetchImpl: async (url, options) => {
           methods.push(options.method);
-          if (String(url).includes('status=completed')) return badResponse;
+          if (String(url).includes('created=')) return badResponse;
           return mockRunHistory()(url, options);
         },
       }),

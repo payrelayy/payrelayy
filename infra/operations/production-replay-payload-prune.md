@@ -205,11 +205,12 @@ fails or skips before creating a new request.
 
 The manual workflow now puts its validated mode, source, and batch limit in
 the GitHub run name. The dormant dispatcher refuses to send another run unless
-**both** sources have a typed, successful prune run completed within the last
-two hours on the exact reviewed main commit. A new main commit needs fresh
+**both** sources have a typed, successful prune run created and completed within
+the last two hours on the exact reviewed main commit. A new main commit needs fresh
 manual source seeds. An older generic run name, including the pilots before
 this change, cannot seed that gate: GitHub's completed-run API does not expose dispatch
 inputs, so it cannot distinguish an old prune from a read-only preflight.
+Re-running a weeks-old successful workflow cannot make it a fresh source seed.
 The latest typed prune for either source must be successful, and any failed,
 cancelled, timed-out, or otherwise non-successful workflow completed after
 the older of those two successful source runs opens the circuit. A later
@@ -217,12 +218,27 @@ successful preflight cannot clear a failed prune. After investigating a
 failure, an operator must complete a new guarded manual prune for each source
 to re-establish the two-source healthy window. An API error, malformed or
 incomplete history, or stale source run also stops dispatch. The dispatcher
-accepts at most 100 completed main-branch workflow runs total. It stops at
-101 rather than trusting a first page that could hide an older-created run
-that completed late. A separately reviewed paginated or durable outcome
-record is necessary before a sustained schedule can exceed this cap. This
-checks workflow outcomes, **not** how many rows were deleted; a protected durable
-progress check is still required before an active rolling schedule.
+searches 37 separate UTC creation days, including today and 36 previous days.
+This covers GitHub's [35-day workflow-run maximum](https://docs.github.com/en/actions/reference/limits)
+with a calendar-day margin; GitHub permits [re-runs only within 30 days](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
+A run created weeks before the source seeds but completed later is therefore
+included in the failure check. A successful old re-run cannot seed dispatch.
+Each daily search is paginated and checked for complete counts, unique IDs,
+matching creation dates, and expected workflow identity. GitHub caps filtered
+searches at [1,000 results](https://docs.github.com/en/rest/actions/workflow-runs);
+this code stops at 201 runs on one UTC day to leave room for its API budget.
+The current UTC day's first page is read again after the full scan to catch a
+new run that started and completed during it. A scan lasting over five minutes
+or crossing UTC midnight stops. At six proposed dispatches/hour,
+at most 75 daily page reads plus 10 active-run reads per dispatch make 510
+reads/hour, before other repository usage, below
+the usual [1,000/hour `GITHUB_TOKEN` limit](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
+Rate limits, a burst above 200 daily runs, and a read-to-dispatch race still
+stop or constrain activation; the production-release concurrency group
+serializes actual prune execution. The manual workflow independently checks
+the protected before/after source counters against every confirmed batch and
+fails if another operator, stale read, or unreported deletion changes them.
+An empty eligible sweep is valid only when its durable sweep count advances.
 
 The module has proposed source routing for minutes 7/27/47 (broker) and
 17/37/57 (Player), but **no workflow invokes it**. The checked-in policy
@@ -252,8 +268,8 @@ about 5,500 and 5,100, and their last autovacuums were on December 29. Review
 autovacuum behavior separately before sustained deletion; do not tune it from
 these small pilots alone.
 
-For a future supervised first hour, confirm the completed-run total leaves
-room below the 100-run cap, then recheck backup/restore readiness, exact
+For a future supervised first hour, confirm each recent UTC day is below the
+200-run cap and the GitHub API budget is healthy, then recheck backup/restore readiness, exact
 filesystem free space, database size, replica lag, WAL, locks, and broader
 deposit and credit latency. Seed the circuit breaker with a fresh, guarded
 successful one-batch manual prune for **each** source using the typed workflow.
@@ -272,9 +288,7 @@ selected rows/day, or 180,000 per source. This exceeds the earlier combined
 140,000–158,000 daily arrivals only if slots run, batches remain eligible,
 and the measured source-specific rates stay below that capacity. It would
 also imply roughly 2.3 GiB cluster WAL/day at the two pilot rates. Do not
-adopt that cadence from one hour of data. The 100-run history cap would stop
-such a cadence after roughly 16 hours even if every run succeeded; resolve
-the history-limit design before any sustained activation. Compare multiple
+adopt that cadence from one hour of data. Compare multiple
 days of source arrivals and durable deletions, filesystem headroom, dead tuples and vacuum,
 replication, and customer latency first. Turn on the daily monitor's
 `expected_active` no-progress alert only with a separately reviewed rolling
@@ -299,6 +313,17 @@ can leave substantial dead tuples before cleanup. Any later cap increase
 requires measured free space, backup/restore and replica-lag checks, and
 database function migration review; changing only the workflow limit cannot
 raise the SQL function's 14 GiB stop.
+
+The December 30 database was about 10.70 GB, and the two old source tables
+accounted for about 9.76 GB. Mirroring every eligible old row can add up to
+roughly 2.71 GB of compact, permanent replay keys. Ordinary `DELETE` may
+leave the source tables' physical allocation unchanged until PostgreSQL reuses
+those pages; the 14 GiB checkpoint could therefore stop a full backlog sweep
+before it finishes. Measure actual table/index reuse and filesystem reserve
+during bounded deletion. If it does not reclaim enough room, plan a separately
+reviewed physical table/index rebuild or migration with backup, replica,
+lock, and temporary-space checks. Do not raise the checkpoint solely from
+theoretical deleted-row counts.
 
 Before activation, privately verify current filesystem free bytes, storage
 quota, billing and spend-cap eligibility, and projected WAL and table growth.

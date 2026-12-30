@@ -135,6 +135,12 @@ COPY infra/sql/draft-player-validation-idle-probe-v2.sql \
   ./infra/sql/draft-player-validation-idle-probe-v2.sql
 COPY infra/sql/draft-routine-broker-idle-probe-v2-grant.sql \
   ./infra/sql/draft-routine-broker-idle-probe-v2-grant.sql
+COPY infra/sql/production-routine-broker-idle-probe-v2-grant-state.sql \
+  ./infra/sql/production-routine-broker-idle-probe-v2-grant-state.sql
+COPY infra/sql/production-routine-broker-idle-probe-v2-grant.sql \
+  ./infra/sql/production-routine-broker-idle-probe-v2-grant.sql
+COPY infra/sql/production-routine-broker-idle-probe-v2-revoke-new-grant.sql \
+  ./infra/sql/production-routine-broker-idle-probe-v2-revoke-new-grant.sql
 COPY infra/sql/production-live-telebirr-network-binding-recovery.sql \
   ./infra/sql/production-live-telebirr-network-binding-recovery.sql
 COPY infra/sql/production-live-telebirr-network-binding-eligibility.sql \

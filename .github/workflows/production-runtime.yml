@@ -45,6 +45,14 @@ on:
         options:
           - disabled
           - enabled
+      confirm_routine_idle_probe_v2:
+        description: Explicit server opt-in for signed routine broker idle v2; Windows remains v1 until separately enabled
+        required: true
+        default: disabled
+        type: choice
+        options:
+          - disabled
+          - enabled
       confirm_financial_switch_profile:
         description: Expected switches; cbe-live-v1 and cbe-stopped-v1 refer to CBE Birr, not CBE Bank
         required: true
@@ -100,6 +108,7 @@ jobs:
           CONFIRMED_TELEBIRR_PILOT: ${{ inputs.confirm_telebirr_pilot_revision_id }}
           CONFIRMED_TELEBIRR_EPOCH: ${{ inputs.confirm_telebirr_activation_epoch }}
           CONFIRMED_ROUTINE_TRANSPORT: ${{ inputs.confirm_routine_deposit_transport }}
+          CONFIRMED_IDLE_PROBE_V2: ${{ inputs.confirm_routine_idle_probe_v2 }}
           CONFIRMED_FINANCIAL_PROFILE: ${{ inputs.confirm_financial_switch_profile }}
           CONFIRMED_DATABASE_ROUTE: ${{ inputs.confirm_database_route }}
           REQUESTED_MODE: ${{ inputs.mode }}
@@ -111,13 +120,25 @@ jobs:
           [[ "$CONFIRMED_DROPLET" == "$PRODUCTION_DROPLET_ID" ]]
           [[ "$CONFIRMED_ROUTINE_TRANSPORT" == 'disabled' ||
             "$CONFIRMED_ROUTINE_TRANSPORT" == 'enabled' ]]
+          [[ "$CONFIRMED_IDLE_PROBE_V2" == 'disabled' ||
+            "$CONFIRMED_IDLE_PROBE_V2" == 'enabled' ]]
           [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'disabled' ||
             "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ||
             "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-v1' ||
             "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-sms-v1' ]]
           if [[ "$REQUESTED_MODE" != 'deploy-inert' ]]; then
             [[ "$CONFIRMED_ROUTINE_TRANSPORT" == 'disabled' ]]
+            [[ "$CONFIRMED_IDLE_PROBE_V2" == 'disabled' ]]
             [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'disabled' ]]
+          fi
+          if [[ "$CONFIRMED_IDLE_PROBE_V2" == 'enabled' ]]; then
+            [[ "$REQUESTED_MODE" == 'deploy-inert' &&
+              "$CONFIRMED_ROUTINE_TRANSPORT" == 'enabled' &&
+              "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' &&
+              "$CONFIRMED_DATABASE_ROUTE" == 'pooler' ]] || {
+              echo '::error::Broker idle v2 requires the existing live signed routine transport.'
+              exit 1
+            }
           fi
           if [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ||
                 "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-v1' ||
@@ -132,10 +153,17 @@ jobs:
             *) exit 1 ;;
           esac
           if [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ]]; then
-            [[ "$CONFIRMED_OPERATION" == 'DEPLOY SCREENSHOT READER WITH CBE LIVE' ]] || {
-              echo '::error::The CBE Birr live release confirmation is not exact.'
-              exit 1
-            }
+            if [[ "$CONFIRMED_IDLE_PROBE_V2" == 'enabled' ]]; then
+              [[ "$CONFIRMED_OPERATION" == 'DEPLOY CBE BIRR LIVE WITH SIGNED ROUTINE IDLE V2' ]] || {
+                echo '::error::The broker idle v2 opt-in confirmation is not exact.'
+                exit 1
+              }
+            else
+              [[ "$CONFIRMED_OPERATION" == 'DEPLOY SCREENSHOT READER WITH CBE LIVE' ]] || {
+                echo '::error::The CBE Birr live release confirmation is not exact.'
+                exit 1
+              }
+            fi
           elif [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-v1' ]]; then
             [[ "$CONFIRMED_OPERATION" == 'DEPLOY CBE STOPPED PHONE PROOF' ]] || {
               echo '::error::The CBE Birr stopped phone-proof confirmation is not exact.'
@@ -388,6 +416,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -456,6 +485,7 @@ jobs:
           REQUESTED_MODE: ${{ inputs.mode }}
           REQUESTED_DATABASE_ROUTE: ${{ inputs.confirm_database_route }}
           CONFIRMED_FINANCIAL_PROFILE: ${{ inputs.confirm_financial_switch_profile }}
+          REQUESTED_IDLE_PROBE_V2: ${{ inputs.confirm_routine_idle_probe_v2 }}
           API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET: ${{ secrets.API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET }}
           API_TELEGRAM_CAPABILITY_HMAC_SECRET: ${{ secrets.API_TELEGRAM_CAPABILITY_HMAC_SECRET }}
           API_TELEGRAM_PLAYER_ACTION_PAYLOAD_HMAC_SECRET: ${{ secrets.API_TELEGRAM_PLAYER_ACTION_PAYLOAD_HMAC_SECRET }}
@@ -528,6 +558,10 @@ jobs:
           [[ "$(grep -Fc 'OWNER_COMPANION_SERVER_SIGNER_KEY_ID:' "$RUNNER_TEMP/release/compose.production.yaml")" -eq 1 ]]
           grep -Fxq "      OWNER_COMPANION_SERVER_SIGNER_KEY_ID: $COMPANION_SERVER_SIGNER_KEY_ID" \
             "$RUNNER_TEMP/release/compose.production.yaml"
+          node infra/operations/build-routine-idle-probe-overlay.mjs \
+            "$REQUESTED_IDLE_PROBE_V2" \
+            infra/compose.production.routine-deposits.yaml \
+            "$RUNNER_TEMP/release/compose.production.routine-deposits.yaml"
           # The worker-only predecessor is healthy. Accept new receipt media
           # into its durable queue on the live CBE Birr release only.
           if [[ "$REQUESTED_MODE" == 'deploy-inert' &&
@@ -1493,6 +1527,68 @@ jobs:
           rm -f -- "$assignment_verifier"
           trap - EXIT
 
+      - name: Require a healthy compatible v1 bridge before broker v2 grant
+        if: inputs.mode == 'deploy-inert' && inputs.confirm_routine_idle_probe_v2 == 'enabled'
+        shell: bash
+        env:
+          SECRET_DIR: ${{ steps.protected.outputs.secret_dir }}
+          VM_HOST: ${{ steps.protected.outputs.vm_host }}
+          PREDECESSOR_SHA: ${{ steps.boundary.outputs.predecessor_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PREDECESSOR_SHA" =~ ^[0-9a-f]{40}$ && "$PREDECESSOR_SHA" != "$GITHUB_SHA" ]]
+          git merge-base --is-ancestor "$PREDECESSOR_SHA" "$GITHUB_SHA"
+          # The reviewed bridge preflight accepts the exact additional v2
+          # function grant while continuing to enforce the four v1 functions.
+          [[ "$(git rev-parse "$PREDECESSOR_SHA:apps/companion-device-bridge/src/routine-postgres-runtime.ts")" == \
+            '549264ec6d3722e3bba75eebe6e16c24696b1e46' ]]
+          ssh_opts=(-F /dev/null -i "$SECRET_DIR/deploy-key" -o BatchMode=yes \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$SECRET_DIR/known-hosts")
+          live_sha="$(ssh "${ssh_opts[@]}" "fetanagent-admin@$VM_HOST" \
+            'sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 current-sha')"
+          [[ "$live_sha" == "$PREDECESSOR_SHA" ]]
+          ssh "${ssh_opts[@]}" "fetanagent-admin@$VM_HOST" \
+            "sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 verify '${{ steps.protected.outputs.helper_sha }}' && sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 status '$PREDECESSOR_SHA'"
+          status="$(curl --http1.1 --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --proto '=https' --tlsv1.2 --max-time 8 --request POST \
+            --header 'Content-Type: application/vnd.fetanagent.companion-device-bridge+json' \
+            --header 'Accept: application/vnd.fetanagent.companion-device-bridge+json' \
+            --data '{}' https://device.fetanagent.com/v3/companion/device/routine-deposits:idle-probe)"
+          [[ "$status" == '503' ]] || {
+            echo '::error::The compatible predecessor must keep broker v2 dormant before grant.'
+            exit 1
+          }
+
+      - name: Grant the exact prepared broker idle probe only for explicit opt-in
+        id: broker_idle_grant
+        if: inputs.mode == 'deploy-inert' && inputs.confirm_routine_idle_probe_v2 == 'enabled'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.protected.outputs.secret_dir }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_routine_broker_idle_optin
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          previous="$(psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+            --file=infra/sql/production-routine-broker-idle-probe-v2-grant-state.sql)"
+          [[ "$previous" == 'ungranted' || "$previous" == 'granted' ]]
+          echo "previous_grant=$previous" >>"$GITHUB_OUTPUT"
+          if [[ "$previous" == 'ungranted' ]]; then
+            psql -X --set=ON_ERROR_STOP=1 \
+              --file=infra/sql/production-routine-broker-idle-probe-v2-grant.sql >/dev/null
+          fi
+          [[ "$(psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+            --file=infra/sql/production-routine-broker-idle-probe-v2-grant-state.sql)" == 'granted' ]]
+
       - name: Transfer and install the sealed release
         shell: bash
         env:
@@ -1512,7 +1608,7 @@ jobs:
             "$RUNNER_TEMP/release/runtime-deployment-mode" \
             "$RUNNER_TEMP/release/compose.production.yaml" \
             infra/compose.production.companion-execution-v2.yaml \
-            infra/compose.production.routine-deposits.yaml \
+            "$RUNNER_TEMP/release/compose.production.routine-deposits.yaml" \
             "$RUNNER_TEMP/release/compose.production.shadow-review.yaml" \
             "$RUNNER_TEMP/release/compose.production.inert-maintenance.yaml" \
             "$SECRET_DIR"/{companion-device-database-url,companion-bridge-server-signer.pkcs8.der,companion-bridge-runtime-manifest.v2.json,companion-bridge-runtime-manifest.v3.json} \
@@ -1710,6 +1806,43 @@ jobs:
             exit 1
           }
 
+      - name: Verify the requested signed broker idle route and grant
+        if: inputs.mode == 'deploy-inert'
+        shell: bash
+        env:
+          REQUESTED_IDLE_PROBE_V2: ${{ inputs.confirm_routine_idle_probe_v2 }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.protected.outputs.secret_dir }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_routine_broker_idle_postflight
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          case "$REQUESTED_IDLE_PROBE_V2" in
+            disabled) expected_status=503 ;;
+            enabled) expected_status=400 ;;
+            *) exit 1 ;;
+          esac
+          status="$(curl --http1.1 --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --proto '=https' --tlsv1.2 --max-time 8 --request POST \
+            --header 'Content-Type: application/vnd.fetanagent.companion-device-bridge+json' \
+            --header 'Accept: application/vnd.fetanagent.companion-device-bridge+json' \
+            --data '{}' https://device.fetanagent.com/v3/companion/device/routine-deposits:idle-probe)"
+          [[ "$status" == "$expected_status" ]] || {
+            echo '::error::The signed broker idle route does not match the explicit opt-in state.'
+            exit 1
+          }
+          if [[ "$REQUESTED_IDLE_PROBE_V2" == 'enabled' ]]; then
+            [[ "$(psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+              --file=infra/sql/production-routine-broker-idle-probe-v2-grant-state.sql)" == 'granted' ]]
+          fi
+
       - name: Verify the payment switches remained unchanged
         if: inputs.mode == 'deploy-inert'
         shell: bash
@@ -1777,6 +1910,7 @@ jobs:
           echo 'The independently signed Windows companion production pairing and read-only transport is live on the production database.' >>"$GITHUB_STEP_SUMMARY"
 
       - name: Roll back a failed production activation
+        id: activation_rollback
         if: always() && (failure() || cancelled()) && (steps.provision.outputs.attempted == 'true' || steps.stopped_recovery.outputs.attempted == 'true')
         shell: bash
         env:
@@ -1818,6 +1952,57 @@ jobs:
             psql -X --file=infra/sql/production-companion-runtime-disable.sql || database_status=$?
           fi
           [[ "$rollback_status" -eq 0 && "$database_status" -eq 0 ]]
+
+      - name: Revoke only a newly added broker idle probe grant after failure
+        if: always() && (failure() || cancelled()) && steps.broker_idle_grant.outputs.previous_grant == 'ungranted' && steps.activation_rollback.outcome == 'success'
+        shell: bash
+        env:
+          SECRET_DIR: ${{ steps.protected.outputs.secret_dir }}
+          VM_HOST: ${{ steps.protected.outputs.vm_host }}
+          PREDECESSOR_SHA: ${{ steps.boundary.outputs.predecessor_sha }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.protected.outputs.secret_dir }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_routine_broker_idle_failed_optin
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          [[ "$PREDECESSOR_SHA" =~ ^[0-9a-f]{40}$ ]]
+          ssh_opts=(-F /dev/null -i "$SECRET_DIR/deploy-key" -o BatchMode=yes \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$SECRET_DIR/known-hosts")
+          live_sha="$(ssh "${ssh_opts[@]}" "fetanagent-admin@$VM_HOST" \
+            'sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 current-sha')"
+          [[ "$live_sha" == "$PREDECESSOR_SHA" ]]
+          ssh "${ssh_opts[@]}" "fetanagent-admin@$VM_HOST" \
+            "sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 verify '${{ steps.protected.outputs.helper_sha }}' && sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 status '$PREDECESSOR_SHA'"
+          status="$(curl --http1.1 --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --proto '=https' --tlsv1.2 --max-time 8 --request POST \
+            --header 'Content-Type: application/vnd.fetanagent.companion-device-bridge+json' \
+            --header 'Accept: application/vnd.fetanagent.companion-device-bridge+json' \
+            --data '{}' https://device.fetanagent.com/v3/companion/device/routine-deposits:idle-probe)"
+          [[ "$status" == '503' ]] || {
+            echo '::error::Retaining the broker probe grant because v1-only host rollback is unconfirmed.'
+            exit 1
+          }
+          current="$(psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+            --file=infra/sql/production-routine-broker-idle-probe-v2-grant-state.sql)"
+          case "$current" in
+            ungranted) exit 0 ;;
+            granted)
+              psql -X --set=ON_ERROR_STOP=1 \
+                --file=infra/sql/production-routine-broker-idle-probe-v2-revoke-new-grant.sql >/dev/null
+              ;;
+            *) exit 1 ;;
+          esac
+          [[ "$(psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+            --file=infra/sql/production-routine-broker-idle-probe-v2-grant-state.sql)" == 'ungranted' ]]
 
       - name: Disable no-money phone review after failed deployment
         if: always() && (failure() || cancelled()) && steps.routine_review_activation.outputs.attempted == 'true' && steps.routine_previous_logins.outputs.no_money == 'false'

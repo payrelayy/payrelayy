@@ -706,7 +706,9 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
           [replayIdentity],
         );
         await expect(
-          client.query('select * from app.prune_telegram_player_validation_poll_payload_batch(250)'),
+          client.query(
+            'select * from app.prune_telegram_player_validation_poll_payload_batch(250)',
+          ),
         ).rejects.toThrow(/lock timeout/iu);
       } finally {
         await blocker.query('rollback').catch(() => undefined);

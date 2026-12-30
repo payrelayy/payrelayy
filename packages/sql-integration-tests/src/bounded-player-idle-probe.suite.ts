@@ -300,5 +300,79 @@ export function registerBoundedPlayerIdleProbeSqlTests(
         await secondary.end();
       }
     });
+
+    it('applies the narrow bridge grant without touching replay or financial state', async () => {
+      const client = getClient();
+      const before = (
+        await client.query(`select
+          (select count(*)::text from app.telegram_player_validation_http_replays) as replays,
+          (select count(*)::text from app.telegram_player_validation_http_replay_fingerprints)
+            as fingerprints,
+          (select count(*)::text from app.deposit_payment_claims) as claims,
+          (select count(*)::text from app.deposit_execution_attempts) as attempts,
+          (select pg_catalog.string_agg(feature_key || ':' || mode, ',' order by feature_key)
+            from app.feature_switches) as switches`)
+      ).rows;
+      const migrationName = '20261230230000_activate_player_idle_probe_v2_bridge_grant.sql';
+      await client.query(
+        await readFile(join(getRepositoryRoot(), 'supabase/migrations', migrationName), 'utf8'),
+      );
+      await client.query('insert into sql_integration.applied_migrations(filename) values($1)', [
+        migrationName,
+      ]);
+
+      const privileges = await client.query<{
+        group_allowed: boolean;
+        runtime_allowed: boolean;
+        anon_allowed: boolean;
+        authenticated_allowed: boolean;
+        service_allowed: boolean;
+        other_grantees: string;
+      }>(
+        `select
+        pg_catalog.has_function_privilege($1::name, $2::text, 'EXECUTE') as group_allowed,
+        pg_catalog.has_function_privilege($3::name, $2::text, 'EXECUTE') as runtime_allowed,
+        pg_catalog.has_function_privilege('anon', $2::text, 'EXECUTE') as anon_allowed,
+        pg_catalog.has_function_privilege('authenticated', $2::text, 'EXECUTE')
+          as authenticated_allowed,
+        pg_catalog.has_function_privilege('service_role', $2::text, 'EXECUTE') as service_allowed,
+        (select count(*)::text from pg_catalog.pg_proc routine
+          cross join lateral pg_catalog.aclexplode(routine.proacl) privilege
+          where routine.oid = pg_catalog.to_regprocedure($2::text)
+            and privilege.privilege_type = 'EXECUTE'
+            and privilege.grantee <> routine.proowner
+            and privilege.grantee <> $1::regrole) as other_grantees`,
+        [capabilityGroup, probeSignature, runtimeRole],
+      );
+      expect(privileges.rows).toEqual([
+        {
+          group_allowed: true,
+          runtime_allowed: true,
+          anon_allowed: false,
+          authenticated_allowed: false,
+          service_allowed: false,
+          other_grantees: '0',
+        },
+      ]);
+      const catalog = await readPreflightAsRuntime(client);
+      expect(catalog).toMatchObject({
+        exact_reachable_function_surface_allowed: true,
+        no_reachable_unallowlisted_security_definer: true,
+        allowed_functions_hardened: true,
+        allowed_functions_execution_private: true,
+        allowed_function_contracts_exact: true,
+      });
+      const after = (
+        await client.query(`select
+          (select count(*)::text from app.telegram_player_validation_http_replays) as replays,
+          (select count(*)::text from app.telegram_player_validation_http_replay_fingerprints)
+            as fingerprints,
+          (select count(*)::text from app.deposit_payment_claims) as claims,
+          (select count(*)::text from app.deposit_execution_attempts) as attempts,
+          (select pg_catalog.string_agg(feature_key || ':' || mode, ',' order by feature_key)
+            from app.feature_switches) as switches`)
+      ).rows;
+      expect(after).toEqual(before);
+    });
   });
 }

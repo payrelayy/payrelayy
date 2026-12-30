@@ -32,6 +32,7 @@ import { registerRoutineTelebirrUntrustedProofSqlTests } from './routine-telebir
 import { registerRoutineTelebirrProofRetentionSqlTests } from './routine-telebirr-proof-retention.suite.js';
 import { registerCompactReplayKeyMirrorsSqlTests } from './compact-replay-key-mirrors.suite.js';
 import { registerCompactReplayFingerprintsSqlTests } from './compact-replay-fingerprints.suite.js';
+import { registerReplayPayloadRetentionProofSqlTests } from './replay-payload-retention-proof.suite.js';
 import { registerRoutineTelebirrRotatedInstructionReviewSqlTests } from './routine-telebirr-rotated-instruction-review.suite.js';
 import { registerRoutineTelebirrNoMoneyRuntimeSqlTests } from './routine-telebirr-no-money-runtime.suite.js';
 import { registerRoutineTelebirrPaidPollRuntimeSqlTests } from './routine-telebirr-paid-poll-runtime.suite.js';
@@ -12318,6 +12319,21 @@ describe('production deposit policy cutovers', () => {
     (password) =>
       new Client({
         application_name: 'fetanagent_replay_fingerprint_sql_integration',
+        database: 'postgres',
+        host: environment.postCutoverHost,
+        password,
+        port: 5432,
+        ssl: false,
+        user: 'fetanagent_routine_deposit_broker_runtime',
+      }),
+  );
+  registerReplayPayloadRetentionProofSqlTests(
+    () => postCutoverClient,
+    () => postCutoverOwnerAdminId,
+    () => ownerAuthUserId,
+    (password) =>
+      new Client({
+        application_name: 'fetanagent_replay_payload_retention_proof_sql_integration',
         database: 'postgres',
         host: environment.postCutoverHost,
         password,

@@ -115,7 +115,7 @@ async function main() {
     projectRef,
     Math.round(sizeGb * 2 ** 30),
   );
-  if (disk.availableBytes < minimumFree) {
+  if (process.env.REPLAY_DISK_REPORT_ONLY !== '1' && disk.availableBytes < minimumFree) {
     throw new Error('Database filesystem is below the free-disk reserve.');
   }
   process.stdout.write(`${disk.availableBytes}|${disk.sizeBytes}\n`);

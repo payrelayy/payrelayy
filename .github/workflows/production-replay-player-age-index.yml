@@ -209,9 +209,13 @@ jobs:
             exit 1
           }
           export REPLAY_MIN_FREE_BYTES="$PREFLIGHT_MIN_FREE_BYTES"
+          if [[ "$CONFIRMED_MODE" == 'preflight_only' ]]; then
+            export REPLAY_DISK_REPORT_ONLY=1
+          fi
           disk="$(node infra/operations/check-replay-payload-disk.mjs)"
           IFS='|' read -r available_bytes provisioned_bytes <<<"$disk"
           [[ "$available_bytes" =~ ^[0-9]+$ && "$provisioned_bytes" =~ ^[0-9]+$ ]]
+          unset REPLAY_DISK_REPORT_ONLY
           metrics_sql="select pg_database_size(current_database()),
             pg_current_wal_insert_lsn()::text,
             (select count(*) from pg_stat_activity where wait_event_type = 'Lock')"
@@ -225,9 +229,13 @@ jobs:
             echo '::error::Database-size or lock preflight stopped the index pilot.' >&2
             exit 1
           }
-          printf 'Mode: %s\nIndex status: %s\nDatabase bytes: %s\nFilesystem available bytes: %s\nProvisioned bytes: %s\nMedia intake sample before (count|p95 seconds): %s\nWaiting lock count before: %s\n' \
+          reserve_met='no'
+          if (( available_bytes >= PREFLIGHT_MIN_FREE_BYTES )); then
+            reserve_met='yes'
+          fi
+          printf 'Mode: %s\nIndex status: %s\nDatabase bytes: %s\nFilesystem available bytes: %s\nProvisioned bytes: %s\nSix GiB preflight reserve met: %s\nMedia intake sample before (count|p95 seconds): %s\nWaiting lock count before: %s\n' \
             "$CONFIRMED_MODE" "$index_status" "$database_bytes" \
-            "$available_bytes" "$provisioned_bytes" \
+            "$available_bytes" "$provisioned_bytes" "$reserve_met" \
             "$baseline_media_latency" "$waiting_locks" >>"$GITHUB_STEP_SUMMARY"
           [[ "$CONFIRMED_MODE" == 'build_index' ]] || exit 0
           [[ "$(psql_scalar "select count(*) from supabase_migrations.schema_migrations

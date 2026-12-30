@@ -252,9 +252,13 @@ jobs:
           fi
 
           export REPLAY_MIN_FREE_BYTES="$PREFLIGHT_MIN_FREE_BYTES"
+          if [[ "$CONFIRMED_MODE" == 'preflight_only' ]]; then
+            export REPLAY_DISK_REPORT_ONLY=1
+          fi
           disk="$(node infra/operations/check-replay-payload-disk.mjs)"
           IFS='|' read -r available_bytes provisioned_bytes <<<"$disk"
           [[ "$available_bytes" =~ ^[0-9]+$ && "$provisioned_bytes" =~ ^[0-9]+$ ]]
+          unset REPLAY_DISK_REPORT_ONLY
 
           metrics_sql="select pg_database_size(current_database()),
             pg_current_wal_insert_lsn()::text,
@@ -268,9 +272,13 @@ jobs:
             echo '::error::Database-size or lock preflight stopped the prune pilot.' >&2
             exit 1
           }
-          printf 'Mode: %s\nSource: %s\nDatabase bytes: %s\nFilesystem available bytes: %s\nMedia intake sample before (count|p95 seconds): %s\nWaiting lock count before: %s\n' \
+          reserve_met='no'
+          if (( available_bytes >= PREFLIGHT_MIN_FREE_BYTES )); then
+            reserve_met='yes'
+          fi
+          printf 'Mode: %s\nSource: %s\nDatabase bytes: %s\nFilesystem available bytes: %s\nSix GiB preflight reserve met: %s\nMedia intake sample before (count|p95 seconds): %s\nWaiting lock count before: %s\n' \
             "$CONFIRMED_MODE" "$CONFIRMED_SOURCE" "$database_bytes" "$available_bytes" \
-            "$baseline_media_latency" "$waiting_locks" \
+            "$reserve_met" "$baseline_media_latency" "$waiting_locks" \
             >>"$GITHUB_STEP_SUMMARY"
           [[ "$CONFIRMED_MODE" == 'prune' ]] || exit 0
 

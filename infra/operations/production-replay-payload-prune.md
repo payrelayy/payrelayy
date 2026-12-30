@@ -103,6 +103,9 @@ batch timeout must fail closed without advancing the cursor.
 The live filesystem available bytes are not exposed by the read-only
 connector and must be measured by the protected Metrics API preflight. A BRIN
 alternative would need its own bounded, tie-safe lookup proof before use.
+Read-only preflight reports the measured bytes and whether the six GiB reserve
+is met even if it is below the reserve; build and prune modes still fail closed
+below their required free-space limits.
 
 The separate `#1181` full-history compact backfill remains draft and
 unmerged. The same-transaction mirror-plus-prune path does **not** require

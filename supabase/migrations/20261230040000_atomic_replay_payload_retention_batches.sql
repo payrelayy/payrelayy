@@ -458,4 +458,3 @@ revoke all on function app.prune_routine_telebirr_replay_payload_batch(integer),
 comment on table app.replay_payload_retention_progress is
   'Private pilot cursors. No sweep starts on migration apply; only the guarded postgres operator can invoke a bounded batch.';
 commit;
-

@@ -113,7 +113,7 @@ export function assessTelemetry({ snapshot, disk, policy, nowMs = Date.now() }) 
   if (disk.availableBytes < policy.minimum_free_bytes)
     alerts.push('Free filesystem reserve is below the monitor threshold.');
   if (snapshot.database_bytes >= policy.maximum_database_bytes)
-    alerts.push('The manual prune pilot is blocked by its database-size checkpoint.');
+    alerts.push('Manual replay pruning is blocked by its database-size checkpoint.');
   if (snapshot.waiting_locks > 0) alerts.push('Database sessions are waiting on locks.');
   if (policy.expected_active) {
     for (const name of SOURCE_NAMES) {
@@ -173,7 +173,7 @@ export function renderReport({ snapshot, disk, policy, runStatus, nowMs = Date.n
     '',
     `Observed: ${snapshot.observed_at}`,
     `Filesystem free / size: ${prettyBytes(disk.availableBytes)} / ${prettyBytes(disk.sizeBytes)}`,
-    `Database size / manual pilot checkpoint: ${prettyBytes(snapshot.database_bytes)} / ${prettyBytes(policy.maximum_database_bytes)}`,
+    `Database size / manual prune checkpoint: ${prettyBytes(snapshot.database_bytes)} / ${prettyBytes(policy.maximum_database_bytes)}`,
     `Database statistics reset: ${snapshot.database_stats_reset ?? 'not reported'}`,
     `Waiting locks: ${snapshot.waiting_locks}`,
     `WAL bytes since ${snapshot.wal_stats_reset}: ${snapshot.wal_bytes_since_reset}`,

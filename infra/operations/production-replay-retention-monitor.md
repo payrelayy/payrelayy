@@ -11,14 +11,15 @@ outcomes. Keep the summary visible only to authorized repository operators.
 
 The checked-in policy keeps `expected_active` false until an independently
 reviewed rolling schedule is live. It alerts if the live filesystem reserve is
-below 6 GiB, if the database reaches the existing 11 GiB **manual pilot**
+below 6 GiB, if the database reaches the revised 14 GiB **manual capacity**
 checkpoint, if any session is waiting on a lock, or if the latest completed
 prune run failed. If a later reviewed change sets `expected_active` true, it
 also alerts when either source's durable progress is more than two hours old.
-The 11 GiB checkpoint is a stop condition on the existing pilot, even if the
-provisioned disk is larger. Raising it requires a fresh capacity, WAL, lock,
-latency, backup, and rollback review; expanding a disk alone does not change
-that authorization.
+The 14 GiB checkpoint is a stop condition on the manual prune. It matches
+migration `20261230112806` and the prune workflow only after that migration
+is applied through the guarded production release. Do not run this monitor
+against a different live SQL checkpoint. A later increase requires a fresh
+capacity, WAL, lock, latency, backup, and rollback review.
 
 The snapshot reports, separately for broker and Player validation:
 

@@ -68,6 +68,7 @@ const config: WindowsCompanionConfig = {
   routineDepositsEnabled: false,
   playerValidationEnabled: false,
   routinePlayerValidationEnabled: false,
+  playerValidationIdleProbeV2Enabled: false,
   expectedAgentIdentityProvided: false,
   pairingPackageProvided: false,
   profileRoot: resolve('test-fixtures', 'local-companion', 'profile'),

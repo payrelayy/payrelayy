@@ -8,6 +8,7 @@ import {
   AGENT_PLATFORM_COMPANION_LOOKUP_RESULT_PATH,
   AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
+  AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
   decodeSignedKemerBetExactFiveLookupResult,
   decodeSignedKemerBetPlayerValidationResult,
@@ -89,6 +90,8 @@ export interface CompanionPlayerValidationWorkerOptions {
   readonly fetch?: typeof fetch;
   readonly now?: () => Date;
   readonly pollIntervalMs?: number;
+  /** Dormant until the signed stateless server probe is released. */
+  readonly boundedIdleProbe?: boolean;
   readonly protector?: WindowsCurrentUserDataProtector;
 }
 
@@ -597,13 +600,40 @@ async function pollPlayerValidationAssignment(
   fetchImplementation: typeof fetch,
   signal: AbortSignal,
   now: Date,
+  boundedIdleProbe: boolean,
+  nowProvider: () => Date,
 ): Promise<SignedKemerBetPlayerValidationAssignment | undefined> {
   const contentDigest = digestCompanionPlayerValidationPollContent(device.certificate.bodyDigest);
   if (!contentDigest) unavailable();
+  if (boundedIdleProbe && device.playerValidationIdleProbeEndpoint) {
+    const probeRequest = device.createSignedHttpRequest(
+      AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
+      contentDigest,
+      now,
+    );
+    try {
+      const probeResponse = await post(
+        device.playerValidationIdleProbeEndpoint,
+        { certificate: device.certificate, httpRequest: probeRequest },
+        fetchImplementation,
+        signal,
+      );
+      if (probeResponse.status === 200) {
+        const parsedProbe = await parsedResponse(probeResponse);
+        if (exactKeys(parsedProbe, ['hint'])) {
+          const hint = device.verifyPlayerIdleHint(parsedProbe.hint, probeRequest, nowProvider());
+          if (hint?.body.state === 'idle') return undefined;
+        }
+      }
+    } catch {
+      // Response loss or an untrusted hint cannot suppress the durable v1 poll.
+      if (signal.aborted) unavailable();
+    }
+  }
   const httpRequest = device.createSignedHttpRequest(
     AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
     contentDigest,
-    now,
+    boundedIdleProbe ? nowProvider() : now,
   );
   const response = await post(
     device.playerValidationPollEndpoint,
@@ -618,7 +648,12 @@ async function pollPlayerValidationAssignment(
   if (response.status !== 200) unavailable();
   const parsed = await parsedResponse(response);
   if (!exactKeys(parsed, ['assignment'])) unavailable();
-  return device.decodeAndVerifyPlayerValidationAssignment(parsed.assignment, now) ?? unavailable();
+  return (
+    device.decodeAndVerifyPlayerValidationAssignment(
+      parsed.assignment,
+      boundedIdleProbe ? nowProvider() : now,
+    ) ?? unavailable()
+  );
 }
 
 async function submitPlayerValidationResult(
@@ -730,7 +765,7 @@ export async function createCompanionPlayerValidationWorker(
     if (inFlight) unavailable();
     inFlight = true;
     try {
-      const now = nowProvider();
+      let now = nowProvider();
       let assignmentCandidate = await unprotectValue(assignmentPath, 'assignment', protector);
       let assignment =
         assignmentCandidate === undefined
@@ -750,7 +785,10 @@ export async function createCompanionPlayerValidationWorker(
             fetchImplementation,
             options.signal,
             now,
+            options.boundedIdleProbe === true,
+            nowProvider,
           );
+          if (options.boundedIdleProbe === true) now = nowProvider();
         } finally {
           const elapsedMs = Math.round(performance.now() - pollStarted);
           if (assignment || elapsedMs >= 2_000) reportTiming('assignment_poll', elapsedMs);

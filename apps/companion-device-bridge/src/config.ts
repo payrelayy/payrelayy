@@ -11,16 +11,22 @@ import {
 import { isAbsolute, resolve } from 'node:path';
 import { TextDecoder } from 'node:util';
 
+import {
+  COMPANION_DEVICE_BRIDGE_DATABASE_ROLE,
+  COMPANION_DEVICE_BRIDGE_EXECUTION_DATABASE_ROLE,
+  COMPANION_DEVICE_BRIDGE_EXECUTION_GROUP_ROLE,
+  COMPANION_DEVICE_BRIDGE_GROUP_ROLE,
+} from './catalog-preflight.js';
+export {
+  COMPANION_DEVICE_BRIDGE_DATABASE_ROLE,
+  COMPANION_DEVICE_BRIDGE_EXECUTION_DATABASE_ROLE,
+  COMPANION_DEVICE_BRIDGE_EXECUTION_GROUP_ROLE,
+  COMPANION_DEVICE_BRIDGE_GROUP_ROLE,
+} from './catalog-preflight.js';
+
 import type { CompanionBridgeSigner } from './pairing-handler.js';
 import { createP256CompanionBridgeSigner } from './pairing-handler.js';
 
-export const COMPANION_DEVICE_BRIDGE_DATABASE_ROLE =
-  'fetanagent_companion_device_bridge_runtime' as const;
-export const COMPANION_DEVICE_BRIDGE_GROUP_ROLE = 'fetanagent_companion_device_bridge' as const;
-export const COMPANION_DEVICE_BRIDGE_EXECUTION_GROUP_ROLE =
-  'fetanagent_companion_execution_bridge' as const;
-export const COMPANION_DEVICE_BRIDGE_EXECUTION_DATABASE_ROLE =
-  'fetanagent_companion_execution_bridge_runtime' as const;
 export const COMPANION_ROUTINE_DEPOSIT_DATABASE_ROLE =
   'fetanagent_routine_deposit_broker_runtime' as const;
 export const COMPANION_DEVICE_BRIDGE_PRODUCTION_PROJECT_REFERENCE = 'xzztugbgtulptnbpoelr' as const;

@@ -232,6 +232,7 @@ function runtimeFixture() {
     createSignedLookupResult: (selectedAssignment, outcomes) =>
       resultFixture(selectedAssignment, device.privateKey, outcomes),
     decodeAndVerifyPlayerValidationAssignment: () => undefined,
+    verifyPlayerIdleHint: () => undefined,
     createSignedPlayerValidationResult: () => {
       throw new Error('The exact-five lookup test cannot sign a Player validation result.');
     },

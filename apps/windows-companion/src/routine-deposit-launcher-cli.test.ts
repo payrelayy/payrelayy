@@ -12,6 +12,7 @@ describe('protected routine launcher no-money rehearsal', () => {
   it('keeps the normal launch unchanged when no rehearsal is requested', () => {
     expect(parseRoutineDepositLauncherInput(BASE).noMoneyPreflight).toBeUndefined();
     expect(parseRoutineDepositLauncherInput(BASE).routinePlayerValidationEnabled).toBe(false);
+    expect(parseRoutineDepositLauncherInput(BASE).routinePlayerIdleProbeV2Enabled).toBe(false);
   });
 
   it('allows one explicit read-only Find opt-in without changing the routine launch', () => {
@@ -21,6 +22,16 @@ describe('protected routine launcher no-money rehearsal', () => {
     });
     expect(input.routinePlayerValidationEnabled).toBe(true);
     expect(input.noMoneyPreflight).toBeUndefined();
+  });
+
+  it('forwards the idle probe only with the protected routine Player Find mode', () => {
+    const input = parseRoutineDepositLauncherInput({
+      ...BASE,
+      FETANAGENT_COMPANION_ROUTINE_PLAYER_FIND_ENABLED: 'true',
+      FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED: 'true',
+    });
+    expect(input.routinePlayerValidationEnabled).toBe(true);
+    expect(input.routinePlayerIdleProbeV2Enabled).toBe(true);
   });
 
   it('accepts a complete, bounded rehearsal target', () => {
@@ -54,6 +65,12 @@ describe('protected routine launcher no-money rehearsal', () => {
     },
     { INTERNAL_COMPANION_ROUTINE_PREFLIGHT_PLAYER_ID: 'SAMPLE-PLAYER' },
     { INTERNAL_COMPANION_ROUTINE_PLAYER_VALIDATION_ENABLED: 'true' },
+    { INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED: 'true' },
+    { FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED: 'true' },
+    {
+      FETANAGENT_COMPANION_ROUTINE_PLAYER_FIND_ENABLED: 'true',
+      FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED: 'false',
+    },
     { FETANAGENT_COMPANION_ROUTINE_PLAYER_FIND_ENABLED: 'false' },
     { FETANAGENT_COMPANION_ROUTINE_PLAYER_FIND_ENABLED: 'TRUE' },
     {

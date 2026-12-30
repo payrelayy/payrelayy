@@ -12,12 +12,14 @@ import {
   AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_ASSIGNMENT_TRANSCRIPT_VERSION,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
+  AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
   AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM,
   AGENT_PLATFORM_COMPANION_SIGNATURE_ENCODING,
   canonicalCompanionEnrollmentCertificateSignatureBytes,
   canonicalKemerBetExactFiveLookupAssignmentSignatureBytes,
   canonicalKemerBetPlayerValidationAssignmentSignatureBytes,
+  boundedPlayerPollRequestIdMatchesIssuedAt,
   digestCompanionEnrollmentCertificateBody,
   digestKemerBetExactFiveLookupAssignmentBody,
   digestKemerBetPlayerValidationAssignmentBody,
@@ -704,6 +706,7 @@ describe('Windows companion device enrollment', () => {
     });
     for (const path of [
       AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
+      AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
       AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
     ]) {
       expect(
@@ -714,6 +717,15 @@ describe('Windows companion device enrollment', () => {
         ).body.canonicalPath,
       ).toBe(path);
     }
+    const probe = runtime.createSignedHttpRequest(
+      AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
+      `sha256:${'f'.repeat(64)}`,
+      new Date(now.getTime() + 30_000),
+    );
+    expect(
+      boundedPlayerPollRequestIdMatchesIssuedAt(probe.body.requestId, probe.body.issuedAt),
+    ).toBe(true);
+    expect(probe.body.requestId).toMatch(/^pv2_/u);
     const assignment = signedPlayerValidationAssignment(runtime.certificate, server.privateKey);
     const observedAt = new Date(now.getTime() + 20_000);
     expect(runtime.decodeAndVerifyPlayerValidationAssignment(assignment, observedAt)).toEqual(

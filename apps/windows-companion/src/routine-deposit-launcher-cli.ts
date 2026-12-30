@@ -78,6 +78,7 @@ export function parseRoutineDepositLauncherInput(environment: NodeJS.ProcessEnv)
   readonly dataRoot: string;
   readonly releaseSha: string;
   readonly routinePlayerValidationEnabled: boolean;
+  readonly routinePlayerIdleProbeV2Enabled: boolean;
   readonly noMoneyPreflight?: { readonly playerId: string; readonly amountMinor: number };
 } {
   const accountId = environment.FETANAGENT_COMPANION_ROUTINE_PLATFORM_AGENT_ACCOUNT_ID;
@@ -86,6 +87,7 @@ export function parseRoutineDepositLauncherInput(environment: NodeJS.ProcessEnv)
   const preflightPlayerId = environment.FETANAGENT_COMPANION_ROUTINE_PREFLIGHT_PLAYER_ID;
   const preflightAmountText = environment.FETANAGENT_COMPANION_ROUTINE_PREFLIGHT_AMOUNT_MINOR;
   const playerFindFlag = environment.FETANAGENT_COMPANION_ROUTINE_PLAYER_FIND_ENABLED;
+  const idleProbeFlag = environment.FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED;
   const preflightAmountMinor =
     preflightAmountText && PREFLIGHT_AMOUNT.test(preflightAmountText)
       ? Number(preflightAmountText)
@@ -100,6 +102,8 @@ export function parseRoutineDepositLauncherInput(environment: NodeJS.ProcessEnv)
     !releaseSha ||
     !RELEASE.test(releaseSha) ||
     (playerFindFlag !== undefined && playerFindFlag !== 'true') ||
+    (idleProbeFlag !== undefined && idleProbeFlag !== 'true') ||
+    (idleProbeFlag === 'true' && playerFindFlag !== 'true') ||
     (playerFindFlag === 'true' &&
       (preflightPlayerId !== undefined || preflightAmountText !== undefined)) ||
     ((preflightPlayerId !== undefined || preflightAmountText !== undefined) &&
@@ -111,6 +115,7 @@ export function parseRoutineDepositLauncherInput(environment: NodeJS.ProcessEnv)
     environment.INTERNAL_COMPANION_EXECUTION_V2_ENABLED !== undefined ||
     environment.INTERNAL_COMPANION_ROUTINE_DEPOSITS_ENABLED !== undefined ||
     environment.INTERNAL_COMPANION_ROUTINE_PLAYER_VALIDATION_ENABLED !== undefined ||
+    environment.INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED !== undefined ||
     environment.INTERNAL_COMPANION_ROUTINE_PREFLIGHT_PLAYER_ID !== undefined ||
     environment.INTERNAL_COMPANION_ROUTINE_PREFLIGHT_AMOUNT_MINOR !== undefined ||
     environment.NODE_OPTIONS !== undefined
@@ -122,6 +127,7 @@ export function parseRoutineDepositLauncherInput(environment: NodeJS.ProcessEnv)
     dataRoot: win32.normalize(dataRoot),
     releaseSha,
     routinePlayerValidationEnabled: playerFindFlag === 'true',
+    routinePlayerIdleProbeV2Enabled: idleProbeFlag === 'true',
     ...(preflightPlayerId === undefined || preflightAmountMinor === undefined
       ? {}
       : {
@@ -191,6 +197,9 @@ async function main(): Promise<void> {
         INTERNAL_COMPANION_ROUTINE_DEPOSITS_ENABLED: 'true',
         ...(input.routinePlayerValidationEnabled
           ? { INTERNAL_COMPANION_ROUTINE_PLAYER_VALIDATION_ENABLED: 'true' }
+          : {}),
+        ...(input.routinePlayerIdleProbeV2Enabled
+          ? { INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED: 'true' }
           : {}),
         FETANAGENT_COMPANION_ROUTINE_PLATFORM_AGENT_ACCOUNT_ID: input.accountId,
         ...(input.noMoneyPreflight === undefined

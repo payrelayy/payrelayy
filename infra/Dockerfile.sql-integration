@@ -124,9 +124,13 @@ COPY apps/telebirr-assignment-broker/src/routine-paid-poll-postgres.ts \
 COPY apps/telebirr-assignment-broker/src/serialized-postgres-lane.ts \
   ./apps/telebirr-assignment-broker/src/serialized-postgres-lane.ts
 COPY apps/admin/src/postgres-runtime.ts ./apps/admin/src/postgres-runtime.ts
+COPY apps/companion-device-bridge/src/catalog-preflight.ts \
+  ./apps/companion-device-bridge/src/catalog-preflight.ts
 COPY packages/agent-platform-companion-operator-host/src/activation-diagnostic.ts \
   ./packages/agent-platform-companion-operator-host/src/activation-diagnostic.ts
 COPY infra/sql/retire-telegram-beta-invite-history.sql ./infra/sql/retire-telegram-beta-invite-history.sql
+COPY infra/sql/draft-player-validation-idle-probe-v2.sql \
+  ./infra/sql/draft-player-validation-idle-probe-v2.sql
 COPY infra/sql/production-live-telebirr-network-binding-recovery.sql \
   ./infra/sql/production-live-telebirr-network-binding-recovery.sql
 COPY infra/sql/production-live-telebirr-network-binding-eligibility.sql \

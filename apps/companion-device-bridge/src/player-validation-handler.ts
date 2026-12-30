@@ -4,14 +4,20 @@ import {
   AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
   AGENT_PLATFORM_COMPANION_DIGEST_ALGORITHM,
   AGENT_PLATFORM_COMPANION_MAX_FORWARD_CLOCK_SKEW_MS,
+  AGENT_PLATFORM_COMPANION_NO_MONEY_SAFETY,
   AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_ASSIGNMENT_TRANSCRIPT_VERSION,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
+  AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
+  AGENT_PLATFORM_COMPANION_PLAYER_IDLE_HINT_TRANSCRIPT_VERSION,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
   AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
   AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM,
   AGENT_PLATFORM_COMPANION_SIGNATURE_ENCODING,
   canonicalKemerBetPlayerValidationAssignmentSignatureBytes,
+  canonicalCompanionPlayerIdleHintSignatureBytes,
+  decodeCompanionPlayerIdleHintBody,
+  decodeSignedCompanionPlayerIdleHint,
   decodeKemerBetPlayerValidationAssignmentBody,
   decodeSignedCompanionEnrollmentCertificate,
   decodeSignedCompanionHttpRequest,
@@ -23,15 +29,19 @@ import {
   digestCompanionPlayerValidationPollContent,
   digestCompanionPlayerValidationResultContent,
   digestKemerBetPlayerValidationAssignmentBody,
+  digestCompanionPlayerIdleHintBody,
   verifyKemerBetPlayerValidationExchange,
   verifySignedCompanionEnrollmentCertificate,
   verifySignedCompanionHttpRequest,
+  boundedPlayerPollRequestIdMatchesIssuedAt,
   verifySignedKemerBetPlayerValidationAssignment,
+  verifySignedCompanionPlayerIdleHint,
   type KemerBetPlayerValidationAssignmentBody,
   type SignedCompanionEnrollmentCertificate,
   type SignedCompanionHttpRequest,
   type SignedKemerBetPlayerValidationAssignment,
   type SignedKemerBetPlayerValidationResult,
+  type SignedCompanionPlayerIdleHint,
 } from '@fetanagent/agent-platform-companion-contracts';
 
 import type {
@@ -74,6 +84,13 @@ export interface CompanionPlayerValidationHandlerDependencies {
     httpReplayIdentity: string,
     assessedAt: string,
   ): Promise<CompanionPlayerValidationClaim | undefined>;
+  /** Optional until the additive v2 SQL boundary has been released. */
+  probeIdle?(
+    certificate: SignedCompanionEnrollmentCertificate,
+    request: SignedCompanionHttpRequest,
+    httpReplayIdentity: string,
+    assessedAt: string,
+  ): Promise<'none' | 'work_possible' | undefined>;
   completeAssignment(
     assignmentBodyDigest: string,
     assignment: SignedKemerBetPlayerValidationAssignment,
@@ -140,6 +157,7 @@ function validEnvelope(request: CompanionBridgeHttpRequest): boolean {
   return Boolean(
     request.method === 'POST' &&
     (request.path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH ||
+      request.path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH ||
       request.path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH) &&
     contentTypes?.length === 1 &&
     contentTypes[0] === AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE &&
@@ -193,6 +211,7 @@ function verifiedBase(
   expectedKeys: readonly string[],
   path:
     | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH
+    | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH
     | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
   contentDigest: string | undefined,
   signer: CompanionBridgeSigner,
@@ -255,6 +274,47 @@ async function signAssignment(
     : undefined;
 }
 
+async function signIdleHint(
+  certificate: SignedCompanionEnrollmentCertificate,
+  request: SignedCompanionHttpRequest,
+  state: 'idle' | 'work_possible',
+  assessedAt: string,
+  signer: CompanionBridgeSigner,
+): Promise<SignedCompanionPlayerIdleHint | undefined> {
+  const body = decodeCompanionPlayerIdleHintBody({
+    contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
+    protocolMode: AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
+    requestId: request.body.requestId,
+    requestBodyDigest: request.bodyDigest,
+    certificateId: certificate.body.certificateId,
+    deviceId: certificate.body.deviceId,
+    deviceKeyId: certificate.body.deviceKeyId,
+    platformCode: 'kemerbet',
+    state,
+    issuedAt: assessedAt,
+    expiresAt: new Date(Date.parse(assessedAt) + 5_000).toISOString(),
+    ...AGENT_PLATFORM_COMPANION_NO_MONEY_SAFETY,
+  });
+  const bodyDigest = body && digestCompanionPlayerIdleHintBody(body);
+  const transcript = body && canonicalCompanionPlayerIdleHintSignatureBytes(body, signer.keyId);
+  if (!body || !bodyDigest || !transcript) return undefined;
+  const hint = decodeSignedCompanionPlayerIdleHint({
+    contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
+    protocolMode: AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
+    transcriptVersion: AGENT_PLATFORM_COMPANION_PLAYER_IDLE_HINT_TRANSCRIPT_VERSION,
+    bodyDigestAlgorithm: AGENT_PLATFORM_COMPANION_DIGEST_ALGORITHM,
+    bodyDigest,
+    signatureAlgorithm: AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM,
+    signatureEncoding: AGENT_PLATFORM_COMPANION_SIGNATURE_ENCODING,
+    signerKeyId: signer.keyId,
+    body,
+    signature: await signer.signP1363(transcript),
+  });
+  return hint && verifySignedCompanionPlayerIdleHint(hint, signer.publicKeySpkiDer)
+    ? hint
+    : undefined;
+}
+
 function completedAssignmentValid(
   assignment: SignedKemerBetPlayerValidationAssignment,
   certificate: SignedCompanionEnrollmentCertificate,
@@ -291,6 +351,43 @@ export function createCompanionPlayerValidationHandler(
       const parsed = parseJson(request.body);
       const assessedAt = canonicalTimestamp(dependencies.now());
       if (!parsed || !assessedAt) return errorResponse(401, 'invalid_request');
+
+      if (request.path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH) {
+        const certificate = decodeSignedCompanionEnrollmentCertificate(parsed.certificate);
+        const base = verifiedBase(
+          parsed,
+          ['certificate', 'httpRequest'],
+          AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
+          certificate && digestCompanionPlayerValidationPollContent(certificate.bodyDigest),
+          dependencies.signer,
+          assessedAt,
+        );
+        if (
+          !base ||
+          !boundedPlayerPollRequestIdMatchesIssuedAt(
+            base.httpRequest.body.requestId,
+            base.httpRequest.body.issuedAt,
+          )
+        )
+          return errorResponse(401, 'invalid_request');
+        if (!dependencies.probeIdle) return errorResponse(503, 'temporarily_unavailable');
+        const probe = await dependencies.probeIdle(
+          base.certificate,
+          base.httpRequest,
+          base.httpReplayIdentity,
+          assessedAt,
+        );
+        if (probe !== 'none' && probe !== 'work_possible')
+          return errorResponse(401, 'invalid_request');
+        const hint = await signIdleHint(
+          base.certificate,
+          base.httpRequest,
+          probe === 'none' ? 'idle' : 'work_possible',
+          assessedAt,
+          dependencies.signer,
+        );
+        return hint ? jsonResponse(200, { hint }) : errorResponse(503, 'temporarily_unavailable');
+      }
 
       if (request.path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH) {
         const certificate = decodeSignedCompanionEnrollmentCertificate(parsed.certificate);

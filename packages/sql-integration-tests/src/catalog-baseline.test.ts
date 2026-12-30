@@ -35,6 +35,7 @@ import { registerCompactReplayFingerprintsSqlTests } from './compact-replay-fing
 import { registerReplayPayloadRetentionProofSqlTests } from './replay-payload-retention-proof.suite.js';
 import { registerAtomicReplayPayloadRetentionSqlTests } from './atomic-replay-payload-retention.suite.js';
 import { registerRetiredFullReplayKeyMirrorsSqlTests } from './retired-full-replay-key-mirrors.suite.js';
+import { registerBoundedPlayerIdleProbeSqlTests } from './bounded-player-idle-probe.suite.js';
 import { registerRoutineTelebirrRotatedInstructionReviewSqlTests } from './routine-telebirr-rotated-instruction-review.suite.js';
 import { registerRoutineTelebirrNoMoneyRuntimeSqlTests } from './routine-telebirr-no-money-runtime.suite.js';
 import { registerRoutineTelebirrPaidPollRuntimeSqlTests } from './routine-telebirr-paid-poll-runtime.suite.js';
@@ -12388,5 +12389,11 @@ describe('production deposit policy cutovers', () => {
         ssl: false,
         user: 'fetanagent_routine_deposit_broker_runtime',
       }),
+  );
+  registerBoundedPlayerIdleProbeSqlTests(
+    () => postCutoverClient,
+    () => postCutoverOwnerAdminId,
+    () => join(environment.migrationsDirectory, '..', '..'),
+    () => createSqlIntegrationClient(environment, environment.postCutoverHost),
   );
 });

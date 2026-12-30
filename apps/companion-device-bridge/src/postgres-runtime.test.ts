@@ -88,9 +88,10 @@ describe('companion device bridge PostgreSQL runtime', () => {
     expect(COMPANION_DEVICE_BRIDGE_CATALOG_PREFLIGHT_SQL).not.toContain(
       'namespace.oid = defaults.defaclnamespace',
     );
-    expect(COMPANION_DEVICE_BRIDGE_CATALOG_PREFLIGHT_SQL).toContain('count(*) = 14');
+    expect(COMPANION_DEVICE_BRIDGE_CATALOG_PREFLIGHT_SQL).toContain('count(*) in (14, 15)');
     for (const functionName of [
       'claim_telegram_player_validation_assignment',
+      'probe_telegram_player_validation_idle_v2',
       'complete_telegram_player_validation_assignment',
       'release_telegram_player_validation_assignment',
       'accept_and_finalize_telegram_player_validation_result',

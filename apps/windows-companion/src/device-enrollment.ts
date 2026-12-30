@@ -27,6 +27,7 @@ import {
   AGENT_PLATFORM_COMPANION_PAIRING_PATH,
   AGENT_PLATFORM_COMPANION_KEMERBET_SIGNIN_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
+  AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_TRANSCRIPT_VERSION,
   AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
@@ -34,6 +35,7 @@ import {
   AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM,
   AGENT_PLATFORM_COMPANION_SIGNATURE_ENCODING,
   canonicalCompanionHttpRequestSignatureBytes,
+  encodeBoundedPlayerPollRequestId,
   canonicalCompanionPairingSignatureBytes,
   canonicalKemerBetExactFiveLookupResultSignatureBytes,
   canonicalKemerBetPlayerValidationResultSignatureBytes,
@@ -47,6 +49,7 @@ import {
   decodeSignedKemerBetExactFiveLookupResult,
   decodeSignedKemerBetPlayerValidationAssignment,
   decodeSignedKemerBetPlayerValidationResult,
+  decodeSignedCompanionPlayerIdleHint,
   digestCompanionHttpRequestBody,
   digestCompanionLookupEmptyQuery,
   digestCompanionPairingPublicPayload,
@@ -61,6 +64,7 @@ import {
   verifySignedKemerBetExactFiveLookupAssignment,
   verifySignedKemerBetExactFiveLookupResult,
   verifySignedKemerBetPlayerValidationAssignment,
+  verifySignedCompanionPlayerIdleHint,
   type CompanionNoMoneySafety,
   type CompanionPlayerLookupOutcome,
   type CompanionHttpRequestBody,
@@ -74,6 +78,7 @@ import {
   type SignedKemerBetExactFiveLookupResult,
   type SignedKemerBetPlayerValidationAssignment,
   type SignedKemerBetPlayerValidationResult,
+  type SignedCompanionPlayerIdleHint,
 } from '@fetanagent/agent-platform-companion-contracts';
 
 import {
@@ -952,6 +957,7 @@ export type CompanionDeviceRequestPath =
   | CompanionLookupRequestPath
   | typeof AGENT_PLATFORM_COMPANION_SESSION_STATUS_PATH
   | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH
+  | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH
   | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH
   | typeof AGENT_PLATFORM_COMPANION_KEMERBET_SIGNIN_PATH
   | CompanionExecutionRequestPath
@@ -974,6 +980,7 @@ export interface CompanionDeviceSigningRuntime {
   readonly sessionStatusEndpoint: string;
   readonly resultEndpoint: string;
   readonly playerValidationPollEndpoint: string;
+  readonly playerValidationIdleProbeEndpoint?: string;
   readonly playerValidationResultEndpoint: string;
   readonly execution?: CompanionExecutionSigningRuntime;
   createSignedLaunchProof(
@@ -1011,6 +1018,11 @@ export interface CompanionDeviceSigningRuntime {
     candidate: unknown,
     assessedAt?: Date,
   ): SignedKemerBetPlayerValidationAssignment | undefined;
+  verifyPlayerIdleHint(
+    candidate: unknown,
+    request: SignedCompanionHttpRequest,
+    assessedAt?: Date,
+  ): SignedCompanionPlayerIdleHint | undefined;
   createSignedPlayerValidationResult(
     assignment: SignedKemerBetPlayerValidationAssignment,
     outcome: 'found' | 'review_required',
@@ -1173,6 +1185,7 @@ export async function loadCompanionDeviceSigningRuntime(
         path !== AGENT_PLATFORM_COMPANION_SESSION_STATUS_PATH &&
         path !== AGENT_PLATFORM_COMPANION_LOOKUP_RESULT_PATH &&
         path !== AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH &&
+        path !== AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH &&
         path !== AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH &&
         path !== AGENT_PLATFORM_COMPANION_KEMERBET_SIGNIN_PATH &&
         path !== COMPANION_EXECUTION_POLL_PATH &&
@@ -1201,10 +1214,15 @@ export async function loadCompanionDeviceSigningRuntime(
     } finally {
       nonce.fill(0);
     }
+    const requestId =
+      path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH
+        ? encodeBoundedPlayerPollRequestId(issuedAtIso, randomBytes(16))
+        : randomUUID();
+    if (!requestId) fail('FETANAGENT_DEVICE_ENROLLMENT_UNAVAILABLE');
     const body: CompanionHttpRequestBody = Object.freeze({
       contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
       protocolMode: AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
-      requestId: randomUUID(),
+      requestId,
       certificateId: certificate.body.certificateId,
       deviceId: certificate.body.deviceId,
       deviceKeyId: certificate.body.deviceKeyId,
@@ -1370,6 +1388,31 @@ export async function loadCompanionDeviceSigningRuntime(
       verifySignedKemerBetPlayerValidationAssignment(assignment, serverPublicKey)
       ? assignment
       : undefined;
+  };
+
+  const verifyPlayerIdleHint = (
+    candidate: unknown,
+    request: SignedCompanionHttpRequest,
+    assessedAt = nowProvider(),
+  ): SignedCompanionPlayerIdleHint | undefined => {
+    try {
+      const assessedAtIso = validRuntimeDate(assessedAt);
+      const hint = decodeSignedCompanionPlayerIdleHint(candidate);
+      return hint &&
+        hint.signerKeyId === certificate.signerKeyId &&
+        hint.body.requestId === request.body.requestId &&
+        hint.body.requestBodyDigest === request.bodyDigest &&
+        hint.body.certificateId === certificate.body.certificateId &&
+        hint.body.deviceId === certificate.body.deviceId &&
+        hint.body.deviceKeyId === certificate.body.deviceKeyId &&
+        Date.parse(hint.body.issuedAt) <= Date.parse(assessedAtIso) + 30_000 &&
+        Date.parse(assessedAtIso) < Date.parse(hint.body.expiresAt) &&
+        verifySignedCompanionPlayerIdleHint(hint, serverPublicKey)
+        ? hint
+        : undefined;
+    } catch {
+      return undefined;
+    }
   };
 
   const createSignedPlayerValidationResult = (
@@ -1600,6 +1643,10 @@ export async function loadCompanionDeviceSigningRuntime(
       enrollment.endpoint,
       AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
     ),
+    playerValidationIdleProbeEndpoint: endpointFor(
+      enrollment.endpoint,
+      AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
+    ),
     playerValidationResultEndpoint: endpointFor(
       enrollment.endpoint,
       AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
@@ -1646,6 +1693,7 @@ export async function loadCompanionDeviceSigningRuntime(
     verifyLookupExchange,
     createSignedLookupResult,
     decodeAndVerifyPlayerValidationAssignment,
+    verifyPlayerIdleHint,
     createSignedPlayerValidationResult,
     verifyPlayerValidationExchange,
   });

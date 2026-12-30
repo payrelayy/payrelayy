@@ -45,12 +45,17 @@ export function assessTelemetry({ snapshot, disk, policy, nowMs = Date.now() }) 
     policy &&
       typeof policy === 'object' &&
       Object.keys(policy).sort().join(',') ===
-        'expected_active,maximum_database_bytes,minimum_free_bytes' &&
+        'expected_active,maximum_database_bytes,minimum_free_bytes,warning_database_bytes,warning_free_bytes' &&
       typeof policy.expected_active === 'boolean' &&
       nonnegative(policy.maximum_database_bytes) &&
       policy.maximum_database_bytes >= 8 * GIB &&
       nonnegative(policy.minimum_free_bytes) &&
-      policy.minimum_free_bytes >= 5 * GIB,
+      policy.minimum_free_bytes >= 5 * GIB &&
+      nonnegative(policy.warning_free_bytes) &&
+      policy.warning_free_bytes > policy.minimum_free_bytes &&
+      nonnegative(policy.warning_database_bytes) &&
+      policy.warning_database_bytes >= 8 * GIB &&
+      policy.warning_database_bytes < policy.maximum_database_bytes,
     'invalid checked-in policy',
   );
   requireCondition(
@@ -111,9 +116,21 @@ export function assessTelemetry({ snapshot, disk, policy, nowMs = Date.now() }) 
   );
   const alerts = [];
   if (disk.availableBytes < policy.minimum_free_bytes)
-    alerts.push('Free filesystem reserve is below the monitor threshold.');
+    alerts.push(
+      `Free filesystem reserve is below the ${prettyBytes(policy.minimum_free_bytes)} prune preflight threshold.`,
+    );
+  else if (disk.availableBytes < policy.warning_free_bytes)
+    alerts.push(
+      `Free filesystem space is below the early ${prettyBytes(policy.warning_free_bytes)} capacity warning.`,
+    );
   if (snapshot.database_bytes >= policy.maximum_database_bytes)
-    alerts.push('Manual replay pruning is blocked by its database-size checkpoint.');
+    alerts.push(
+      `Manual replay pruning is blocked by its ${prettyBytes(policy.maximum_database_bytes)} database-size checkpoint.`,
+    );
+  else if (snapshot.database_bytes >= policy.warning_database_bytes)
+    alerts.push(
+      `Database size has reached the early ${prettyBytes(policy.warning_database_bytes)} capacity warning.`,
+    );
   if (snapshot.waiting_locks > 0) alerts.push('Database sessions are waiting on locks.');
   if (policy.expected_active) {
     for (const name of SOURCE_NAMES) {
@@ -173,7 +190,9 @@ export function renderReport({ snapshot, disk, policy, runStatus, nowMs = Date.n
     '',
     `Observed: ${snapshot.observed_at}`,
     `Filesystem free / size: ${prettyBytes(disk.availableBytes)} / ${prettyBytes(disk.sizeBytes)}`,
+    `Filesystem early warning / prune reserve: ${prettyBytes(policy.warning_free_bytes)} / ${prettyBytes(policy.minimum_free_bytes)}`,
     `Database size / manual prune checkpoint: ${prettyBytes(snapshot.database_bytes)} / ${prettyBytes(policy.maximum_database_bytes)}`,
+    `Database early warning: ${prettyBytes(policy.warning_database_bytes)}`,
     `Database statistics reset: ${snapshot.database_stats_reset ?? 'not reported'}`,
     `Waiting locks: ${snapshot.waiting_locks}`,
     `WAL bytes since ${snapshot.wal_stats_reset}: ${snapshot.wal_bytes_since_reset}`,

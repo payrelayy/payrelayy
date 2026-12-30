@@ -13,7 +13,9 @@ const GIB = 2 ** 30;
 const policy = {
   expected_active: false,
   minimum_free_bytes: 6 * GIB,
+  warning_free_bytes: 8 * GIB,
   maximum_database_bytes: 14 * GIB,
+  warning_database_bytes: 12 * GIB,
 };
 
 function source(sourceName) {
@@ -116,6 +118,50 @@ test('flags both capacity guards and waiting locks while scheduler is dormant', 
   assert.ok(result.alerts.every((message) => !message.includes('progress is older')));
 });
 
+test('warns before either hard capacity stop without duplicating alerts', () => {
+  const data = snapshot();
+  data.database_bytes = 12 * GIB;
+  const result = assessTelemetry({
+    snapshot: data,
+    disk: { ...disk, availableBytes: 7 * GIB },
+    policy,
+    nowMs: NOW,
+  });
+  assert.equal(result.alerts.length, 2);
+  assert.ok(result.alerts.some((message) => message.includes('early 8.00 GiB')));
+  assert.ok(result.alerts.some((message) => message.includes('early 12.00 GiB')));
+  assert.ok(result.alerts.every((message) => !message.includes('progress is older')));
+});
+
+test('rejects reversed or missing early-warning thresholds', () => {
+  assert.throws(() =>
+    assessTelemetry({
+      snapshot: snapshot(),
+      disk,
+      policy: {
+        ...policy,
+        warning_free_bytes: 5 * GIB,
+      },
+      nowMs: NOW,
+    }),
+  );
+  assert.throws(() =>
+    assessTelemetry({
+      snapshot: snapshot(),
+      disk,
+      policy: {
+        ...policy,
+        warning_database_bytes: 15 * GIB,
+      },
+      nowMs: NOW,
+    }),
+  );
+  const { warning_free_bytes: _warningFreeBytes, ...missingWarning } = policy;
+  assert.throws(() =>
+    assessTelemetry({ snapshot: snapshot(), disk, policy: missingWarning, nowMs: NOW }),
+  );
+});
+
 test('active policy detects stalled progress, but requires a separately reviewed policy change', () => {
   const data = snapshot();
   data.sources[0].progress_updated_at = '2026-12-30T09:00:00Z';
@@ -158,7 +204,7 @@ test('latest prune failure alerts, while a later success clears the alert', () =
   );
 });
 
-test('new workflow remains manual, protected, and read only', () => {
+test('scheduled workflow keeps exact manual target checks, protected reads, and no writes', () => {
   const workflow = readFileSync(
     new URL('../../.github/workflows/production-replay-retention-monitor.yml', import.meta.url),
     'utf8',
@@ -180,9 +226,22 @@ test('new workflow remains manual, protected, and read only', () => {
     new RegExp(`MAX_DATABASE_BYTES: '${checkedInPolicy.maximum_database_bytes}'`, 'u'),
   );
   assert.match(workflow, /workflow_dispatch:/u);
-  assert.doesNotMatch(workflow, /^\s+schedule:/mu);
+  assert.match(workflow, /^  schedule:/mu);
+  assert.match(workflow, /^    - cron: '17 6 \* \* \*'/mu);
+  assert.match(workflow, /\[\[ "\$GITHUB_REF" == 'refs\/heads\/main' \]\]/u);
+  assert.match(
+    workflow,
+    /workflow_dispatch\)[\s\S]*?\[\[ "\$CONFIRMED_COMMIT" == "\$GITHUB_SHA" \]\][\s\S]*?\[\[ "\$CONFIRMED_PROJECT" == "\$PRODUCTION_PROJECT_REF" \]\]/u,
+  );
+  assert.match(
+    workflow,
+    /schedule\)[\s\S]*?\[\[ -z "\$CONFIRMED_COMMIT" && -z "\$CONFIRMED_PROJECT" \]\]/u,
+  );
+  assert.match(workflow, /case "\$GITHUB_EVENT_NAME" in/u);
   assert.match(workflow, /environment: production/u);
   assert.match(workflow, /PGOPTIONS: '-c default_transaction_read_only=on/u);
+  assert.match(workflow, /Check out reviewed main without persisted credentials/u);
+  assert.match(workflow, /Require passing exact-main production CI/u);
   assert.match(sql, /begin read only;/u);
   assert.doesNotMatch(
     sql,

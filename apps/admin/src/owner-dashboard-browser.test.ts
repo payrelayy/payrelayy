@@ -1771,6 +1771,107 @@ describe('Owner manual payment review', () => {
     expect(paymentActionLabels(unverifiedCard)).toEqual([]);
   });
 
+  it('offers verified settlement failure decisions only with backend eligibility and prior credit', async () => {
+    const candidateId = '22222222-2222-4222-8222-222222222222';
+    const payment = {
+      candidateId,
+      referenceMasked: '***BCDE',
+      reference: 'FT26001ABCDE',
+      submittedAt: '2026-12-30T10:00:00Z',
+      playerId: '12345678',
+      paymentAt: '2026-12-30T09:59:00Z',
+      amountMinor: '23000',
+      receiverAccountId: '55555555-5555-4555-8555-555555555555',
+      receiverAccountMasked: '***8468',
+      receiverAccount: '1000804108468',
+      status: 'pending',
+      statusDetail: 'Verified receipt held for Owner review',
+      reviewReason: 'settlement_failed',
+      canResolveSettlementFailed: true,
+      pauseReview: false,
+      completedAt: null,
+    };
+    const browser = ownerBrowserHarness(503, {
+      confirm: true,
+      fetchOverride: (url, init) => {
+        if (url === `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve`) {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          expect(body).toMatchObject({
+            decision: 'manually_credited',
+            playerAlreadyCredited: true,
+            confirmed: true,
+          });
+          expect(init.headers).toMatchObject({ 'x-idempotency-key': body.requestId });
+          return response(200, {
+            resolution: { resolutionId: candidateId, status: 'manually_credited' },
+          });
+        }
+        if (url.startsWith('/v1/owner/cbe-bank-submitted-payments?'))
+          return response(200, { payments: [] });
+        return undefined;
+      },
+    });
+    await browser.signIn();
+    expect(await browser.call('validCbeBankSubmittedPayment', payment)).toBe(true);
+    const card = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', payment);
+    const form = card.children.find(
+      (child): child is FakeElement =>
+        child instanceof FakeElement && child.className === 'manual-completion-form',
+    );
+    expect(form).toBeDefined();
+    const actions = form!.children.find(
+      (child): child is FakeElement =>
+        child instanceof FakeElement && child.className === 'request-actions',
+    );
+    expect(actions?.children.map((child) => (child as FakeElement).textContent)).toEqual([
+      'Approve',
+      'Reject',
+    ]);
+    expect(JSON.stringify(card)).toContain('already credited Player ID');
+    const input = new FakeElement();
+    const controls = new FakeElement();
+    controls.elements.playerAlreadyCredited = input;
+    await browser.call(
+      'resolveCbeBankSettlementFailedPayment',
+      payment,
+      'approve',
+      controls,
+      new FakeElement(),
+    );
+    expect(browser.fetchCalls.some(({ url }) => url.endsWith(`/${candidateId}/resolve`))).toBe(
+      false,
+    );
+    input.checked = true;
+    await browser.call(
+      'resolveCbeBankSettlementFailedPayment',
+      payment,
+      'approve',
+      controls,
+      new FakeElement(),
+    );
+    expect(browser.fetchCalls.some(({ url }) => url.endsWith(`/${candidateId}/resolve`))).toBe(
+      true,
+    );
+    expect(browser.element('#manual-payment-status-filter').value).toBe('approved');
+    for (const unsafe of [
+      { canResolveSettlementFailed: false },
+      { canResolveSettlementFailed: undefined },
+      { paymentAt: null },
+      { amountMinor: null },
+      { status: 'rejected' },
+    ]) {
+      const blocked = await browser.call<FakeElement>('renderCbeBankSubmittedPayment', {
+        ...payment,
+        ...unsafe,
+      });
+      expect(
+        blocked.children.some(
+          (child) => child instanceof FakeElement && child.className === 'manual-completion-form',
+        ),
+      ).toBe(false);
+    }
+  });
+
   it('shows Approve and Reject only after a bank lookup reaches source-unavailable review', async () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const payment = {

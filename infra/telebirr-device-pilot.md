@@ -18,8 +18,7 @@ The deployable source contract consists of:
 - the existing public gateway and production bridge in [`compose.production.yaml`](compose.production.yaml).
   They retain public ports `80/443` and the production `telebirr-device-bridge` alias; the staging
   stack adds only the distinct `staging-device-pilot-bridge` endpoint; and
-- [`verify-telebirr-device-pilot-deployment.mjs`](verify-telebirr-device-pilot-deployment.mjs), plus
-  the Linux `docker compose config` gate in the quality workflow; and
+- the Linux `docker compose config` gate in the quality workflow; and
 - the standalone [`../android/telebirr-verifier`](../android/telebirr-verifier) application, whose
   inert source default contains the fixed bridge transport, signed protocol, encrypted queue, and
   bounded `specialUse` foreground lifecycle. The historical 0.5.0 pairing-only prerelease predates

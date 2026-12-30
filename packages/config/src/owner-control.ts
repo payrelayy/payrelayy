@@ -11,31 +11,17 @@ import {
 } from './owner-cbe-birr-lookup-profile.js';
 import { booleanFromEnv, loadRuntimeConfig, type RuntimeConfig } from './shared.js';
 
-export const OWNER_CONTROL_STAGING_PROJECT_REFERENCE = 'spzpiyxheappsfyswewl';
 export const OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE = 'xzztugbgtulptnbpoelr';
 export const OWNER_CONTROL_DATABASE_RUNTIME_ROLE = 'fetanagent_owner_control_runtime';
 export const OWNER_CONTROL_TELEGRAM_BOT_USERNAME = 'fetanagentbot';
-export const OWNER_CONTROL_STAGING_DATABASE_DIRECT_HOST =
-  `db.${OWNER_CONTROL_STAGING_PROJECT_REFERENCE}.supabase.co` as const;
 export const OWNER_CONTROL_PRODUCTION_DATABASE_DIRECT_HOST =
   `db.${OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE}.supabase.co` as const;
-export const OWNER_CONTROL_STAGING_DATABASE_POOLER_HOST =
-  'aws-1-eu-west-1.pooler.supabase.com' as const;
 export const OWNER_CONTROL_PRODUCTION_DATABASE_POOLER_HOST =
   'aws-0-eu-west-1.pooler.supabase.com' as const;
-export const OWNER_CONTROL_STAGING_DATABASE_POOLER_RUNTIME_ROLE =
-  `${OWNER_CONTROL_DATABASE_RUNTIME_ROLE}.${OWNER_CONTROL_STAGING_PROJECT_REFERENCE}` as const;
 export const OWNER_CONTROL_PRODUCTION_DATABASE_POOLER_RUNTIME_ROLE =
   `${OWNER_CONTROL_DATABASE_RUNTIME_ROLE}.${OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE}` as const;
 
 export const OWNER_CONTROL_DATABASE_TARGETS = {
-  staging: {
-    directHost: OWNER_CONTROL_STAGING_DATABASE_DIRECT_HOST,
-    poolerHost: OWNER_CONTROL_STAGING_DATABASE_POOLER_HOST,
-    poolerRuntimeRole: OWNER_CONTROL_STAGING_DATABASE_POOLER_RUNTIME_ROLE,
-    projectReference: OWNER_CONTROL_STAGING_PROJECT_REFERENCE,
-    supabaseUrl: `https://${OWNER_CONTROL_STAGING_PROJECT_REFERENCE}.supabase.co`,
-  },
   production: {
     directHost: OWNER_CONTROL_PRODUCTION_DATABASE_DIRECT_HOST,
     poolerHost: OWNER_CONTROL_PRODUCTION_DATABASE_POOLER_HOST,
@@ -46,11 +32,10 @@ export const OWNER_CONTROL_DATABASE_TARGETS = {
 } as const;
 export type OwnerControlDeploymentTarget = keyof typeof OWNER_CONTROL_DATABASE_TARGETS;
 
-// Retain the staging aliases used by the current staging composition.
-export const OWNER_CONTROL_DATABASE_DIRECT_HOST = OWNER_CONTROL_STAGING_DATABASE_DIRECT_HOST;
-export const OWNER_CONTROL_DATABASE_POOLER_HOST = OWNER_CONTROL_STAGING_DATABASE_POOLER_HOST;
+export const OWNER_CONTROL_DATABASE_DIRECT_HOST = OWNER_CONTROL_PRODUCTION_DATABASE_DIRECT_HOST;
+export const OWNER_CONTROL_DATABASE_POOLER_HOST = OWNER_CONTROL_PRODUCTION_DATABASE_POOLER_HOST;
 export const OWNER_CONTROL_DATABASE_POOLER_RUNTIME_ROLE =
-  OWNER_CONTROL_STAGING_DATABASE_POOLER_RUNTIME_ROLE;
+  OWNER_CONTROL_PRODUCTION_DATABASE_POOLER_RUNTIME_ROLE;
 
 const PRODUCTION_SECRET_PATHS: Readonly<Record<string, string>> = {
   OWNER_CONTROL_DATABASE_URL: '/run/secrets/owner_control_database_url',
@@ -267,10 +252,8 @@ function loadOwnerControlDeploymentTarget(
   environment: NodeJS.ProcessEnv,
 ): OwnerControlDeploymentTarget {
   const target = environment.OWNER_CONTROL_DEPLOYMENT_TARGET;
-  if (target !== 'staging' && target !== 'production') {
-    throw new Error(
-      'OWNER_CONTROL_DEPLOYMENT_TARGET must be explicitly set to staging or production.',
-    );
+  if (target !== 'production') {
+    throw new Error('OWNER_CONTROL_DEPLOYMENT_TARGET must be explicitly set to production.');
   }
   return target;
 }

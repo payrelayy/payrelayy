@@ -297,9 +297,7 @@ function registrationFromRow(row: DataRecord): CustomerWorkspaceRegistration {
 function validateEnabledConfig(config: EnabledCustomerWebWorkspaceConfig): void {
   const deploymentTarget = config.deploymentTarget;
   const target =
-    deploymentTarget === 'staging' || deploymentTarget === 'production'
-      ? CUSTOMER_WEB_DEPLOYMENT_TARGETS[deploymentTarget]
-      : undefined;
+    deploymentTarget === 'production' ? CUSTOMER_WEB_DEPLOYMENT_TARGETS.production : undefined;
   const targetBoundConnection =
     target !== undefined &&
     ((config.connection.host === target.databaseDirectHost &&

@@ -36,11 +36,11 @@ const passingRow: BetaAdmissionPreflightRow = {
 
 const runtimeConfig = {
   enabled: true,
-  stage: 'staging',
-  projectReference: 'spzpiyxheappsfyswewl',
+  stage: 'production',
+  projectReference: 'xzztugbgtulptnbpoelr',
   connection: {
     database: 'postgres',
-    host: 'db.spzpiyxheappsfyswewl.supabase.co',
+    host: 'db.xzztugbgtulptnbpoelr.supabase.co',
     password: 'not-used-by-injected-pool',
     port: 5432,
     user: 'fetanagent_beta_admission_runtime',

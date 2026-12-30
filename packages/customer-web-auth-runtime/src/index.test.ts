@@ -5,9 +5,9 @@ import { AuthSessionMissingError } from '@supabase/supabase-js';
 
 import {
   CUSTOMER_WEB_DEPLOYMENT_TARGETS,
-  CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE,
+  CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE,
   CUSTOMER_WEB_PASSWORD_RECOVERY_REDIRECT_URL,
-  CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
+  CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN,
   type CustomerWebAuthConfig,
 } from '@fetanagent/config/customer-web';
 
@@ -31,12 +31,12 @@ const authUserId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const password = 'correct horse battery staple';
 const recoveryCode = 'a_secure_recovery_code_1234567890';
 const config: Extract<CustomerWebAuthConfig, { readonly enabled: true }> = {
-  deploymentTarget: 'staging',
+  deploymentTarget: 'production',
   enabled: true,
   passwordRecoveryRedirectUrl: CUSTOMER_WEB_PASSWORD_RECOVERY_REDIRECT_URL,
-  projectReference: CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE,
+  projectReference: CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE,
   supabasePublishableKey: publishableKey,
-  supabaseUrl: CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
+  supabaseUrl: CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN,
 };
 const { createCustomerWebAuthPort } = runtime;
 
@@ -138,7 +138,7 @@ describe('customer web Auth port', () => {
     expect(() =>
       createCustomerWebAuthPort({
         ...productionConfig,
-        supabaseUrl: CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
+        deploymentTarget: 'staging',
       } as CustomerWebAuthConfig),
     ).toThrow('Customer web Auth runtime configuration is invalid');
   });
@@ -159,7 +159,7 @@ describe('customer web Auth port', () => {
 
     expect(sdk.createServerClient).toHaveBeenCalledTimes(6);
     for (const call of sdk.createServerClient.mock.calls) {
-      expect(call[0]).toBe(CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN);
+      expect(call[0]).toBe(CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN);
       expect(call[1]).toBe(publishableKey);
       const options = call[2] as SsrCookieOptions;
       expect(options.cookieEncoding).toBe('base64url');

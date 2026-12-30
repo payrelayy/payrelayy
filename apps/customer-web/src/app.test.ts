@@ -12,7 +12,7 @@ import {
 } from '@fetanagent/customer-web-workspace-runtime';
 import {
   CUSTOMER_WEB_PASSWORD_RECOVERY_REDIRECT_URL,
-  CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
+  CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN,
 } from '@fetanagent/config/customer-web';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -303,12 +303,12 @@ describe('customer web SSR and PWA boundary', () => {
     const network = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', network);
     const auth = createCustomerWebAuthPort({
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       enabled: true,
       passwordRecoveryRedirectUrl: CUSTOMER_WEB_PASSWORD_RECOVERY_REDIRECT_URL,
-      projectReference: 'spzpiyxheappsfyswewl',
+      projectReference: 'xzztugbgtulptnbpoelr',
       supabasePublishableKey: `sb_publishable_${'A'.repeat(32)}`,
-      supabaseUrl: CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
+      supabaseUrl: CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN,
     });
     const app = buildCustomerWebApp({ auth });
     try {
@@ -1684,15 +1684,15 @@ describe('customer web SSR and PWA boundary', () => {
       {
         connection: {
           database: 'postgres',
-          host: 'db.spzpiyxheappsfyswewl.supabase.co',
+          host: 'db.xzztugbgtulptnbpoelr.supabase.co',
           password: 'test-password',
           port: 5432,
           user: 'fetanagent_customer_web_runtime',
         },
-        deploymentTarget: 'staging',
+        deploymentTarget: 'production',
         enabled: true,
-        projectReference: 'spzpiyxheappsfyswewl',
-        stage: 'staging',
+        projectReference: 'xzztugbgtulptnbpoelr',
+        stage: 'production',
         tlsMode: 'verify-full',
       },
       {

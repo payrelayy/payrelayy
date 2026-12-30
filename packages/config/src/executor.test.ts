@@ -21,11 +21,11 @@ import {
   redactedExecutorConfigForLog,
 } from './executor.js';
 
-function databaseUrlFor(target: 'staging' | 'production'): string {
+function databaseUrlFor(target: 'production'): string {
   return `postgresql://${KEMERBET_EXECUTOR_DATABASE_RUNTIME_ROLE}:test-password@${KEMERBET_EXECUTOR_DATABASE_TARGETS[target].host}:5432/postgres?sslmode=verify-full`;
 }
 
-const databaseUrl = databaseUrlFor('staging');
+const databaseUrl = databaseUrlFor('production');
 const pilotRevisionId = '77777777-7777-4777-8777-777777777771';
 const pilotConfigurationDigest = `sha256:${'7'.repeat(64)}`;
 const pilotManifest = JSON.stringify({
@@ -41,7 +41,7 @@ const enabledEnvironment = {
   KEMERBET_PRIVATE_LIVE_DEPOSIT_PILOT_ENABLED: 'true',
   KEMERBET_PRIVATE_LIVE_DEPOSIT_PILOT_MANIFEST_FILE,
   INTERNAL_KEMERBET_EXECUTION_RUNTIME_ENABLED: 'true',
-  KEMERBET_EXECUTOR_DEPLOYMENT_TARGET: 'staging',
+  KEMERBET_EXECUTOR_DEPLOYMENT_TARGET: 'production',
   KEMERBET_EXECUTOR_DATABASE_URL_FILE: KEMERBET_EXECUTOR_DATABASE_SECRET_FILE,
   NODE_EXTRA_CA_CERTS: KEMERBET_SUPABASE_CA_CERTIFICATE_FILE,
 } as const;
@@ -231,12 +231,12 @@ describe('KemerBet deposit executor configuration', () => {
     const config = loadExecutorConfig(enabledEnvironment, enabledDependencies());
     expect(config.kemerBet.executionRuntime).toEqual({
       enabled: true,
-      deploymentTarget: 'staging',
-      projectReference: KEMERBET_EXECUTOR_DATABASE_TARGETS.staging.projectReference,
+      deploymentTarget: 'production',
+      projectReference: KEMERBET_EXECUTOR_DATABASE_TARGETS.production.projectReference,
       tlsMode: 'verify-full',
       connection: {
         database: 'postgres',
-        host: KEMERBET_EXECUTOR_DATABASE_TARGETS.staging.host,
+        host: KEMERBET_EXECUTOR_DATABASE_TARGETS.production.host,
         password: 'test-password',
         port: 5432,
         user: KEMERBET_EXECUTOR_DATABASE_RUNTIME_ROLE,
@@ -245,7 +245,7 @@ describe('KemerBet deposit executor configuration', () => {
     const redacted = JSON.stringify(redactedExecutorConfigForLog(config));
     expect(redacted).not.toContain('test-password');
     expect(redacted).not.toContain(databaseUrl);
-    expect(redacted).toContain('staging');
+    expect(redacted).toContain('production');
     expect(config.kemerBet.runtimeIsolation).toEqual({
       agentIdentityBindingsFile: KEMERBET_AGENT_IDENTITY_BINDINGS_FILE,
       agentProfilesRoot: KEMERBET_AGENT_PROFILES_ROOT,
@@ -269,41 +269,35 @@ describe('KemerBet deposit executor configuration', () => {
     expect(redacted).not.toContain(pilotConfigurationDigest);
   });
 
-  it('requires an explicit deployment target and maps each target to its exact project', () => {
-    for (const target of ['staging', 'production'] as const) {
-      const config = loadExecutorConfig(
-        { ...enabledEnvironment, KEMERBET_EXECUTOR_DEPLOYMENT_TARGET: target },
-        enabledDependencies(databaseUrlFor(target)),
-      );
-      expect(config.kemerBet.executionRuntime).toMatchObject({
-        enabled: true,
-        deploymentTarget: target,
-        projectReference: KEMERBET_EXECUTOR_DATABASE_TARGETS[target].projectReference,
-        connection: { host: KEMERBET_EXECUTOR_DATABASE_TARGETS[target].host },
-      });
-    }
+  it('requires an explicit production target and maps it to the exact project', () => {
+    const config = loadExecutorConfig(enabledEnvironment, enabledDependencies());
+    expect(config.kemerBet.executionRuntime).toMatchObject({
+      enabled: true,
+      deploymentTarget: 'production',
+      projectReference: KEMERBET_EXECUTOR_DATABASE_TARGETS.production.projectReference,
+      connection: { host: KEMERBET_EXECUTOR_DATABASE_TARGETS.production.host },
+    });
 
-    for (const target of [undefined, '', 'Production', 'preview']) {
+    for (const target of [undefined, '', 'Production', 'preview', 'staging']) {
       expect(() =>
         loadExecutorConfig(
           { ...enabledEnvironment, KEMERBET_EXECUTOR_DEPLOYMENT_TARGET: target },
           enabledDependencies(),
         ),
-      ).toThrow('must be explicitly set to staging or production');
+      ).toThrow('must be explicitly set to production');
     }
   });
 
-  it('rejects a database project that does not match the explicit target', () => {
+  it('rejects a database project that does not match production', () => {
     expect(() =>
       loadExecutorConfig(
-        { ...enabledEnvironment, KEMERBET_EXECUTOR_DEPLOYMENT_TARGET: 'staging' },
-        enabledDependencies(databaseUrlFor('production')),
-      ),
-    ).toThrow('must match the explicit deployment target');
-    expect(() =>
-      loadExecutorConfig(
-        { ...enabledEnvironment, KEMERBET_EXECUTOR_DEPLOYMENT_TARGET: 'production' },
-        enabledDependencies(databaseUrlFor('staging')),
+        enabledEnvironment,
+        enabledDependencies(
+          databaseUrl.replace(
+            KEMERBET_EXECUTOR_DATABASE_TARGETS.production.host,
+            'db.foreign.supabase.co',
+          ),
+        ),
       ),
     ).toThrow('must match the explicit deployment target');
   });
@@ -327,7 +321,7 @@ describe('KemerBet deposit executor configuration', () => {
 
     for (const invalid of [
       databaseUrl.replace(
-        KEMERBET_EXECUTOR_DATABASE_TARGETS.staging.host,
+        KEMERBET_EXECUTOR_DATABASE_TARGETS.production.host,
         'db.foreign.supabase.co',
       ),
       databaseUrl.replace(KEMERBET_EXECUTOR_DATABASE_RUNTIME_ROLE, 'postgres'),

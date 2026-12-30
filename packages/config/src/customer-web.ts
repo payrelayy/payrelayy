@@ -13,31 +13,17 @@ import {
   loadAndVerifyDepositProofReferenceProfile,
 } from './deposit-proof-reference-profile.js';
 
-export const CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE = 'spzpiyxheappsfyswewl' as const;
 export const CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE = 'xzztugbgtulptnbpoelr' as const;
-export const CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN =
-  `https://${CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE}.supabase.co` as const;
 export const CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN =
   `https://${CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE}.supabase.co` as const;
 export const CUSTOMER_WEB_PASSWORD_RECOVERY_REDIRECT_URL =
   'https://fetanagent.com/auth/recovery' as const;
 export const CUSTOMER_WEB_DATABASE_RUNTIME_ROLE = 'fetanagent_customer_web_runtime' as const;
-export const CUSTOMER_WEB_STAGING_DATABASE_DIRECT_HOST =
-  `db.${CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE}.supabase.co` as const;
 export const CUSTOMER_WEB_PRODUCTION_DATABASE_DIRECT_HOST =
   `db.${CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE}.supabase.co` as const;
-export const CUSTOMER_WEB_STAGING_DATABASE_SESSION_POOLER_HOST =
-  'aws-1-eu-west-1.pooler.supabase.com' as const;
 export const CUSTOMER_WEB_PRODUCTION_DATABASE_SESSION_POOLER_HOST =
   'aws-0-eu-west-1.pooler.supabase.com' as const;
 export const CUSTOMER_WEB_DEPLOYMENT_TARGETS = {
-  staging: {
-    databaseDirectHost: CUSTOMER_WEB_STAGING_DATABASE_DIRECT_HOST,
-    databaseSessionPoolerHost: CUSTOMER_WEB_STAGING_DATABASE_SESSION_POOLER_HOST,
-    databaseSessionPoolerRuntimeRole: `${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}.${CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE}`,
-    projectReference: CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE,
-    supabaseOrigin: CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
-  },
   production: {
     databaseDirectHost: CUSTOMER_WEB_PRODUCTION_DATABASE_DIRECT_HOST,
     databaseSessionPoolerHost: CUSTOMER_WEB_PRODUCTION_DATABASE_SESSION_POOLER_HOST,
@@ -48,8 +34,7 @@ export const CUSTOMER_WEB_DEPLOYMENT_TARGETS = {
 } as const;
 export type CustomerWebDeploymentTarget = keyof typeof CUSTOMER_WEB_DEPLOYMENT_TARGETS;
 
-// Retain the staging alias used by the current staging composition.
-export const CUSTOMER_WEB_DATABASE_DIRECT_HOST = CUSTOMER_WEB_STAGING_DATABASE_DIRECT_HOST;
+export const CUSTOMER_WEB_DATABASE_DIRECT_HOST = CUSTOMER_WEB_PRODUCTION_DATABASE_DIRECT_HOST;
 export const CUSTOMER_WEB_PRODUCTION_DATABASE_URL_SECRET_FILE =
   '/run/secrets/customer_web_database_url' as const;
 export const CUSTOMER_WEB_PRODUCTION_SUPABASE_PUBLISHABLE_KEY_SECRET_FILE =
@@ -209,10 +194,8 @@ function loadCustomerWebDeploymentTarget(
   environment: NodeJS.ProcessEnv,
 ): CustomerWebDeploymentTarget {
   const target = environment.CUSTOMER_WEB_DEPLOYMENT_TARGET;
-  if (target !== 'staging' && target !== 'production') {
-    throw new Error(
-      'CUSTOMER_WEB_DEPLOYMENT_TARGET must be explicitly set to staging or production.',
-    );
+  if (target !== 'production') {
+    throw new Error('CUSTOMER_WEB_DEPLOYMENT_TARGET must be explicitly set to production.');
   }
   return target;
 }

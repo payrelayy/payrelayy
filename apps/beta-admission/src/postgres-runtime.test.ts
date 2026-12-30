@@ -8,11 +8,11 @@ import {
 
 const config = {
   enabled: true,
-  stage: 'staging',
-  projectReference: 'spzpiyxheappsfyswewl',
+  stage: 'production',
+  projectReference: 'xzztugbgtulptnbpoelr',
   connection: {
     database: 'postgres',
-    host: 'db.spzpiyxheappsfyswewl.supabase.co',
+    host: 'db.xzztugbgtulptnbpoelr.supabase.co',
     password: 'test-password',
     port: 5432,
     user: 'fetanagent_beta_admission_runtime',

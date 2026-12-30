@@ -7,6 +7,10 @@ const WORKFLOW = 'production-replay-payload-prune.yml';
 const CONFIRM_OPERATION = 'PRUNE ELIGIBLE PRODUCTION REPLAY PAYLOADS';
 const ACTIVE_STATUSES = Object.freeze(['queued', 'in_progress', 'requested', 'waiting', 'pending']);
 const API_ROOT = `https://api.github.com/repos/${REPOSITORY}/actions/workflows/${WORKFLOW}`;
+const RECENT_SOURCE_SUCCESS_MS = 2 * 60 * 60 * 1000;
+const COMPLETED_RUN_LIMIT = 100;
+const TYPED_RUN_NAME =
+  /^Replay (prune|preflight_only) (broker|player_validation) \(([1-9]|[1-4][0-9]|50) batches\)$/u;
 
 // Proposed source routing for a future, separately reviewed schedule workflow.
 export const SCHEDULE_SOURCES = Object.freeze({
@@ -99,7 +103,104 @@ async function request(url, token, fetchImpl, options = {}) {
   return response;
 }
 
-export async function dispatchScheduledPrune({ plan, token, fetchImpl = fetch }) {
+function compareCompletion(a, b) {
+  return Date.parse(a.updated_at) - Date.parse(b.updated_at) || a.id - b.id;
+}
+
+// The workflow run name records validated dispatch inputs. The API does not
+// expose inputs on completed workflow runs, so an old, untyped run cannot
+// establish that a prune (as opposed to a read-only preflight) succeeded.
+export function requireHealthyRecentPrunes(runs, { nowMs = Date.now() } = {}) {
+  requireCondition(
+    Array.isArray(runs) && runs.length <= COMPLETED_RUN_LIMIT,
+    'invalid completed-run history',
+  );
+  requireCondition(Number.isFinite(nowMs), 'invalid completed-run clock');
+  const seen = new Set();
+  const latestBySource = new Map();
+  for (const run of runs) {
+    const created = Date.parse(run?.created_at);
+    const updated = Date.parse(run?.updated_at);
+    requireCondition(
+      Number.isSafeInteger(run?.id) &&
+        run.id > 0 &&
+        !seen.has(run.id) &&
+        run.repository?.full_name === REPOSITORY &&
+        run.head_branch === 'main' &&
+        run.path === `.github/workflows/${WORKFLOW}` &&
+        run.event === 'workflow_dispatch' &&
+        /^[0-9a-f]{40}$/u.test(run.head_sha) &&
+        run.status === 'completed' &&
+        typeof run.conclusion === 'string' &&
+        run.conclusion.length > 0 &&
+        typeof run.display_title === 'string' &&
+        Number.isFinite(created) &&
+        Number.isFinite(updated) &&
+        updated >= created &&
+        updated <= nowMs + 60_000,
+      'invalid completed-run metadata',
+    );
+    seen.add(run.id);
+    const match = TYPED_RUN_NAME.exec(run.display_title);
+    if (match?.[1] !== 'prune') continue;
+    const source = match[2];
+    const previous = latestBySource.get(source);
+    if (!previous || compareCompletion(run, previous) > 0) latestBySource.set(source, run);
+  }
+  // A bounded response must cover the entire two-hour safety window. More
+  // than 100 runs in that window is abnormal; do not guess the unseen state.
+  if (runs.length === COMPLETED_RUN_LIMIT) {
+    const oldest = Math.min(...runs.map((run) => Date.parse(run.updated_at)));
+    requireCondition(oldest < nowMs - RECENT_SOURCE_SUCCESS_MS, 'completed-run history incomplete');
+  }
+  for (const source of new Set(Object.values(SCHEDULE_SOURCES))) {
+    const latest = latestBySource.get(source);
+    requireCondition(latest, `no typed ${source} prune success`);
+    requireCondition(latest.conclusion === 'success', `latest ${source} prune did not succeed`);
+    requireCondition(
+      nowMs - Date.parse(latest.updated_at) <= RECENT_SOURCE_SUCCESS_MS,
+      `latest ${source} prune is stale`,
+    );
+  }
+  const oldestSourceSuccess = [...latestBySource.values()].sort(compareCompletion)[0];
+  requireCondition(
+    !runs.some(
+      (run) => run.conclusion !== 'success' && compareCompletion(run, oldestSourceSuccess) > 0,
+    ),
+    'a later prune workflow did not succeed',
+  );
+}
+
+async function readCompletedRuns(token, fetchImpl) {
+  const query = new URLSearchParams({
+    branch: 'main',
+    status: 'completed',
+    per_page: String(COMPLETED_RUN_LIMIT),
+  });
+  const response = await request(`${API_ROOT}/runs?${query}`, token, fetchImpl);
+  requireCondition(response.status === 200, 'GitHub completed-run read failed');
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new ScheduleError('GitHub completed-run response invalid');
+  }
+  requireCondition(
+    Number.isSafeInteger(data?.total_count) &&
+      data.total_count >= 0 &&
+      Array.isArray(data.workflow_runs) &&
+      data.workflow_runs.length === Math.min(data.total_count, COMPLETED_RUN_LIMIT),
+    'GitHub completed-run response invalid',
+  );
+  return data.workflow_runs;
+}
+
+export async function dispatchScheduledPrune({
+  plan,
+  token,
+  fetchImpl = fetch,
+  nowMs = Date.now(),
+}) {
   const inputs = plan?.inputs;
   requireCondition(
     plan &&
@@ -142,6 +243,7 @@ export async function dispatchScheduledPrune({ plan, token, fetchImpl = fetch })
     }),
   );
   if (active.some(Boolean)) return 'active-prune-exists';
+  requireHealthyRecentPrunes(await readCompletedRuns(token, fetchImpl), { nowMs });
   const response = await request(`${API_ROOT}/dispatches`, token, fetchImpl, {
     method: 'POST',
     body: plan,

@@ -203,6 +203,22 @@ rejects the mismatched SHA. A denied GitHub API read, a non-204 dispatch, or
 an existing queued, running, requested, pending, or approval-waiting prune
 fails or skips before creating a new request.
 
+The manual workflow now puts its validated mode, source, and batch limit in
+the GitHub run name. The dormant dispatcher refuses to send another run unless
+**both** sources have a typed, successful prune run completed within the last
+two hours. An older generic run name, including the pilots before this change,
+cannot seed that gate: GitHub's completed-run API does not expose dispatch
+inputs, so it cannot distinguish an old prune from a read-only preflight.
+The latest typed prune for either source must be successful, and any failed,
+cancelled, timed-out, or otherwise non-successful workflow completed after
+the older of those two successful source runs opens the circuit. A later
+successful preflight cannot clear a failed prune. After investigating a
+failure, an operator must complete a new guarded manual prune for each source
+to re-establish the two-source healthy window. An API error, malformed or
+incomplete history, or stale source run also stops dispatch. This checks
+workflow outcomes, **not** how many rows were deleted; a protected durable
+progress check is still required before an active rolling schedule.
+
 The module has proposed source routing for minutes 7/27/47 (broker) and
 17/37/57 (Player), but **no workflow invokes it**. The checked-in policy
 allows one 250-row batch per proposed dispatch. Even if a future schedule
@@ -216,6 +232,46 @@ dispatch. GitHub scheduled runs can be delayed or dropped under load, and
 public-repository schedules can disable after 60 days without activity. A
 successful wrapper dispatch would mean only that GitHub accepted a request,
 not that the prune ran or deleted rows.
+
+## Future one-hour canary and activation gate
+
+Keep the schedule absent, the checked-in policy disabled, and the repository
+opt-in variable unset until a separately reviewed activation. The two
+successful 10-batch pilots on December 30 each removed 2,500 eligible rows
+in about 70 seconds end to end; cluster WAL growth observed around the runs
+was about 16–17 MiB each, including unrelated writes. They do not establish
+steady-state latency, autovacuum capacity, seven-day retention, or physical
+page reuse. At the following read-only check, the broker and Player source
+tables still occupied about 6.48 and 3.28 GB. Their estimated dead rows were
+about 5,500 and 5,100, and their last autovacuums were on December 29. Review
+autovacuum behavior separately before sustained deletion; do not tune it from
+these small pilots alone.
+
+For a future supervised first hour, recheck backup/restore readiness, exact
+filesystem free space, database size, replica lag, WAL, locks, and broader
+deposit and credit latency. Seed the circuit breaker with a fresh, guarded
+successful one-batch manual prune for **each** source using the typed workflow.
+Then use at most one 250-row batch per proposed slot for one hour: three
+broker and three Player runs, at most 1,500 selected rows total. Keep the
+6 GiB preflight and 5 GiB in-run disk reserves, 14 GiB database checkpoint,
+32 MiB WAL per run, and unchanged financial switches. Stop after the first
+failed, cancelled, or missing run, no durable progress despite an eligible
+backlog, increased lock or replica lag, unexpected autovacuum pressure,
+shrinking free space, or degraded deposit or credit latency. Compare the
+protected before/after snapshots and inspect every downstream prune outcome;
+the dispatch job's success alone proves nothing about deletion.
+
+At ten batches in all six hourly slots, the theoretical maximum is 360,000
+selected rows/day, or 180,000 per source. This exceeds the earlier combined
+140,000–158,000 daily arrivals only if slots run, batches remain eligible,
+and the measured source-specific rates stay below that capacity. It would
+also imply roughly 2.3 GiB cluster WAL/day at the two pilot rates. Do not
+adopt that cadence from one hour of data. Compare multiple days of source
+arrivals and durable deletions, filesystem headroom, dead tuples and vacuum,
+replication, and customer latency first. Turn on the daily monitor's
+`expected_active` no-progress alert only with a separately reviewed rolling
+schedule and source-specific durable progress evidence. Ordinary deletes may
+reuse pages without reducing the physical or billed disk size.
 
 Before considering an activation change, measure the eligible arrivals and
 delete rate separately for broker and Player over multiple representative

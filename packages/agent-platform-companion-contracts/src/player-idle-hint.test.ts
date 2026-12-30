@@ -38,7 +38,8 @@ const body: CompanionPlayerIdleHintBody = {
 function signedHint(selectedBody: CompanionPlayerIdleHintBody = body) {
   const bodyDigest = digestCompanionPlayerIdleHintBody(selectedBody)!;
   const transcript = canonicalCompanionPlayerIdleHintSignatureBytes(
-    selectedBody, 'server-signing-key-0001',
+    selectedBody,
+    'server-signing-key-0001',
   )!;
   return {
     contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
@@ -51,7 +52,8 @@ function signedHint(selectedBody: CompanionPlayerIdleHintBody = body) {
     signerKeyId: 'server-signing-key-0001',
     body: selectedBody,
     signature: sign('sha256', transcript, {
-      key: keys.privateKey, dsaEncoding: 'ieee-p1363',
+      key: keys.privateKey,
+      dsaEncoding: 'ieee-p1363',
     }).toString('base64url'),
   };
 }
@@ -62,25 +64,39 @@ describe('signed stateless Player idle hint', () => {
     expect(decodeSignedCompanionPlayerIdleHint(hint)?.body).toEqual(body);
     expect(verifySignedCompanionPlayerIdleHint(hint, publicKey)).toBe(true);
     const other = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-    expect(verifySignedCompanionPlayerIdleHint(
-      hint, Buffer.from(other.publicKey.export({ format: 'der', type: 'spki' })),
-    )).toBe(false);
+    expect(
+      verifySignedCompanionPlayerIdleHint(
+        hint,
+        Buffer.from(other.publicKey.export({ format: 'der', type: 'spki' })),
+      ),
+    ).toBe(false);
   });
 
   it('rejects altered state, request binding, signature, and extended lifetime', () => {
     const hint = signedHint();
-    expect(verifySignedCompanionPlayerIdleHint(
-      { ...hint, body: { ...hint.body, state: 'work_possible' } }, publicKey,
-    )).toBe(false);
-    expect(verifySignedCompanionPlayerIdleHint(
-      { ...hint, body: { ...hint.body, requestBodyDigest: `sha256:${'b'.repeat(64)}` } },
-      publicKey,
-    )).toBe(false);
-    expect(verifySignedCompanionPlayerIdleHint(
-      { ...hint, signature: Buffer.alloc(64).toString('base64url') }, publicKey,
-    )).toBe(false);
-    expect(decodeCompanionPlayerIdleHintBody({
-      ...body, expiresAt: '2026-12-30T12:00:11.000Z',
-    })).toBeUndefined();
+    expect(
+      verifySignedCompanionPlayerIdleHint(
+        { ...hint, body: { ...hint.body, state: 'work_possible' } },
+        publicKey,
+      ),
+    ).toBe(false);
+    expect(
+      verifySignedCompanionPlayerIdleHint(
+        { ...hint, body: { ...hint.body, requestBodyDigest: `sha256:${'b'.repeat(64)}` } },
+        publicKey,
+      ),
+    ).toBe(false);
+    expect(
+      verifySignedCompanionPlayerIdleHint(
+        { ...hint, signature: Buffer.alloc(64).toString('base64url') },
+        publicKey,
+      ),
+    ).toBe(false);
+    expect(
+      decodeCompanionPlayerIdleHintBody({
+        ...body,
+        expiresAt: '2026-12-30T12:00:11.000Z',
+      }),
+    ).toBeUndefined();
   });
 });

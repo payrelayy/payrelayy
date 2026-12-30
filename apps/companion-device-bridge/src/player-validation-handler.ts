@@ -380,11 +380,13 @@ export function createCompanionPlayerValidationHandler(
         if (probe !== 'none' && probe !== 'work_possible')
           return errorResponse(401, 'invalid_request');
         const hint = await signIdleHint(
-          base.certificate, base.httpRequest,
-          probe === 'none' ? 'idle' : 'work_possible', assessedAt, dependencies.signer,
+          base.certificate,
+          base.httpRequest,
+          probe === 'none' ? 'idle' : 'work_possible',
+          assessedAt,
+          dependencies.signer,
         );
-        return hint ? jsonResponse(200, { hint })
-          : errorResponse(503, 'temporarily_unavailable');
+        return hint ? jsonResponse(200, { hint }) : errorResponse(503, 'temporarily_unavailable');
       }
 
       if (request.path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH) {

@@ -149,7 +149,10 @@ assert.match(windowsLauncher, /INTERNAL_COMPANION_ROUTINE_DEPOSITS_ENABLED: 'tru
 assert.match(windowsLauncher, /routinePlayerValidationEnabled: playerFindFlag === 'true'/u);
 assert.match(windowsLauncher, /INTERNAL_COMPANION_ROUTINE_PLAYER_VALIDATION_ENABLED: 'true'/u);
 assert.match(windowsLauncher, /routinePlayerIdleProbeV2Enabled: idleProbeFlag === 'true'/u);
-assert.match(windowsLauncher, /INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED: 'true'/u);
+assert.match(
+  windowsLauncher,
+  /INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED: 'true'/u,
+);
 assert.match(windowsLauncher, /idleProbeFlag === 'true' && playerFindFlag !== 'true'/u);
 assert.match(windowsLauncher, /stdio: \['ignore', 'inherit', 'inherit', 'ipc'\]/u);
 assert.match(windowsStore, /verifySignedRoutineDepositResponse/u);
@@ -259,7 +262,10 @@ assert.match(releaseLauncher, /if \(\$CheckOnly\)/u);
 assert.match(releaseLauncher, /\[switch\] \$EnablePlayerIdFind/u);
 assert.match(releaseLauncher, /\[switch\] \$EnablePlayerIdleProbeV2/u);
 assert.match(releaseLauncher, /\$EnablePlayerIdleProbeV2 -and -not \$EnablePlayerIdFind/u);
-assert.match(releaseLauncher, /FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED = 'true'/u);
+assert.match(
+  releaseLauncher,
+  /FETANAGENT_COMPANION_ROUTINE_PLAYER_IDLE_PROBE_V2_ENABLED = 'true'/u,
+);
 assert.match(releaseLauncher, /'FETANAGENT_COMPANION_ROUTINE_PLAYER_FIND_ENABLED'/u);
 assert.match(releaseLauncher, /'NODE_OPTIONS'/u);
 assert.match(releaseLauncher, /\$document -cne \$canonicalDocument/u);

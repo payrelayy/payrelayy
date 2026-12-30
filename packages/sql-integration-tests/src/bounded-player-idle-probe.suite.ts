@@ -6,9 +6,7 @@ import type { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
 
 import { activeCertificate } from './routine-telebirr-execution-broker.suite.js';
-import {
-  COMPANION_DEVICE_BRIDGE_CATALOG_PREFLIGHT_SQL,
-} from '../../../apps/companion-device-bridge/src/catalog-preflight.js';
+import { COMPANION_DEVICE_BRIDGE_CATALOG_PREFLIGHT_SQL } from '../../../apps/companion-device-bridge/src/catalog-preflight.js';
 
 const sha = (value: string): string => `sha256:${createHash('sha256').update(value).digest('hex')}`;
 const encodeBoundedPlayerPollRequestId = (issuedAt: string, entropy: Buffer): string =>
@@ -41,15 +39,19 @@ export function registerBoundedPlayerIdleProbeSqlTests(
     it('rejects an unexpected reachable Security Definer while optional v2 is absent', async () => {
       const client = getClient();
       expect(
-        (await client.query('select pg_catalog.to_regprocedure($1) is null as absent', [
-          probeSignature,
-        ])).rows,
+        (
+          await client.query('select pg_catalog.to_regprocedure($1) is null as absent', [
+            probeSignature,
+          ])
+        ).rows,
       ).toEqual([{ absent: true }]);
       await client.query('begin');
       try {
         await client.query(`create function app.unexpected_companion_preflight_v2_test()
           returns integer language sql security definer set search_path = pg_catalog as $$ select 1 $$`);
-        await client.query(`revoke all on function app.unexpected_companion_preflight_v2_test() from public`);
+        await client.query(
+          `revoke all on function app.unexpected_companion_preflight_v2_test() from public`,
+        );
         await client.query(`grant execute on function app.unexpected_companion_preflight_v2_test()
           to ${capabilityGroup}`);
         const checks = await readPreflightAsRuntime(client);
@@ -71,12 +73,16 @@ export function registerBoundedPlayerIdleProbeSqlTests(
       );
       await client.query(sql);
       expect(
-        (await client.query('select pg_catalog.to_regprocedure($1) is not null as present', [
-          probeSignature,
-        ])).rows,
+        (
+          await client.query('select pg_catalog.to_regprocedure($1) is not null as present', [
+            probeSignature,
+          ])
+        ).rows,
       ).toEqual([{ present: true }]);
-      expect((await client.query(
-        `select routine.pronargs = 10
+      expect(
+        (
+          await client.query(
+            `select routine.pronargs = 10
            and routine.pronargdefaults = 0
            and routine.proretset
            and routine.prorettype = 'pg_catalog.text'::regtype::oid
@@ -84,8 +90,10 @@ export function registerBoundedPlayerIdleProbeSqlTests(
              'table(probe_state text)' as pinned_contract
          from pg_catalog.pg_proc routine
          where routine.oid = pg_catalog.to_regprocedure($1)`,
-        [probeSignature],
-      )).rows).toEqual([{ pinned_contract: true }]);
+            [probeSignature],
+          )
+        ).rows,
+      ).toEqual([{ pinned_contract: true }]);
 
       const ungranted = await readPreflightAsRuntime(client);
       expect(ungranted.exact_reachable_function_surface_allowed).toBe(true);
@@ -109,11 +117,13 @@ export function registerBoundedPlayerIdleProbeSqlTests(
 
     it('keeps v2 ungranted and re-evaluates an idle signed probe without a write', async () => {
       const client = getClient();
-      const replayRowsBefore = (await client.query(
-        `select (select count(*)::text from app.telegram_player_validation_http_replays) as source,
+      const replayRowsBefore = (
+        await client.query(
+          `select (select count(*)::text from app.telegram_player_validation_http_replays) as source,
           (select count(*)::text from app.telegram_player_validation_http_replay_keys) as compact,
           (select count(*)::text from app.telegram_player_validation_http_replay_fingerprints) as fingerprints`,
-      )).rows;
+        )
+      ).rows;
       const financialBefore = (
         await client.query(
           `select (select count(*)::text from app.deposit_payment_claims) as claims,
@@ -160,14 +170,22 @@ export function registerBoundedPlayerIdleProbeSqlTests(
           ])
         ).rows,
       ).toEqual([]);
-      expect((await client.query(
-        `select (select count(*)::text from app.telegram_player_validation_http_replays) as source,
+      expect(
+        (
+          await client.query(
+            `select (select count(*)::text from app.telegram_player_validation_http_replays) as source,
           (select count(*)::text from app.telegram_player_validation_http_replay_keys) as compact,
           (select count(*)::text from app.telegram_player_validation_http_replay_fingerprints) as fingerprints`,
-      )).rows).toEqual(replayRowsBefore);
-      expect((await client.query(
-        `select pg_catalog.to_regclass('app.telegram_player_validation_idle_probe_v2_replays') is null as absent`,
-      )).rows).toEqual([{ absent: true }]);
+          )
+        ).rows,
+      ).toEqual(replayRowsBefore);
+      expect(
+        (
+          await client.query(
+            `select pg_catalog.to_regclass('app.telegram_player_validation_idle_probe_v2_replays') is null as absent`,
+          )
+        ).rows,
+      ).toEqual([{ absent: true }]);
       expect(
         (
           await client.query(

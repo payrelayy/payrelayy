@@ -207,7 +207,10 @@ function hintFixture(
     ...safe,
   };
   const bodyDigest = digestCompanionPlayerIdleHintBody(body);
-  const transcript = canonicalCompanionPlayerIdleHintSignatureBytes(body, 'server-signing-key-0001');
+  const transcript = canonicalCompanionPlayerIdleHintSignatureBytes(
+    body,
+    'server-signing-key-0001',
+  );
   if (!bodyDigest || !transcript) throw new Error('invalid idle hint fixture');
   return {
     contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
@@ -266,21 +269,24 @@ function runtimeFixture() {
     createSignedExecutionLaunchProof: () => {
       throw new Error();
     },
-    createSignedHttpRequest: (path, contentDigest) => ({
-      body: {
-        requestId: path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH
-          ? encodeBoundedPlayerPollRequestId(
-              now.toISOString(), Buffer.alloc(16, ++requestCounter),
-            )
-          : `v1-request-${++requestCounter}`,
-        certificateId: 'device-certificate-0001',
-        deviceId: 'windows-device-0001',
-        deviceKeyId: 'windows-device-key-0001',
-        canonicalPath: path,
-        contentDigest,
-      },
-      bodyDigest: sha('d'),
-    }) as SignedCompanionHttpRequest,
+    createSignedHttpRequest: (path, contentDigest) =>
+      ({
+        body: {
+          requestId:
+            path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH
+              ? encodeBoundedPlayerPollRequestId(
+                  now.toISOString(),
+                  Buffer.alloc(16, ++requestCounter),
+                )
+              : `v1-request-${++requestCounter}`,
+          certificateId: 'device-certificate-0001',
+          deviceId: 'windows-device-0001',
+          deviceKeyId: 'windows-device-key-0001',
+          canonicalPath: path,
+          contentDigest,
+        },
+        bodyDigest: sha('d'),
+      }) as SignedCompanionHttpRequest,
     decodeAndVerifyAssignment: () => undefined,
     verifyLookupExchange: () => false,
     createSignedLookupResult: () => {
@@ -309,8 +315,11 @@ function runtimeFixture() {
         hint.body.deviceKeyId === request.body.deviceKeyId &&
         assessedAt.getTime() < Date.parse(hint.body.expiresAt) &&
         verifySignedCompanionPlayerIdleHint(
-          hint, Buffer.from(server.publicKey.export({ format: 'der', type: 'spki' })),
-        ) ? hint : undefined;
+          hint,
+          Buffer.from(server.publicKey.export({ format: 'der', type: 'spki' })),
+        )
+        ? hint
+        : undefined;
     },
     createSignedPlayerValidationResult: (selected, outcome) =>
       resultFixture(selected, deviceKeys.privateKey, outcome),
@@ -400,10 +409,14 @@ describe('dormant Windows companion single-Player validation worker', () => {
     const value = runtimeFixture();
     const controller = new AbortController();
     const reports = reporter(controller);
-    const fetchImplementation = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-      const request = (JSON.parse(String(init?.body)) as { httpRequest: SignedCompanionHttpRequest }).httpRequest;
-      return jsonResponse({ hint: hintFixture(request, value.server.privateKey, 'idle') });
-    });
+    const fetchImplementation = vi.fn(
+      async (_input: string | URL | Request, init?: RequestInit) => {
+        const request = (
+          JSON.parse(String(init?.body)) as { httpRequest: SignedCompanionHttpRequest }
+        ).httpRequest;
+        return jsonResponse({ hint: hintFixture(request, value.server.privateKey, 'idle') });
+      },
+    );
     const worker = await createCompanionPlayerValidationWorker({
       dataRoot: root,
       device: {
@@ -432,8 +445,12 @@ describe('dormant Windows companion single-Player validation worker', () => {
     const reports = reporter(controller);
     const fetchImplementation = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       if (String(input).endsWith(AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH)) {
-        const request = (JSON.parse(String(init?.body)) as { httpRequest: SignedCompanionHttpRequest }).httpRequest;
-        return jsonResponse({ hint: hintFixture(request, value.server.privateKey, 'work_possible') });
+        const request = (
+          JSON.parse(String(init?.body)) as { httpRequest: SignedCompanionHttpRequest }
+        ).httpRequest;
+        return jsonResponse({
+          hint: hintFixture(request, value.server.privateKey, 'work_possible'),
+        });
       }
       return new Response(null, { status: 204 });
     });
@@ -464,8 +481,12 @@ describe('dormant Windows companion single-Player validation worker', () => {
   });
 
   it.each([
-    'unsigned_idle', 'malformed_idle', 'tampered_signature',
-    'wrong_request', 'expired_hint', 'response_loss',
+    'unsigned_idle',
+    'malformed_idle',
+    'tampered_signature',
+    'wrong_request',
+    'expired_hint',
+    'response_loss',
   ] as const)('falls back to v1 after %s', async (failure) => {
     const root = await temporaryRoot();
     const value = runtimeFixture();
@@ -479,35 +500,44 @@ describe('dormant Windows companion single-Player validation worker', () => {
       if (failure === 'response_loss') throw new Error('probe response lost');
       if (failure === 'unsigned_idle') return new Response(null, { status: 204 });
       if (failure === 'malformed_idle') return jsonResponse({ state: 'idle' });
-      const request = (JSON.parse(String(init?.body)) as {
-        httpRequest: SignedCompanionHttpRequest;
-      }).httpRequest;
-      const boundRequest = failure === 'wrong_request'
-        ? ({ ...request, body: {
-            ...request.body,
-            requestId: encodeBoundedPlayerPollRequestId(
-              now.toISOString(), Buffer.alloc(16, 99),
-            )!,
-          } } as SignedCompanionHttpRequest)
-        : request;
+      const request = (
+        JSON.parse(String(init?.body)) as {
+          httpRequest: SignedCompanionHttpRequest;
+        }
+      ).httpRequest;
+      const boundRequest =
+        failure === 'wrong_request'
+          ? ({
+              ...request,
+              body: {
+                ...request.body,
+                requestId: encodeBoundedPlayerPollRequestId(
+                  now.toISOString(),
+                  Buffer.alloc(16, 99),
+                )!,
+              },
+            } as SignedCompanionHttpRequest)
+          : request;
       const stale = new Date(now.getTime() - 6_000).toISOString();
       const hint = hintFixture(
-        boundRequest, value.server.privateKey, 'idle',
-        failure === 'expired_hint'
-          ? new Date(now.getTime() - 1_000).toISOString()
-          : undefined,
+        boundRequest,
+        value.server.privateKey,
+        'idle',
+        failure === 'expired_hint' ? new Date(now.getTime() - 1_000).toISOString() : undefined,
         failure === 'expired_hint' ? stale : undefined,
       );
-      return jsonResponse({ hint: failure === 'tampered_signature'
-        ? { ...hint, signature: Buffer.alloc(64).toString('base64url') }
-        : hint });
+      return jsonResponse({
+        hint:
+          failure === 'tampered_signature'
+            ? { ...hint, signature: Buffer.alloc(64).toString('base64url') }
+            : hint,
+      });
     });
     const worker = await createCompanionPlayerValidationWorker({
       dataRoot: root,
       device: {
         ...value.runtime,
-        playerValidationIdleProbeEndpoint:
-          `https://device.fetanagent.com${AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH}`,
+        playerValidationIdleProbeEndpoint: `https://device.fetanagent.com${AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH}`,
       },
       session: { executeSingleLookup },
       signal: controller.signal,

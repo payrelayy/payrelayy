@@ -2674,18 +2674,31 @@ export interface SignedCompanionPlayerIdleHint {
 }
 
 const playerIdleHintBodyKeys = [
-  'contractVersion', 'protocolMode', 'requestId', 'requestBodyDigest',
-  'certificateId', 'deviceId', 'deviceKeyId', 'platformCode', 'state',
-  'issuedAt', 'expiresAt', ...safetyKeys,
+  'contractVersion',
+  'protocolMode',
+  'requestId',
+  'requestBodyDigest',
+  'certificateId',
+  'deviceId',
+  'deviceKeyId',
+  'platformCode',
+  'state',
+  'issuedAt',
+  'expiresAt',
+  ...safetyKeys,
 ] as const;
 
 export function decodeCompanionPlayerIdleHintBody(
   candidate: unknown,
 ): CompanionPlayerIdleHintBody | undefined {
   try {
-    if (!isPlainNonProxyRecord(candidate) ||
-        !hasExactEnumerableDataKeys(candidate, playerIdleHintBodyKeys) ||
-        !header(candidate) || !hasSafeLiterals(candidate)) return undefined;
+    if (
+      !isPlainNonProxyRecord(candidate) ||
+      !hasExactEnumerableDataKeys(candidate, playerIdleHintBodyKeys) ||
+      !header(candidate) ||
+      !hasSafeLiterals(candidate)
+    )
+      return undefined;
     const requestId = opaque(ownDataValue(candidate, 'requestId'));
     const requestBodyDigest = digest(ownDataValue(candidate, 'requestBodyDigest'));
     const certificateId = opaque(ownDataValue(candidate, 'certificateId'));
@@ -2694,15 +2707,32 @@ export function decodeCompanionPlayerIdleHintBody(
     const state = ownDataValue(candidate, 'state');
     const issuedAt = timestamp(ownDataValue(candidate, 'issuedAt'));
     const expiresAt = timestamp(ownDataValue(candidate, 'expiresAt'));
-    if (!requestId || !requestBodyDigest || !certificateId || !deviceId ||
-        !deviceKeyId || ownDataValue(candidate, 'platformCode') !== 'kemerbet' ||
-        (state !== 'idle' && state !== 'work_possible') ||
-        !issuedAt || !expiresAt || !validLifetime(issuedAt, expiresAt, 10_000)) return undefined;
+    if (
+      !requestId ||
+      !requestBodyDigest ||
+      !certificateId ||
+      !deviceId ||
+      !deviceKeyId ||
+      ownDataValue(candidate, 'platformCode') !== 'kemerbet' ||
+      (state !== 'idle' && state !== 'work_possible') ||
+      !issuedAt ||
+      !expiresAt ||
+      !validLifetime(issuedAt, expiresAt, 10_000)
+    )
+      return undefined;
     return Object.freeze({
       contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
       protocolMode: AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
-      requestId, requestBodyDigest, certificateId, deviceId, deviceKeyId,
-      platformCode: 'kemerbet', state, issuedAt, expiresAt, ...safety,
+      requestId,
+      requestBodyDigest,
+      certificateId,
+      deviceId,
+      deviceKeyId,
+      platformCode: 'kemerbet',
+      state,
+      issuedAt,
+      expiresAt,
+      ...safety,
     });
   } catch {
     return undefined;
@@ -2711,14 +2741,22 @@ export function decodeCompanionPlayerIdleHintBody(
 
 export function digestCompanionPlayerIdleHintBody(candidate: unknown): string | undefined {
   const body = decodeCompanionPlayerIdleHintBody(candidate);
-  const bytes = body && encodeFields('fetanagent:companion:player-idle-hint-body:v2', [
-    ['contractVersion', body.contractVersion], ['protocolMode', body.protocolMode],
-    ['requestId', body.requestId], ['requestBodyDigest', body.requestBodyDigest],
-    ['certificateId', body.certificateId], ['deviceId', body.deviceId],
-    ['deviceKeyId', body.deviceKeyId], ['platformCode', body.platformCode],
-    ['state', body.state], ['issuedAt', body.issuedAt], ['expiresAt', body.expiresAt],
-    ...safetyFields(body),
-  ]);
+  const bytes =
+    body &&
+    encodeFields('fetanagent:companion:player-idle-hint-body:v2', [
+      ['contractVersion', body.contractVersion],
+      ['protocolMode', body.protocolMode],
+      ['requestId', body.requestId],
+      ['requestBodyDigest', body.requestBodyDigest],
+      ['certificateId', body.certificateId],
+      ['deviceId', body.deviceId],
+      ['deviceKeyId', body.deviceKeyId],
+      ['platformCode', body.platformCode],
+      ['state', body.state],
+      ['issuedAt', body.issuedAt],
+      ['expiresAt', body.expiresAt],
+      ...safetyFields(body),
+    ]);
   return bytes ? sha256(bytes) : undefined;
 }
 
@@ -2728,41 +2766,54 @@ export function canonicalCompanionPlayerIdleHintSignatureBytes(
 ): Buffer | undefined {
   const bodyDigest = digestCompanionPlayerIdleHintBody(candidate);
   const signerKeyId = opaque(signerKeyIdCandidate);
-  return bodyDigest && signerKeyId ?
-    encodeFields('fetanagent:companion:player-idle-hint-signature:v2', [
-      ['transcriptVersion', AGENT_PLATFORM_COMPANION_PLAYER_IDLE_HINT_TRANSCRIPT_VERSION],
-      ['bodyDigest', bodyDigest], ['signerKeyId', signerKeyId],
-    ]) : undefined;
+  return bodyDigest && signerKeyId
+    ? encodeFields('fetanagent:companion:player-idle-hint-signature:v2', [
+        ['transcriptVersion', AGENT_PLATFORM_COMPANION_PLAYER_IDLE_HINT_TRANSCRIPT_VERSION],
+        ['bodyDigest', bodyDigest],
+        ['signerKeyId', signerKeyId],
+      ])
+    : undefined;
 }
 
 export function decodeSignedCompanionPlayerIdleHint(
   candidate: unknown,
 ): SignedCompanionPlayerIdleHint | undefined {
   try {
-    if (!isPlainNonProxyRecord(candidate) ||
-        !hasExactEnumerableDataKeys(candidate, serverSignedEnvelopeKeys) ||
-        !header(candidate)) return undefined;
+    if (
+      !isPlainNonProxyRecord(candidate) ||
+      !hasExactEnumerableDataKeys(candidate, serverSignedEnvelopeKeys) ||
+      !header(candidate)
+    )
+      return undefined;
     const body = decodeCompanionPlayerIdleHintBody(ownDataValue(candidate, 'body'));
     const bodyDigest = digest(ownDataValue(candidate, 'bodyDigest'));
     const signerKeyId = opaque(ownDataValue(candidate, 'signerKeyId'));
     const encodedSignature = signature(ownDataValue(candidate, 'signature'));
-    if (!body || !bodyDigest || !signerKeyId || !encodedSignature ||
-        ownDataValue(candidate, 'transcriptVersion') !==
-          AGENT_PLATFORM_COMPANION_PLAYER_IDLE_HINT_TRANSCRIPT_VERSION ||
-        ownDataValue(candidate, 'bodyDigestAlgorithm') !==
-          AGENT_PLATFORM_COMPANION_DIGEST_ALGORITHM ||
-        ownDataValue(candidate, 'signatureAlgorithm') !==
-          AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM ||
-        ownDataValue(candidate, 'signatureEncoding') !==
-          AGENT_PLATFORM_COMPANION_SIGNATURE_ENCODING) return undefined;
+    if (
+      !body ||
+      !bodyDigest ||
+      !signerKeyId ||
+      !encodedSignature ||
+      ownDataValue(candidate, 'transcriptVersion') !==
+        AGENT_PLATFORM_COMPANION_PLAYER_IDLE_HINT_TRANSCRIPT_VERSION ||
+      ownDataValue(candidate, 'bodyDigestAlgorithm') !==
+        AGENT_PLATFORM_COMPANION_DIGEST_ALGORITHM ||
+      ownDataValue(candidate, 'signatureAlgorithm') !==
+        AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM ||
+      ownDataValue(candidate, 'signatureEncoding') !== AGENT_PLATFORM_COMPANION_SIGNATURE_ENCODING
+    )
+      return undefined;
     return Object.freeze({
       contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
       protocolMode: AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
       transcriptVersion: AGENT_PLATFORM_COMPANION_PLAYER_IDLE_HINT_TRANSCRIPT_VERSION,
       bodyDigestAlgorithm: AGENT_PLATFORM_COMPANION_DIGEST_ALGORITHM,
-      bodyDigest, signatureAlgorithm: AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM,
+      bodyDigest,
+      signatureAlgorithm: AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM,
       signatureEncoding: AGENT_PLATFORM_COMPANION_SIGNATURE_ENCODING,
-      signerKeyId, body, signature: encodedSignature,
+      signerKeyId,
+      body,
+      signature: encodedSignature,
     });
   } catch {
     return undefined;
@@ -2775,8 +2826,13 @@ export function verifySignedCompanionPlayerIdleHint(
 ): boolean {
   const envelope = decodeSignedCompanionPlayerIdleHint(candidate);
   const key = parseExternalP256Spki(trustedServerPublicKeySpkiDer);
-  return Boolean(envelope &&
+  return Boolean(
+    envelope &&
     digestCompanionPlayerIdleHintBody(envelope.body) === envelope.bodyDigest &&
-    verifyP1363(canonicalCompanionPlayerIdleHintSignatureBytes(
-      envelope.body, envelope.signerKeyId), envelope.signature, key));
+    verifyP1363(
+      canonicalCompanionPlayerIdleHintSignatureBytes(envelope.body, envelope.signerKeyId),
+      envelope.signature,
+      key,
+    ),
+  );
 }

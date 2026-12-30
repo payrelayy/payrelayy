@@ -1405,11 +1405,11 @@ export async function loadCompanionDeviceSigningRuntime(
         hint.body.certificateId === certificate.body.certificateId &&
         hint.body.deviceId === certificate.body.deviceId &&
         hint.body.deviceKeyId === certificate.body.deviceKeyId &&
-        Date.parse(hint.body.issuedAt) <=
-          Date.parse(assessedAtIso) + 30_000 &&
+        Date.parse(hint.body.issuedAt) <= Date.parse(assessedAtIso) + 30_000 &&
         Date.parse(assessedAtIso) < Date.parse(hint.body.expiresAt) &&
         verifySignedCompanionPlayerIdleHint(hint, serverPublicKey)
-        ? hint : undefined;
+        ? hint
+        : undefined;
     } catch {
       return undefined;
     }

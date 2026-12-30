@@ -26,12 +26,10 @@ async function runPlayerActionDatabasePreflight(): Promise<void> {
     if (
       !(await playerActionCatalogPreflightPassed(
         { query: (query) => client!.query(query) },
-        config.telegramPlayerActionRuntime.routineTelebirrCandidateStagingEnabled ||
-          config.telegramPlayerActionRuntime.routineTelebirrCandidateProductionEnabled,
+        config.telegramPlayerActionRuntime.routineTelebirrCandidateProductionEnabled,
         // The route stays off while only the exact candidate grant is applied.
         true,
-        config.telegramPlayerActionRuntime.cbeBirrBoundDryRunStagingEnabled ||
-          config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled,
+        config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled,
         config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled,
         true,
       ))

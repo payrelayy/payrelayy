@@ -41,7 +41,7 @@ function semanticHmac(): string {
   return `hmac-sha256-v1:${digest()}`;
 }
 
-function stagingCandidateConfig() {
+function productionCandidateConfig() {
   const keyFingerprint = (hex: string): string =>
     `sha256:${createHash('sha256').update(Buffer.from(hex, 'hex')).digest('hex')}`;
   return loadApiConfig({
@@ -49,8 +49,8 @@ function stagingCandidateConfig() {
     INTERNAL_TELEGRAM_ACTION_CHANNEL_ENABLED: 'true',
     INTERNAL_TELEGRAM_ACTION_CAPABILITY_CONTRACT_ENABLED: 'true',
     INTERNAL_TELEGRAM_PLAYER_ACTION_RUNTIME_ENABLED: 'true',
-    TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED: 'true',
-    PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
+    TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_PRODUCTION_ENABLED: 'true',
+    PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
     BOT_TO_API_ACTION_HMAC_SECRET: 'a'.repeat(64),
     API_TELEGRAM_CAPABILITY_HMAC_SECRET: 'b'.repeat(64),
     API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET: 'c'.repeat(64),
@@ -70,7 +70,7 @@ function stagingCandidateConfig() {
       version: 2,
     }),
     PLAYER_ACTION_DATABASE_URL:
-      'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+      'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
   });
 }
 
@@ -2699,7 +2699,7 @@ export function registerRoutineTelebirrUntrustedProofSqlTests(
       });
     });
 
-    it('runs the staging API adapter with the exact durable Player-action grant', async () => {
+    it('runs the production API adapter with the exact durable Player-action grant', async () => {
       const client = getClient();
       await rollback(client, async () => {
         const before = await snapshot(client);
@@ -2716,7 +2716,7 @@ export function registerRoutineTelebirrUntrustedProofSqlTests(
           preferredLocale: 'en',
           providerCode: 'telebirr',
           playerId,
-          transactionReference: 'FETANTESTREF7890',
+          transactionReference: 'FTAN12345678',
         } as const;
         const database: TelegramRoutineTelebirrCandidateDatabase = {
           async query(query, values) {
@@ -2738,7 +2738,7 @@ export function registerRoutineTelebirrUntrustedProofSqlTests(
           database,
           eventId,
           action,
-          stagingCandidateConfig(),
+          productionCandidateConfig(),
         );
         expect(first).toEqual({
           version: 1,
@@ -2753,7 +2753,7 @@ export function registerRoutineTelebirrUntrustedProofSqlTests(
             database,
             eventId,
             action,
-            stagingCandidateConfig(),
+            productionCandidateConfig(),
           ),
         ).toEqual(first);
         await client.query('reset role');
@@ -2778,7 +2778,7 @@ export function registerRoutineTelebirrUntrustedProofSqlTests(
         expect(stored.rows).toHaveLength(1);
         expect(stored.rows[0]).toMatchObject({
           origin_request_key: eventId,
-          candidate_reference_masked: '***7890',
+          candidate_reference_masked: '***5678',
         });
         expect(stored.rows[0]!.processed_at).toBeInstanceOf(Date);
         expect(stored.rows[0]!.candidate_reference_ciphertext).toMatch(/^v2\.telebirr\./u);

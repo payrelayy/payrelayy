@@ -29,8 +29,8 @@ const config = loadApiConfig({
   INTERNAL_TELEGRAM_ACTION_CHANNEL_ENABLED: 'true',
   INTERNAL_TELEGRAM_ACTION_CAPABILITY_CONTRACT_ENABLED: 'true',
   INTERNAL_TELEGRAM_PLAYER_ACTION_RUNTIME_ENABLED: 'true',
-  TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED: 'true',
-  PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
+  TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_PRODUCTION_ENABLED: 'true',
+  PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
   BOT_TO_API_ACTION_HMAC_SECRET: 'a'.repeat(64),
   API_TELEGRAM_CAPABILITY_HMAC_SECRET: 'b'.repeat(64),
   API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET: semanticHmacSecret,
@@ -50,17 +50,17 @@ const config = loadApiConfig({
   DEPOSIT_PROOF_REFERENCE_FINGERPRINT_MASTER_SECRET: '2'.repeat(64),
   DEPOSIT_PROOF_REFERENCE_PROFILE: referenceProfile,
   PLAYER_ACTION_DATABASE_URL:
-    'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+    'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
 });
 if (!config.telegramPlayerActionRuntime.enabled) {
-  throw new Error('Expected the staging Player-action test fixture to be enabled.');
+  throw new Error('Expected the production Player-action test fixture to be enabled.');
 }
 const enabledCandidateRuntime = config.telegramPlayerActionRuntime;
 const productionConfig: ApiConfig = {
   ...config,
   telegramPlayerActionRuntime: {
     ...config.telegramPlayerActionRuntime,
-    deploymentTarget: 'production',
+    routineTelebirrCandidateProductionEnabled: false,
   },
 };
 const enabledProductionConfig: ApiConfig = {
@@ -69,7 +69,6 @@ const enabledProductionConfig: ApiConfig = {
   telegramPlayerActionRuntime: {
     ...enabledCandidateRuntime,
     deploymentTarget: 'production',
-    routineTelebirrCandidateStagingEnabled: false,
     routineTelebirrCandidateProductionEnabled: true,
   },
 };
@@ -82,7 +81,7 @@ const action: Extract<TelegramPrivateActionEnvelope, { kind: 'deposit_proof_comm
   preferredLocale: 'en',
   providerCode: 'telebirr',
   playerId: 'PLAYER-DEMO-42',
-  transactionReference: 'FETANTESTREF7890',
+  transactionReference: 'AB12CD34EF',
 };
 
 function acceptedDatabase(
@@ -108,7 +107,7 @@ function acceptedDatabase(
 }
 
 describe('dormant routine Telegram TeleBirr candidate adapter', () => {
-  it('protects only a synthetic reference and domain-separates the amount-free RPC', async () => {
+  it('protects a production reference and domain-separates the amount-free RPC', async () => {
     const calls: Array<{ readonly query: string; readonly values: readonly unknown[] }> = [];
     const expectedFingerprintKey = createHmac('sha256', Buffer.from('2'.repeat(64), 'hex'))
       .update('fetanagent:deposit-proof-reference:fingerprint-key:v2\nprovider:telebirr', 'utf8')
@@ -144,7 +143,7 @@ describe('dormant routine Telegram TeleBirr candidate adapter', () => {
       /^v2\.telebirr\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u,
     );
     expect(calls[0]!.values[4]).toBe(expectedFingerprint);
-    expect(calls[0]!.values[5]).toBe('***7890');
+    expect(calls[0]!.values[5]).toBe('***34EF');
     expect(calls[0]!.values.slice(6, 8)).toEqual([2, 2]);
     expect(calls[0]!.values[8]).toMatch(/^hmac-sha256-v1:[0-9a-f]{64}$/u);
     expect(JSON.stringify(calls)).not.toContain(action.transactionReference);
@@ -155,7 +154,7 @@ describe('dormant routine Telegram TeleBirr candidate adapter', () => {
         playerId: action.playerId,
         providerCode: 'telebirr',
         referenceFingerprint: expectedFingerprint,
-        referenceMasked: '***7890',
+        referenceMasked: '***34EF',
         keyVersion: 2,
         profileVersion: 2,
         semanticHmacSecret,
@@ -163,18 +162,18 @@ describe('dormant routine Telegram TeleBirr candidate adapter', () => {
     );
   });
 
-  it('canonicalizes mixed-case synthetic references only on the staging route', async () => {
+  it('canonicalizes mixed-case production references', async () => {
     const calls: Array<{ readonly query: string; readonly values: readonly unknown[] }> = [];
     await expect(
       captureTelegramRoutineTelebirrCandidate(
         acceptedDatabase(calls),
         inboundEventId,
-        { ...action, transactionReference: 'fetanTESTREF7890' },
+        { ...action, transactionReference: 'ab12cD34ef' },
         config,
       ),
     ).resolves.toMatchObject({ outcome: 'telebirr_routine_candidate_recorded_no_money' });
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.values[5]).toBe('***7890');
+    expect(calls[0]!.values[5]).toBe('***34EF');
   });
 
   it('protects a real-format production reference without sending plaintext or an amount to SQL', async () => {
@@ -264,7 +263,7 @@ describe('dormant routine Telegram TeleBirr candidate adapter', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('never calls SQL for an unenabled target, staging/live mismatch, or mismatched reference', async () => {
+  it('never calls SQL for a disabled route or mismatched reference', async () => {
     const database = { query: vi.fn() } as unknown as TelegramRoutineTelebirrCandidateDatabase;
     const denied = [
       {
@@ -273,15 +272,13 @@ describe('dormant routine Telegram TeleBirr candidate adapter', () => {
           ...config,
           telegramPlayerActionRuntime: {
             ...enabledCandidateRuntime,
-            routineTelebirrCandidateStagingEnabled: false,
+            routineTelebirrCandidateProductionEnabled: false,
           },
         },
       },
       { action, config: productionConfig },
-      { action, config: { ...config, financialActionsMode: 'live' as const } },
-      { action: { ...action, transactionReference: 'SYNTB1234567890' }, config },
+      { action: { ...action, transactionReference: 'FETANTESTREF7890' }, config },
       { action: { ...action, providerCode: 'cbe_birr' as const }, config },
-      { action, config: enabledProductionConfig },
       {
         action: { ...action, transactionReference: 'fetanTESTREF7890' },
         config: enabledProductionConfig,

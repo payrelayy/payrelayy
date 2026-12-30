@@ -128,9 +128,7 @@ function validateEnabledConfig(config: CustomerWebAuthConfig): EnabledCustomerWe
   const record = readDataRecord(config);
   const deploymentTarget = record.deploymentTarget;
   const target =
-    deploymentTarget === 'staging' || deploymentTarget === 'production'
-      ? CUSTOMER_WEB_DEPLOYMENT_TARGETS[deploymentTarget]
-      : undefined;
+    deploymentTarget === 'production' ? CUSTOMER_WEB_DEPLOYMENT_TARGETS.production : undefined;
   if (
     Object.keys(record).sort().join(',') !==
       'deploymentTarget,enabled,passwordRecoveryRedirectUrl,projectReference,supabasePublishableKey,supabaseUrl' ||

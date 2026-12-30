@@ -18,26 +18,21 @@ import {
 } from './config.js';
 
 const directDatabaseUrl =
-  'postgresql://fetanagent_companion_device_bridge_runtime:synthetic-password-123456@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full';
+  'postgresql://fetanagent_companion_device_bridge_runtime:synthetic-password-123456@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full';
 const databaseUrl =
-  'postgresql://fetanagent_companion_device_bridge_runtime.spzpiyxheappsfyswewl:synthetic-password-123456@aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full';
+  'postgresql://fetanagent_companion_device_bridge_runtime.xzztugbgtulptnbpoelr:synthetic-password-123456@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full';
 const executionDatabaseUrl =
-  'postgresql://fetanagent_companion_execution_bridge_runtime:synthetic-execution-password-123456@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full';
+  'postgresql://fetanagent_companion_execution_bridge_runtime:synthetic-execution-password-123456@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full';
 const executionPoolerDatabaseUrl = executionDatabaseUrl
   .replace(
     'fetanagent_companion_execution_bridge_runtime:',
-    'fetanagent_companion_execution_bridge_runtime.spzpiyxheappsfyswewl:',
+    'fetanagent_companion_execution_bridge_runtime.xzztugbgtulptnbpoelr:',
   )
-  .replace('db.spzpiyxheappsfyswewl.supabase.co', 'aws-1-eu-west-1.pooler.supabase.com');
+  .replace('db.xzztugbgtulptnbpoelr.supabase.co', 'aws-0-eu-west-1.pooler.supabase.com');
 const routineDatabaseUrl =
-  'postgresql://fetanagent_routine_deposit_broker_runtime:synthetic-routine-password-123456@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full';
-const productionDatabaseUrl = databaseUrl
-  .replace('spzpiyxheappsfyswewl', 'xzztugbgtulptnbpoelr')
-  .replace('aws-1-', 'aws-0-');
-const productionDirectDatabaseUrl = directDatabaseUrl.replace(
-  'spzpiyxheappsfyswewl',
-  'xzztugbgtulptnbpoelr',
-);
+  'postgresql://fetanagent_routine_deposit_broker_runtime:synthetic-routine-password-123456@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full';
+const productionDatabaseUrl = databaseUrl;
+const productionDirectDatabaseUrl = directDatabaseUrl;
 const ca = `-----BEGIN CERTIFICATE-----\n${'A'.repeat(64)}\n-----END CERTIFICATE-----\n`;
 const paddedCa = '-----BEGIN CERTIFICATE-----\nAQ==\n-----END CERTIFICATE-----\n';
 const keyPair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -54,13 +49,13 @@ const executionPublicKey = Buffer.from(
 const executionPublicKeyDigest = `sha256:${createHash('sha256').update(executionPublicKey).digest('hex')}`;
 const manifest = JSON.stringify({
   contractVersion: 2,
-  deploymentTarget: 'staging',
+  deploymentTarget: 'production',
   pairingAllowed: true,
   exactFiveReadOnlyLookupAllowed: true,
   financialActionAllowed: false,
   moneyMovementAllowed: false,
   serverSignerId: '11111111-1111-4111-8111-111111111111',
-  serverSignerKeyId: 'companion_server_signer_2026_01',
+  serverSignerKeyId: 'companion-server-production-v1',
   serverSignerPublicKeySpkiSha256: publicKeyDigest,
 });
 
@@ -69,7 +64,7 @@ const enabledEnvironment: NodeJS.ProcessEnv = {
   FINANCIAL_ACTIONS_MODE: 'dry_run',
   INTERNAL_COMPANION_DEVICE_BRIDGE_ENABLED: 'true',
   COMPANION_DEVICE_BRIDGE_NO_MONEY_READ_ONLY_LOOKUP_ENABLED: 'true',
-  COMPANION_DEVICE_BRIDGE_DEPLOYMENT_TARGET: 'staging',
+  COMPANION_DEVICE_BRIDGE_DEPLOYMENT_TARGET: 'production',
   COMPANION_DEVICE_BRIDGE_DATABASE_URL_FILE,
   COMPANION_DEVICE_BRIDGE_RUNTIME_MANIFEST_FILE,
   COMPANION_DEVICE_BRIDGE_SIGNER_PRIVATE_KEY_FILE,
@@ -80,21 +75,19 @@ const productionEnvironment = {
   ...enabledEnvironment,
   COMPANION_DEVICE_BRIDGE_DEPLOYMENT_TARGET: 'production',
 };
-const productionManifest = manifest
-  .replace('staging', 'production')
-  .replace('companion_server_signer_2026_01', 'companion-server-production-v1');
+const productionManifest = manifest;
 const executionManifest = JSON.stringify({
   contractVersion: 3,
-  deploymentTarget: 'staging',
+  deploymentTarget: 'production',
   pairingAllowed: true,
   exactFiveReadOnlyLookupAllowed: true,
   executionTransportAllowed: true,
   serverProviderActionAllowed: false,
   serverMoneyMovementAllowed: false,
   serverSignerId: '11111111-1111-4111-8111-111111111111',
-  serverSignerKeyId: 'companion_server_signer_2026_01',
+  serverSignerKeyId: 'companion-server-production-v1',
   serverSignerPublicKeySpkiSha256: publicKeyDigest,
-  executionSignerKeyId: 'companion_execution_staging_v1',
+  executionSignerKeyId: 'companion-execution-production-v1',
   executionSignerPublicKeySpki: executionPublicKey.toString('base64url'),
   executionSignerPublicKeySpkiSha256: executionPublicKeyDigest,
 });
@@ -229,14 +222,14 @@ describe('companion device bridge configuration', () => {
     if (!config.enabled) throw new Error('expected enabled config');
     expect(config.connection).toMatchObject({
       database: 'postgres',
-      host: 'aws-1-eu-west-1.pooler.supabase.com',
+      host: 'aws-0-eu-west-1.pooler.supabase.com',
       password: 'synthetic-password-123456',
       port: 5432,
-      user: 'fetanagent_companion_device_bridge_runtime.spzpiyxheappsfyswewl',
+      user: 'fetanagent_companion_device_bridge_runtime.xzztugbgtulptnbpoelr',
       ca,
     });
     expect(config.serverSignerId).toBe('11111111-1111-4111-8111-111111111111');
-    expect(config.signer.keyId).toBe('companion_server_signer_2026_01');
+    expect(config.signer.keyId).toBe('companion-server-production-v1');
     expect(Buffer.from(config.signer.publicKeySpkiDer)).toEqual(publicKey);
     const transcript = Buffer.from('bounded-companion-pairing-transcript', 'utf8');
     const signature = await config.signer.signP1363(transcript);
@@ -271,7 +264,7 @@ describe('companion device bridge configuration', () => {
     );
   });
 
-  it('also accepts only the exact staging direct route and bare runtime role', () => {
+  it('also accepts only the exact production direct route and bare runtime role', () => {
     const config = loadCompanionDeviceBridgeConfig(
       enabledEnvironment,
       guardedDependencies({
@@ -284,7 +277,7 @@ describe('companion device bridge configuration', () => {
     expect(config).toMatchObject({
       enabled: true,
       connection: {
-        host: 'db.spzpiyxheappsfyswewl.supabase.co',
+        host: 'db.xzztugbgtulptnbpoelr.supabase.co',
         user: 'fetanagent_companion_device_bridge_runtime',
       },
     });
@@ -295,10 +288,10 @@ describe('companion device bridge configuration', () => {
     const config = loadCompanionDeviceBridgeConfig(executionEnvironment, dependencies);
     expect(config.enabled).toBe(true);
     if (!config.enabled || !config.execution.enabled) throw new Error('expected execution config');
-    expect(config.signer.keyId).toBe('companion_server_signer_2026_01');
-    expect(config.execution.signer.keyId).toBe('companion_execution_staging_v1');
+    expect(config.signer.keyId).toBe('companion-server-production-v1');
+    expect(config.execution.signer.keyId).toBe('companion-execution-production-v1');
     expect(config.execution.connection).toMatchObject({
-      host: 'db.spzpiyxheappsfyswewl.supabase.co',
+      host: 'db.xzztugbgtulptnbpoelr.supabase.co',
       user: 'fetanagent_companion_execution_bridge_runtime',
       ca,
     });
@@ -333,8 +326,8 @@ describe('companion device bridge configuration', () => {
     );
     if (!config.enabled || !config.execution.enabled) throw new Error('expected execution config');
     expect(config.execution.connection).toMatchObject({
-      host: 'aws-1-eu-west-1.pooler.supabase.com',
-      user: 'fetanagent_companion_execution_bridge_runtime.spzpiyxheappsfyswewl',
+      host: 'aws-0-eu-west-1.pooler.supabase.com',
+      user: 'fetanagent_companion_execution_bridge_runtime.xzztugbgtulptnbpoelr',
     });
   });
 
@@ -344,11 +337,11 @@ describe('companion device bridge configuration', () => {
     if (!config.enabled || !config.routine.enabled) throw new Error('expected routine config');
     expect(config.execution.enabled).toBe(false);
     expect(config.routine.connection).toMatchObject({
-      host: 'db.spzpiyxheappsfyswewl.supabase.co',
+      host: 'db.xzztugbgtulptnbpoelr.supabase.co',
       user: 'fetanagent_routine_deposit_broker_runtime',
       ca,
     });
-    expect(config.routine.signer.keyId).toBe('companion_execution_staging_v1');
+    expect(config.routine.signer.keyId).toBe('companion-execution-production-v1');
     const transcript = Buffer.from('routine-deposit-trust-root-check', 'utf8');
     const signature = await config.routine.signer.signP1363(transcript);
     expect(
@@ -406,8 +399,8 @@ describe('companion device bridge configuration', () => {
     [
       'execution identity on a session pooler',
       executionDatabaseUrl.replace(
-        'db.spzpiyxheappsfyswewl.supabase.co',
-        'aws-1-eu-west-1.pooler.supabase.com',
+        'db.xzztugbgtulptnbpoelr.supabase.co',
+        'aws-0-eu-west-1.pooler.supabase.com',
       ),
     ],
     ['wrong TLS', executionDatabaseUrl.replace('verify-full', 'require')],
@@ -469,7 +462,7 @@ describe('companion device bridge configuration', () => {
     [
       'reused no-money private key',
       executionManifest
-        .replace('companion_execution_staging_v1', 'companion_server_signer_2026_01')
+        .replace('companion-execution-production-v1', 'companion-server-production-v1')
         .replace(executionPublicKey.toString('base64url'), publicKey.toString('base64url'))
         .replace(executionPublicKeyDigest, publicKeyDigest),
       privateKey,
@@ -495,7 +488,7 @@ describe('companion device bridge configuration', () => {
       'missing no-money lookup gate',
       { COMPANION_DEVICE_BRIDGE_NO_MONEY_READ_ONLY_LOOKUP_ENABLED: 'false' },
     ],
-    ['cross-environment manifest', { COMPANION_DEVICE_BRIDGE_DEPLOYMENT_TARGET: 'production' }],
+    ['retired staging target', { COMPANION_DEVICE_BRIDGE_DEPLOYMENT_TARGET: 'staging' }],
     ['unknown target', { COMPANION_DEVICE_BRIDGE_DEPLOYMENT_TARGET: 'preview' }],
     ['wrong CA path', { NODE_EXTRA_CA_CERTS: '/tmp/ca' }],
     ['wrong database file', { COMPANION_DEVICE_BRIDGE_DATABASE_URL_FILE: '/tmp/database' }],
@@ -554,21 +547,33 @@ describe('companion device bridge configuration', () => {
   });
 
   it.each([
-    ['staging session route', databaseUrl, productionManifest],
-    ['staging direct route', directDatabaseUrl, productionManifest],
     [
-      'staging pooler login',
-      productionDatabaseUrl.replace('xzztugbgtulptnbpoelr', 'spzpiyxheappsfyswewl'),
+      'foreign session route',
+      databaseUrl.replace('xzztugbgtulptnbpoelr', 'aaaaaaaaaaaaaaaaaaaa'),
+      productionManifest,
+    ],
+    [
+      'foreign direct route',
+      directDatabaseUrl.replace('xzztugbgtulptnbpoelr', 'aaaaaaaaaaaaaaaaaaaa'),
+      productionManifest,
+    ],
+    [
+      'foreign pooler login',
+      productionDatabaseUrl.replace('xzztugbgtulptnbpoelr', 'aaaaaaaaaaaaaaaaaaaa'),
       productionManifest,
     ],
     ['staging pooler host', productionDatabaseUrl.replace('aws-0-', 'aws-1-'), productionManifest],
     ['transaction pooling', productionDatabaseUrl.replace(':5432/', ':6543/'), productionManifest],
     ['unverified TLS', productionDatabaseUrl.replace('verify-full', 'require'), productionManifest],
-    ['staging manifest', productionDatabaseUrl, manifest],
     [
-      'staging signer identity',
+      'retired staging manifest',
       productionDatabaseUrl,
-      productionManifest.replace('companion-server-production-v1', 'companion-server-staging-v1'),
+      manifest.replace('"deploymentTarget":"production"', '"deploymentTarget":"staging"'),
+    ],
+    [
+      'foreign signer identity',
+      productionDatabaseUrl,
+      productionManifest.replace('companion-server-production-v1', 'foreign-signer-v1'),
     ],
     [
       'financial authority',
@@ -589,9 +594,12 @@ describe('companion device bridge configuration', () => {
     ).toThrow('configuration is unavailable');
   });
 
-  it('rejects production files in a staging runtime', () => {
+  it('rejects production files under a retired staging target', () => {
     expect(() =>
-      loadCompanionDeviceBridgeConfig(enabledEnvironment, guardedDependencies(productionFiles())),
+      loadCompanionDeviceBridgeConfig(
+        { ...enabledEnvironment, COMPANION_DEVICE_BRIDGE_DEPLOYMENT_TARGET: 'staging' },
+        guardedDependencies(productionFiles()),
+      ),
     ).toThrow('configuration is unavailable');
   });
 
@@ -613,11 +621,11 @@ describe('companion device bridge configuration', () => {
 
   it.each([
     ['wrong role', databaseUrl.replace('fetanagent_companion_device_bridge_runtime', 'postgres')],
-    ['wrong host', databaseUrl.replace('aws-1-eu-west-1.pooler.supabase.com', 'localhost')],
+    ['wrong host', databaseUrl.replace('aws-0-eu-west-1.pooler.supabase.com', 'localhost')],
     [
       'bare role on the session pooler',
       databaseUrl.replace(
-        'fetanagent_companion_device_bridge_runtime.spzpiyxheappsfyswewl',
+        'fetanagent_companion_device_bridge_runtime.xzztugbgtulptnbpoelr',
         'fetanagent_companion_device_bridge_runtime',
       ),
     ],
@@ -625,7 +633,7 @@ describe('companion device bridge configuration', () => {
       'project-suffixed role on the direct route',
       directDatabaseUrl.replace(
         'fetanagent_companion_device_bridge_runtime:',
-        'fetanagent_companion_device_bridge_runtime.spzpiyxheappsfyswewl:',
+        'fetanagent_companion_device_bridge_runtime.xzztugbgtulptnbpoelr:',
       ),
     ],
     ['transaction pooler port', databaseUrl.replace(':5432/', ':6543/')],
@@ -727,7 +735,7 @@ describe('companion device bridge configuration', () => {
     const projection = redactedCompanionDeviceBridgeConfigForLog(config);
     expect(projection).toEqual({
       enabled: true,
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       connectionConfigured: true,
       signerConfigured: true,
       executionTransportConfigured: false,
@@ -739,7 +747,7 @@ describe('companion device bridge configuration', () => {
       moneyMovementAllowed: false,
     });
     expect(JSON.stringify(projection)).not.toContain('synthetic-password');
-    expect(JSON.stringify(projection)).not.toContain('companion_server_signer_2026_01');
+    expect(JSON.stringify(projection)).not.toContain('companion-server-production-v1');
     const source = await readFile(new URL('./config.ts', import.meta.url), 'utf8');
     expect(source).not.toMatch(/shutdownAt|stopAt|2026-09-04/u);
   });

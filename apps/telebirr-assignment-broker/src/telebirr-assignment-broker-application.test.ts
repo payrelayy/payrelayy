@@ -41,12 +41,12 @@ function config(): Extract<TelebirrAssignmentBrokerConfig, { enabled: true }> {
   return {
     enabled: true,
     mode: 'operational',
-    deploymentTarget: 'staging',
-    projectReference: 'spzpiyxheappsfyswewl',
+    deploymentTarget: 'production',
+    projectReference: 'xzztugbgtulptnbpoelr',
     connection: {
       ca: `-----BEGIN CERTIFICATE-----\n${'A'.repeat(64)}\n-----END CERTIFICATE-----\n`,
       database: 'postgres',
-      host: 'db.spzpiyxheappsfyswewl.supabase.co',
+      host: 'db.xzztugbgtulptnbpoelr.supabase.co',
       password: 'synthetic-password-123456',
       port: 5432,
       runtimeCredentialValidity: 'bounded_24h',

@@ -220,7 +220,7 @@ if (suppliedImageReference !== undefined) {
 if (suppliedDeploymentTarget !== undefined) {
   assert.match(
     suppliedDeploymentTarget,
-    /^(?:staging|production)$/u,
+    /^production$/u,
     'FETANAGENT_EXECUTOR_DEPLOYMENT_TARGET must be explicit',
   );
 }
@@ -327,7 +327,7 @@ for (const requiredSetting of [
   /KEMERBET_PRIVATE_LIVE_DEPOSIT_PILOT_ENABLED: 'true'/,
   /KEMERBET_PRIVATE_LIVE_DEPOSIT_PILOT_MANIFEST_FILE: \/run\/configs\/private_live_deposit_pilot\.v1\.json/,
   /INTERNAL_KEMERBET_EXECUTION_RUNTIME_ENABLED: 'true'/,
-  /KEMERBET_EXECUTOR_DEPLOYMENT_TARGET: \$\{FETANAGENT_EXECUTOR_DEPLOYMENT_TARGET:\?set staging or production\}/,
+  /KEMERBET_EXECUTOR_DEPLOYMENT_TARGET: \$\{FETANAGENT_EXECUTOR_DEPLOYMENT_TARGET:\?set production\}/,
   /KEMERBET_EXECUTOR_DATABASE_URL_FILE: \/run\/secrets\/kemerbet_executor_database_url/,
   /KEMERBET_AGENT_IDENTITY_BINDINGS_FILE: \/run\/secrets\/kemerbet_agent_identity_bindings/,
   /KEMERBET_AGENT_PROFILES_ROOT: \/var\/lib\/fetanagent\/kemerbet-sessions/,
@@ -3740,9 +3740,9 @@ assert.match(
   executorConfigSource,
   /environment\.NODE_EXTRA_CA_CERTS !== KEMERBET_SUPABASE_CA_CERTIFICATE_FILE/,
 );
-assert.match(executorConfigSource, /KemerBetExecutorDeploymentTarget = 'staging' \| 'production'/);
-assert.match(executorConfigSource, /projectReference: 'spzpiyxheappsfyswewl'/);
-assert.match(executorConfigSource, /host: 'db\.spzpiyxheappsfyswewl\.supabase\.co'/);
+assert.match(executorConfigSource, /KemerBetExecutorDeploymentTarget = 'production'/);
+assert.doesNotMatch(executorConfigSource, /\bstaging\s*:/u);
+assert.match(executorConfigSource, /if \(value !== 'production'\)/);
 assert.match(executorConfigSource, /projectReference: 'xzztugbgtulptnbpoelr'/);
 assert.match(executorConfigSource, /host: 'db\.xzztugbgtulptnbpoelr\.supabase\.co'/);
 assert.match(executorConfigSource, /environment\.KEMERBET_EXECUTOR_DEPLOYMENT_TARGET/);

@@ -20,9 +20,6 @@ import type {
 
 export const TRUSTED_TELEBIRR_VERIFIER_DATABASE_ROLE =
   'fetanagent_trusted_telebirr_verifier_runtime' as const;
-export const TRUSTED_TELEBIRR_VERIFIER_STAGING_PROJECT_REFERENCE = 'spzpiyxheappsfyswewl' as const;
-export const TRUSTED_TELEBIRR_VERIFIER_STAGING_DATABASE_HOST =
-  'db.spzpiyxheappsfyswewl.supabase.co' as const;
 export const TRUSTED_TELEBIRR_VERIFIER_PRODUCTION_PROJECT_REFERENCE =
   'xzztugbgtulptnbpoelr' as const;
 export const TRUSTED_TELEBIRR_VERIFIER_PRODUCTION_DATABASE_HOST =
@@ -43,10 +40,6 @@ export const TELEBIRR_SHADOW_VERIFIER_PIN_MANIFEST_FILE =
 const MAX_CONFIG_BYTES = 16_384;
 
 const TRUSTED_TELEBIRR_VERIFIER_DATABASE_TARGETS = {
-  staging: {
-    projectReference: TRUSTED_TELEBIRR_VERIFIER_STAGING_PROJECT_REFERENCE,
-    host: TRUSTED_TELEBIRR_VERIFIER_STAGING_DATABASE_HOST,
-  },
   production: {
     projectReference: TRUSTED_TELEBIRR_VERIFIER_PRODUCTION_PROJECT_REFERENCE,
     host: TRUSTED_TELEBIRR_VERIFIER_PRODUCTION_DATABASE_HOST,
@@ -444,7 +437,7 @@ export function loadTrustedTelebirrVerifierConfig(
       environment.TRUSTED_TELEBIRR_PRIVATE_LIVE_PILOT_ENABLED,
       'TRUSTED_TELEBIRR_PRIVATE_LIVE_PILOT_ENABLED',
     ) ||
-    (deploymentTarget !== 'staging' && deploymentTarget !== 'production') ||
+    deploymentTarget !== 'production' ||
     environment.NODE_EXTRA_CA_CERTS !== TRUSTED_TELEBIRR_VERIFIER_SUPABASE_CA_FILE
   ) {
     return unavailable();
@@ -509,7 +502,7 @@ export function loadTelebirrShadowVerifierConfig(
       ) ||
       environment.TRUSTED_TELEBIRR_PRIVATE_LIVE_PILOT_ENABLED !== 'false' ||
       environment.KEMERBET_PRIVATE_LIVE_DEPOSIT_PILOT_ENABLED !== 'false' ||
-      (deploymentTarget !== 'staging' && deploymentTarget !== 'production') ||
+      deploymentTarget !== 'production' ||
       environment.NODE_EXTRA_CA_CERTS !== TRUSTED_TELEBIRR_VERIFIER_SUPABASE_CA_FILE
     ) {
       throw new Error();

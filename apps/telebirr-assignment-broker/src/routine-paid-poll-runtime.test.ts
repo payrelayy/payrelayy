@@ -54,7 +54,7 @@ describe('separate paid phone poll PostgreSQL runtime', () => {
     for (const change of [
       { user: 'fetanagent_routine_telebirr_no_money_runtime' },
       { user: 'postgres' },
-      { host: 'db.spzpiyxheappsfyswewl.supabase.co' },
+      { host: 'db.aaaaaaaaaaaaaaaaaaaa.supabase.co' },
       { port: 6543 as 5432 },
       { password: 'short' },
       { ca: 'not a certificate' },

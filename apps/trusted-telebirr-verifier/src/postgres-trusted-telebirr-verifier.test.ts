@@ -338,7 +338,7 @@ describe('trusted TeleBirr PostgreSQL boundary', () => {
       {
         ca,
         database: 'postgres',
-        host: 'db.spzpiyxheappsfyswewl.supabase.co',
+        host: 'db.xzztugbgtulptnbpoelr.supabase.co',
         password: 'synthetic-password-123456',
         port: 5432,
         user: 'fetanagent_trusted_telebirr_verifier_runtime',

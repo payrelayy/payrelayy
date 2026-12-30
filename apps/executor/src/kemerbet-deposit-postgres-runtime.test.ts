@@ -47,7 +47,7 @@ const passingRow = {
 };
 
 function enabledRuntimeConfig() {
-  const databaseUrl = `postgresql://${KEMERBET_EXECUTOR_DATABASE_RUNTIME_ROLE}:test-password@${KEMERBET_EXECUTOR_DATABASE_TARGETS.staging.host}:5432/postgres?sslmode=verify-full`;
+  const databaseUrl = `postgresql://${KEMERBET_EXECUTOR_DATABASE_RUNTIME_ROLE}:test-password@${KEMERBET_EXECUTOR_DATABASE_TARGETS.production.host}:5432/postgres?sslmode=verify-full`;
   const config = loadExecutorConfig(
     {
       NODE_ENV: 'production',
@@ -57,7 +57,7 @@ function enabledRuntimeConfig() {
       KEMERBET_PRIVATE_LIVE_DEPOSIT_PILOT_ENABLED: 'true',
       KEMERBET_PRIVATE_LIVE_DEPOSIT_PILOT_MANIFEST_FILE,
       INTERNAL_KEMERBET_EXECUTION_RUNTIME_ENABLED: 'true',
-      KEMERBET_EXECUTOR_DEPLOYMENT_TARGET: 'staging',
+      KEMERBET_EXECUTOR_DEPLOYMENT_TARGET: 'production',
       KEMERBET_EXECUTOR_DATABASE_URL_FILE: KEMERBET_EXECUTOR_DATABASE_SECRET_FILE,
       NODE_EXTRA_CA_CERTS: KEMERBET_SUPABASE_CA_CERTIFICATE_FILE,
     },
@@ -250,7 +250,7 @@ describe('KemerBet deposit PostgreSQL lifetime singleton', () => {
 
     expect(fixture.events).toEqual(['connect', 'singleton-acquire', 'catalog-preflight']);
     expect(receivedClientConfig).toMatchObject({
-      host: KEMERBET_EXECUTOR_DATABASE_TARGETS.staging.host,
+      host: KEMERBET_EXECUTOR_DATABASE_TARGETS.production.host,
       user: KEMERBET_EXECUTOR_DATABASE_RUNTIME_ROLE,
       application_name: 'fetanagent_deposit_executor',
       ssl: { rejectUnauthorized: true },

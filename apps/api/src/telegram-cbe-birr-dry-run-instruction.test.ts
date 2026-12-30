@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { loadApiConfig } from '@fetanagent/config/api';
+import { loadApiConfig, type ApiConfig } from '@fetanagent/config/api';
 import { describe, expect, it, vi } from 'vitest';
 
 import { encodeTelegramCapabilityId } from './telegram-action-capability.js';
@@ -17,13 +17,12 @@ const playerId = 'PLAYER-DEMO-42';
 const issuedAt = new Date('2026-10-18T00:00:00.000Z');
 const expiresAt = new Date('2026-10-18T01:00:00.000Z');
 
-const config = loadApiConfig({
+const baseConfig = loadApiConfig({
   NODE_ENV: 'test',
   INTERNAL_TELEGRAM_ACTION_CHANNEL_ENABLED: 'true',
   INTERNAL_TELEGRAM_ACTION_CAPABILITY_CONTRACT_ENABLED: 'true',
   INTERNAL_TELEGRAM_PLAYER_ACTION_RUNTIME_ENABLED: 'true',
-  PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
-  TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED: 'true',
+  PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
   BOT_TO_API_ACTION_HMAC_SECRET: 'a'.repeat(64),
   API_TELEGRAM_CAPABILITY_HMAC_SECRET: 'b'.repeat(64),
   API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET: 'c'.repeat(64),
@@ -51,8 +50,17 @@ const config = loadApiConfig({
     version: 2,
   }),
   PLAYER_ACTION_DATABASE_URL:
-    'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+    'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
 });
+if (!baseConfig.telegramPlayerActionRuntime.enabled) throw new Error('expected enabled runtime');
+const config: ApiConfig = {
+  ...baseConfig,
+  financialActionsMode: 'live',
+  telegramPlayerActionRuntime: {
+    ...baseConfig.telegramPlayerActionRuntime,
+    cbeBirrBoundNoMoneyProductionEnabled: true,
+  },
+};
 
 describe('Telegram CBE Birr no-money instruction issuer', () => {
   it('creates a distinct semantic HMAC and returns only an opaque one-hour preview', async () => {
@@ -87,12 +95,12 @@ describe('Telegram CBE Birr no-money instruction issuer', () => {
     expect(calls[0]!.query).not.toMatch(/credit|execute|transfer|receiver.*ciphertext/iu);
   });
 
-  it('fails before SQL outside dry-run mode or with a malformed event', async () => {
+  it('fails before SQL outside live mode or with a malformed event', async () => {
     const database = { query: vi.fn() } as unknown as TelegramCbeBirrInstructionDatabase;
     await expect(
       issueTelegramCbeBirrDryRunInstruction(database, inboundEventId, playerId, {
         ...config,
-        financialActionsMode: 'live',
+        financialActionsMode: 'dry_run',
       }),
     ).rejects.toBeInstanceOf(TelegramCbeBirrInstructionUnavailableError);
     await expect(

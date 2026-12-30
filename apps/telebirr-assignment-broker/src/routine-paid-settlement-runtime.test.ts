@@ -64,7 +64,7 @@ describe('isolated routine paid settlement PostgreSQL runtime', () => {
     for (const change of [
       { user: 'fetanagent_routine_telebirr_paid_poll_runtime' },
       { user: 'postgres' },
-      { host: 'db.spzpiyxheappsfyswewl.supabase.co' },
+      { host: 'db.aaaaaaaaaaaaaaaaaaaa.supabase.co' },
       { port: 6543 as 5432 },
       { ca: 'not a certificate' },
     ]) {

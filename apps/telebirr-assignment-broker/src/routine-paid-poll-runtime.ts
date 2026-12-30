@@ -33,11 +33,6 @@ const GUARDED_OIDS = GUARDED_FUNCTIONS.map(
 ).join(', ');
 
 export const ROUTINE_PAID_POLL_DATABASE_TARGETS = Object.freeze({
-  staging: Object.freeze({
-    projectReference: 'spzpiyxheappsfyswewl',
-    directHost: 'db.spzpiyxheappsfyswewl.supabase.co',
-    sessionPoolerHost: 'aws-1-eu-west-1.pooler.supabase.com',
-  }),
   production: Object.freeze({
     projectReference: 'xzztugbgtulptnbpoelr',
     directHost: 'db.xzztugbgtulptnbpoelr.supabase.co',
@@ -277,7 +272,7 @@ function connectionIsAllowed(value: unknown): value is RoutinePaidPollConnection
     'password',
     'ca',
   ]);
-  if (!config || (config.target !== 'staging' && config.target !== 'production')) return false;
+  if (!config || config.target !== 'production') return false;
   const target = ROUTINE_PAID_POLL_DATABASE_TARGETS[config.target];
   const direct = config.host === target.directHost && config.user === RUNTIME_ROLE;
   const sessionPooler =

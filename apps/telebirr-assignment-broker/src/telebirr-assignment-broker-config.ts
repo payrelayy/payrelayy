@@ -39,13 +39,6 @@ import type {
 
 export const TELEBIRR_ASSIGNMENT_BROKER_DATABASE_ROLE =
   'fetanagent_telebirr_assignment_broker_runtime' as const;
-export const TELEBIRR_ASSIGNMENT_BROKER_STAGING_PROJECT_REFERENCE = 'spzpiyxheappsfyswewl' as const;
-export const TELEBIRR_ASSIGNMENT_BROKER_STAGING_DATABASE_HOST =
-  'db.spzpiyxheappsfyswewl.supabase.co' as const;
-export const TELEBIRR_ASSIGNMENT_BROKER_STAGING_SESSION_POOLER_HOST =
-  'aws-1-eu-west-1.pooler.supabase.com' as const;
-export const TELEBIRR_ASSIGNMENT_BROKER_STAGING_SESSION_POOLER_USER =
-  `${TELEBIRR_ASSIGNMENT_BROKER_DATABASE_ROLE}.${TELEBIRR_ASSIGNMENT_BROKER_STAGING_PROJECT_REFERENCE}` as const;
 export const TELEBIRR_ASSIGNMENT_BROKER_PRODUCTION_PROJECT_REFERENCE =
   'xzztugbgtulptnbpoelr' as const;
 export const TELEBIRR_ASSIGNMENT_BROKER_PRODUCTION_DATABASE_HOST =
@@ -73,12 +66,6 @@ const KEY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/u;
 const KEY_HEX_PATTERN = /^[0-9a-f]{64}$/u;
 
 export const TELEBIRR_ASSIGNMENT_BROKER_DATABASE_TARGETS = {
-  staging: {
-    projectReference: TELEBIRR_ASSIGNMENT_BROKER_STAGING_PROJECT_REFERENCE,
-    directHost: TELEBIRR_ASSIGNMENT_BROKER_STAGING_DATABASE_HOST,
-    sessionPoolerHost: TELEBIRR_ASSIGNMENT_BROKER_STAGING_SESSION_POOLER_HOST,
-    sessionPoolerUser: TELEBIRR_ASSIGNMENT_BROKER_STAGING_SESSION_POOLER_USER,
-  },
   production: {
     projectReference: TELEBIRR_ASSIGNMENT_BROKER_PRODUCTION_PROJECT_REFERENCE,
     directHost: TELEBIRR_ASSIGNMENT_BROKER_PRODUCTION_DATABASE_HOST,
@@ -649,7 +636,7 @@ export function loadTelebirrAssignmentBrokerConfig(
     environment.NODE_ENV !== 'production' ||
     environment.FINANCIAL_ACTIONS_MODE !== 'dry_run' ||
     !exactBoolean(environment.TELEBIRR_ASSIGNMENT_BROKER_NO_MONEY_PILOT_ENABLED) ||
-    (deploymentTarget !== 'staging' && deploymentTarget !== 'production') ||
+    deploymentTarget !== 'production' ||
     (enrollmentOnlyValue !== undefined &&
       enrollmentOnlyValue !== 'true' &&
       enrollmentOnlyValue !== 'false')
@@ -717,8 +704,7 @@ export function loadTelebirrAssignmentBrokerConfig(
     connection: Object.freeze({
       ...connectionWithoutCa,
       ca,
-      runtimeCredentialValidity:
-        deploymentTarget === 'production' ? ('continuous' as const) : ('bounded_24h' as const),
+      runtimeCredentialValidity: 'continuous' as const,
     }),
     openingKey,
     receiverManifest: manifest.receiverManifest,

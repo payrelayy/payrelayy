@@ -27,7 +27,7 @@ describe('Owner bearer authentication', () => {
       'header.payload.signature-with-safe-characters',
       {
         publishableKey: 'sb_publishable_test_key',
-        supabaseUrl: 'https://spzpiyxheappsfyswewl.supabase.co',
+        supabaseUrl: 'https://xzztugbgtulptnbpoelr.supabase.co',
       },
       (async () =>
         new Response(JSON.stringify({ id: authUserId }), { status: 200 })) as typeof fetch,

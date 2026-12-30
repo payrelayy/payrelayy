@@ -14,14 +14,6 @@ import type { TelebirrDeviceStateConnectionConfig } from './postgres-telebirr-de
 
 export const TELEBIRR_DEVICE_STATE_BROKER_DATABASE_ROLE =
   'fetanagent_telebirr_device_state_runtime' as const;
-export const TELEBIRR_DEVICE_STATE_BROKER_STAGING_PROJECT_REFERENCE =
-  'spzpiyxheappsfyswewl' as const;
-export const TELEBIRR_DEVICE_STATE_BROKER_STAGING_DATABASE_HOST =
-  'db.spzpiyxheappsfyswewl.supabase.co' as const;
-export const TELEBIRR_DEVICE_STATE_BROKER_STAGING_SESSION_POOLER_HOST =
-  'aws-1-eu-west-1.pooler.supabase.com' as const;
-export const TELEBIRR_DEVICE_STATE_BROKER_STAGING_SESSION_POOLER_USER =
-  `${TELEBIRR_DEVICE_STATE_BROKER_DATABASE_ROLE}.${TELEBIRR_DEVICE_STATE_BROKER_STAGING_PROJECT_REFERENCE}` as const;
 export const TELEBIRR_DEVICE_STATE_BROKER_PRODUCTION_PROJECT_REFERENCE =
   'xzztugbgtulptnbpoelr' as const;
 export const TELEBIRR_DEVICE_STATE_BROKER_PRODUCTION_DATABASE_HOST =
@@ -38,12 +30,6 @@ export const TELEBIRR_DEVICE_STATE_BROKER_SUPABASE_CA_FILE =
 const MAX_GUARDED_FILE_BYTES = 16_384;
 
 export const TELEBIRR_DEVICE_STATE_BROKER_DATABASE_TARGETS = {
-  staging: {
-    projectReference: TELEBIRR_DEVICE_STATE_BROKER_STAGING_PROJECT_REFERENCE,
-    directHost: TELEBIRR_DEVICE_STATE_BROKER_STAGING_DATABASE_HOST,
-    sessionPoolerHost: TELEBIRR_DEVICE_STATE_BROKER_STAGING_SESSION_POOLER_HOST,
-    sessionPoolerUser: TELEBIRR_DEVICE_STATE_BROKER_STAGING_SESSION_POOLER_USER,
-  },
   production: {
     projectReference: TELEBIRR_DEVICE_STATE_BROKER_PRODUCTION_PROJECT_REFERENCE,
     directHost: TELEBIRR_DEVICE_STATE_BROKER_PRODUCTION_DATABASE_HOST,
@@ -355,7 +341,7 @@ export function loadTelebirrDeviceStateBrokerConfig(
     environment.NODE_ENV !== 'production' ||
     environment.FINANCIAL_ACTIONS_MODE !== 'dry_run' ||
     !exactBoolean(environment.TELEBIRR_DEVICE_STATE_BROKER_NO_MONEY_PILOT_ENABLED) ||
-    (deploymentTarget !== 'staging' && deploymentTarget !== 'production') ||
+    deploymentTarget !== 'production' ||
     environment.NODE_EXTRA_CA_CERTS !== TELEBIRR_DEVICE_STATE_BROKER_SUPABASE_CA_FILE
   ) {
     return unavailable();
@@ -380,8 +366,7 @@ export function loadTelebirrDeviceStateBrokerConfig(
     connection: Object.freeze({
       ...connectionWithoutCa,
       ca,
-      runtimeCredentialValidity:
-        deploymentTarget === 'production' ? ('continuous' as const) : ('bounded_24h' as const),
+      runtimeCredentialValidity: 'continuous' as const,
     }),
   });
 }

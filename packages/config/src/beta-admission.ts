@@ -8,22 +8,16 @@ import {
   type RuntimeConfig,
 } from './shared.js';
 
-export const FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE = 'spzpiyxheappsfyswewl';
 export const FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE = 'xzztugbgtulptnbpoelr';
 export const BETA_ADMISSION_DATABASE_RUNTIME_ROLE = 'fetanagent_beta_admission_runtime';
 
-export const BETA_ADMISSION_DATABASE_DIRECT_HOST = `db.${FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE}.supabase.co`;
 export const BETA_ADMISSION_PRODUCTION_DATABASE_DIRECT_HOST = `db.${FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE}.supabase.co`;
-export const BETA_ADMISSION_DATABASE_SESSION_POOLER_HOST = 'aws-1-eu-west-1.pooler.supabase.com';
 export const BETA_ADMISSION_PRODUCTION_DATABASE_SESSION_POOLER_HOST =
   'aws-0-eu-west-1.pooler.supabase.com';
+export const BETA_ADMISSION_DATABASE_DIRECT_HOST = BETA_ADMISSION_PRODUCTION_DATABASE_DIRECT_HOST;
+export const BETA_ADMISSION_DATABASE_SESSION_POOLER_HOST =
+  BETA_ADMISSION_PRODUCTION_DATABASE_SESSION_POOLER_HOST;
 export const BETA_ADMISSION_DEPLOYMENT_TARGETS = {
-  staging: {
-    databaseDirectHost: BETA_ADMISSION_DATABASE_DIRECT_HOST,
-    databaseSessionPoolerHost: BETA_ADMISSION_DATABASE_SESSION_POOLER_HOST,
-    databaseSessionPoolerRuntimeRole: `${BETA_ADMISSION_DATABASE_RUNTIME_ROLE}.${FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE}`,
-    projectReference: FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE,
-  },
   production: {
     databaseDirectHost: BETA_ADMISSION_PRODUCTION_DATABASE_DIRECT_HOST,
     databaseSessionPoolerHost: BETA_ADMISSION_PRODUCTION_DATABASE_SESSION_POOLER_HOST,
@@ -217,10 +211,8 @@ function loadBetaAdmissionDeploymentTarget(
   environment: NodeJS.ProcessEnv,
 ): BetaAdmissionDeploymentTarget {
   const target = environment.BETA_ADMISSION_DEPLOYMENT_TARGET;
-  if (target !== 'staging' && target !== 'production') {
-    throw new Error(
-      'BETA_ADMISSION_DEPLOYMENT_TARGET must be explicitly set to staging or production.',
-    );
+  if (target !== 'production') {
+    throw new Error('BETA_ADMISSION_DEPLOYMENT_TARGET must be explicitly set to production.');
   }
   return target;
 }
@@ -228,7 +220,7 @@ function loadBetaAdmissionDeploymentTarget(
 /**
  * Loads the dedicated invite-redemption service configuration. The single runtime gate is the
  * only path that reads database or HMAC material. Its database URL is pinned to the explicit
- * deployment target and cannot cross the staging/production boundary.
+ * production deployment target and cannot cross the production database boundary.
  */
 export function loadBetaAdmissionConfig(
   environment: NodeJS.ProcessEnv = process.env,

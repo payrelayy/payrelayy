@@ -7,7 +7,6 @@ import {
   BETA_ADMISSION_PRODUCTION_DATABASE_SESSION_POOLER_HOST,
   loadBetaAdmissionConfig,
   FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE,
-  FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE,
   redactedBetaAdmissionConfigForLog,
 } from './beta-admission.js';
 
@@ -17,7 +16,7 @@ function enabledEnvironment(databaseUrl = directDatabaseUrl): NodeJS.ProcessEnv 
   return {
     NODE_ENV: 'test',
     INTERNAL_TELEGRAM_BETA_ADMISSION_RUNTIME_ENABLED: 'true',
-    BETA_ADMISSION_DEPLOYMENT_TARGET: 'staging',
+    BETA_ADMISSION_DEPLOYMENT_TARGET: 'production',
     BETA_ADMISSION_DATABASE_URL: databaseUrl,
     BOT_TO_BETA_ADMISSION_HMAC_SECRET: 'a'.repeat(64),
     BETA_ADMISSION_PAYLOAD_HMAC_SECRET: 'b'.repeat(64),
@@ -47,11 +46,11 @@ describe('beta-admission runtime configuration', () => {
     });
   });
 
-  it('accepts the exact staging direct database login', () => {
+  it('accepts the exact production direct database login', () => {
     expect(loadBetaAdmissionConfig(enabledEnvironment()).runtime).toMatchObject({
       enabled: true,
-      stage: 'staging',
-      projectReference: FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE,
+      stage: 'production',
+      projectReference: FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE,
       connection: {
         database: 'postgres',
         host: BETA_ADMISSION_DATABASE_DIRECT_HOST,
@@ -61,19 +60,28 @@ describe('beta-admission runtime configuration', () => {
     });
   });
 
-  it('accepts the exact staging session-pooler login', () => {
-    const poolerDatabaseUrl = `postgresql://fetanagent_beta_admission_runtime.${FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE}:db-password@${BETA_ADMISSION_DATABASE_SESSION_POOLER_HOST}:5432/postgres?sslmode=verify-full`;
+  it('accepts the exact production session-pooler login', () => {
+    const poolerDatabaseUrl = `postgresql://fetanagent_beta_admission_runtime.${FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE}:db-password@${BETA_ADMISSION_DATABASE_SESSION_POOLER_HOST}:5432/postgres?sslmode=verify-full`;
     expect(loadBetaAdmissionConfig(enabledEnvironment(poolerDatabaseUrl)).runtime).toMatchObject({
       enabled: true,
-      stage: 'staging',
+      stage: 'production',
       connection: {
         host: BETA_ADMISSION_DATABASE_SESSION_POOLER_HOST,
-        user: `fetanagent_beta_admission_runtime.${FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE}`,
+        user: `fetanagent_beta_admission_runtime.${FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE}`,
       },
     });
   });
 
-  it('accepts the exact production target without allowing a staging/production crossover', () => {
+  it('rejects a retired staging target even with a production database URL', () => {
+    expect(() =>
+      loadBetaAdmissionConfig({
+        ...enabledEnvironment(),
+        BETA_ADMISSION_DEPLOYMENT_TARGET: 'staging',
+      }),
+    ).toThrow('must be explicitly set to production');
+  });
+
+  it('accepts the production target only with its exact database route', () => {
     const productionDatabaseUrl = `postgresql://fetanagent_beta_admission_runtime:db-password@${BETA_ADMISSION_PRODUCTION_DATABASE_DIRECT_HOST}:5432/postgres?sslmode=verify-full`;
     expect(
       loadBetaAdmissionConfig({
@@ -101,22 +109,23 @@ describe('beta-admission runtime configuration', () => {
       },
     });
     expect(() =>
-      loadBetaAdmissionConfig({
-        ...enabledEnvironment(),
-        BETA_ADMISSION_DEPLOYMENT_TARGET: 'production',
-      }),
+      loadBetaAdmissionConfig(
+        enabledEnvironment(
+          'postgresql://fetanagent_beta_admission_runtime:db-password@db.other-project.supabase.co:5432/postgres?sslmode=verify-full',
+        ),
+      ),
     ).toThrow('exact deployment-target direct or session-pooler database endpoint');
   });
 
   it('rejects broad roles, transaction pooling, and weak or ambiguous TLS URLs', () => {
     const invalidUrls = [
-      `postgresql://postgres:pw@db.${FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE}.supabase.co:5432/postgres?sslmode=verify-full`,
+      `postgresql://postgres:pw@db.${FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE}.supabase.co:5432/postgres?sslmode=verify-full`,
       `postgresql://fetanagent_beta_admission_runtime:pw@${BETA_ADMISSION_DATABASE_SESSION_POOLER_HOST}:5432/postgres?sslmode=verify-full`,
       `postgresql://fetanagent_beta_admission_runtime.wrong-project:pw@${BETA_ADMISSION_DATABASE_SESSION_POOLER_HOST}:5432/postgres?sslmode=verify-full`,
-      `postgresql://fetanagent_beta_admission_runtime.${FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE}:pw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full`,
-      `postgresql://fetanagent_beta_admission_runtime.${FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE}:pw@aws-1-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full`,
-      `postgresql://fetanagent_beta_admission_runtime:pw@db.${FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE}.supabase.co:5432/postgres?sslmode=require`,
-      `postgresql://fetanagent_beta_admission_runtime:pw@db.${FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE}.supabase.co:5432/postgres?sslmode=verify-full&application_name=unsafe`,
+      `postgresql://fetanagent_beta_admission_runtime.other-project:pw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full`,
+      `postgresql://fetanagent_beta_admission_runtime.${FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE}:pw@aws-1-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full`,
+      `postgresql://fetanagent_beta_admission_runtime:pw@db.${FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE}.supabase.co:5432/postgres?sslmode=require`,
+      `postgresql://fetanagent_beta_admission_runtime:pw@db.${FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE}.supabase.co:5432/postgres?sslmode=verify-full&application_name=unsafe`,
     ];
 
     for (const databaseUrl of invalidUrls) {
@@ -149,7 +158,7 @@ describe('beta-admission runtime configuration', () => {
       {
         NODE_ENV: 'test',
         INTERNAL_TELEGRAM_BETA_ADMISSION_RUNTIME_ENABLED: 'true',
-        BETA_ADMISSION_DEPLOYMENT_TARGET: 'staging',
+        BETA_ADMISSION_DEPLOYMENT_TARGET: 'production',
         BETA_ADMISSION_DATABASE_URL_FILE: '/run/secrets/database-url',
         BOT_TO_BETA_ADMISSION_HMAC_SECRET_FILE: '/run/secrets/transport-hmac',
         BETA_ADMISSION_PAYLOAD_HMAC_SECRET_FILE: '/run/secrets/payload-hmac',
@@ -178,7 +187,7 @@ describe('beta-admission runtime configuration', () => {
         {
           NODE_ENV: 'production',
           INTERNAL_TELEGRAM_BETA_ADMISSION_RUNTIME_ENABLED: 'true',
-          BETA_ADMISSION_DEPLOYMENT_TARGET: 'staging',
+          BETA_ADMISSION_DEPLOYMENT_TARGET: 'production',
           BETA_ADMISSION_DATABASE_URL_FILE: '/tmp/database-url',
           BOT_TO_BETA_ADMISSION_HMAC_SECRET_FILE: '/run/secrets/beta_admission_bot_transport_hmac',
           BETA_ADMISSION_PAYLOAD_HMAC_SECRET_FILE: '/run/secrets/beta_admission_payload_hmac',

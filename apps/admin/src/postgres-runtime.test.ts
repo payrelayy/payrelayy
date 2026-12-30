@@ -18,12 +18,12 @@ const pausedBankOwnerGrants = {
 
 const config = {
   enabled: true,
-  deploymentTarget: 'staging',
-  stage: 'staging',
-  projectReference: 'spzpiyxheappsfyswewl',
+  deploymentTarget: 'production',
+  stage: 'production',
+  projectReference: 'xzztugbgtulptnbpoelr',
   connection: {
     database: 'postgres',
-    host: 'db.spzpiyxheappsfyswewl.supabase.co',
+    host: 'db.xzztugbgtulptnbpoelr.supabase.co',
     password: 'test-password',
     port: 5432,
     user: 'fetanagent_owner_control_runtime',
@@ -42,7 +42,7 @@ const config = {
     privateKeyPkcs8: undefined,
     configured: false,
   },
-  publishableKey: 'sb_publishable_test_key_for_staging_only',
+  publishableKey: 'sb_publishable_test_key_for_production_only',
   receiverReferenceProtection: {
     encryptionSecret: 'c'.repeat(64),
     fingerprintSecret: 'd'.repeat(64),
@@ -52,7 +52,7 @@ const config = {
       version: 2,
     },
   },
-  supabaseUrl: 'https://spzpiyxheappsfyswewl.supabase.co',
+  supabaseUrl: 'https://xzztugbgtulptnbpoelr.supabase.co',
   tlsMode: 'verify-full',
 } satisfies Extract<OwnerControlRuntimeConfig, { readonly enabled: true }>;
 

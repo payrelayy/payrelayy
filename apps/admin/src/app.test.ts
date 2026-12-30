@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import {
   OWNER_CONTROL_DATABASE_TARGETS,
   OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE,
-  OWNER_CONTROL_STAGING_PROJECT_REFERENCE,
   type OwnerControlDeploymentTarget,
   loadOwnerControlConfig,
 } from '@fetanagent/config/owner-control';
@@ -331,7 +330,7 @@ function readinessEligiblePlayers() {
 function config(
   devicePairingConfigured = false,
   companionDevicePairingConfigured = false,
-  deploymentTarget: OwnerControlDeploymentTarget = 'staging',
+  deploymentTarget: OwnerControlDeploymentTarget = 'production',
   routineReceiptSignerConfigured = false,
   cbeBirrReceiverV2RotationEnabled = false,
 ) {
@@ -545,7 +544,7 @@ describe('Owner-control HTTP boundary', () => {
     const requestId = '77777777-7777-4777-8777-777777777777';
     const creditId = '33333333-3333-4333-8333-333333333333';
     const calls: unknown[] = [];
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         manualPayments: {
@@ -1000,7 +999,7 @@ describe('Owner-control HTTP boundary', () => {
     const candidateId = '66666666-6666-4666-8666-666666666666';
     const requestId = '77777777-7777-4777-8777-777777777777';
     const calls: unknown[] = [];
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         telebirrOldPayments: {
@@ -1086,7 +1085,7 @@ describe('Owner-control HTTP boundary', () => {
       rejected: 0,
       waitingCount: 2,
     };
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         telebirrTransactions: {
@@ -1133,7 +1132,7 @@ describe('Owner-control HTTP boundary', () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const requestId = '77777777-7777-4777-8777-777777777777';
     const calls: unknown[] = [];
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         receiverSmsOldPayments: {
@@ -1202,7 +1201,7 @@ describe('Owner-control HTTP boundary', () => {
     const caseId = '33333333-3333-4333-8333-333333333333';
     const requestId = '77777777-7777-4777-8777-777777777777';
     const calls: unknown[] = [];
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         manualPayments: {
@@ -1302,7 +1301,7 @@ describe('Owner-control HTTP boundary', () => {
       const candidateId = '22222222-2222-4222-8222-222222222222';
       const requestId = '77777777-7777-4777-8777-777777777777';
       const calls: unknown[] = [];
-      const app = buildOwnerControlApp(config(false, false, 'staging'), {
+      const app = buildOwnerControlApp(config(false, false, 'production'), {
         fetch: verifiedAuthFetch(),
         runtime: runtime({
           manualPayments: {
@@ -1386,7 +1385,7 @@ describe('Owner-control HTTP boundary', () => {
       const receiverAccountId = '55555555-5555-4555-8555-555555555555';
       const requestId = '77777777-7777-4777-8777-777777777777';
       const calls: unknown[] = [];
-      const app = buildOwnerControlApp(config(false, false, 'staging'), {
+      const app = buildOwnerControlApp(config(false, false, 'production'), {
         fetch: verifiedAuthFetch(),
         runtime: runtime({
           manualPayments: {
@@ -1472,7 +1471,7 @@ describe('Owner-control HTTP boundary', () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const requestId = '77777777-7777-4777-8777-777777777777';
     const decisions: string[] = [];
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         manualPayments: {
@@ -1526,7 +1525,7 @@ describe('Owner-control HTTP boundary', () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const requestId = '77777777-7777-4777-8777-777777777777';
     const calls: string[] = [];
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         manualPayments: {
@@ -1580,7 +1579,7 @@ describe('Owner-control HTTP boundary', () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const requestId = '77777777-7777-4777-8777-777777777777';
     const calls: unknown[] = [];
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         manualPayments: {
@@ -1684,7 +1683,7 @@ describe('Owner-control HTTP boundary', () => {
     const caseId = '33333333-3333-4333-8333-333333333333';
     const requestId = '77777777-7777-4777-8777-777777777777';
     const calls: unknown[] = [];
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         manualPayments: {
@@ -1750,7 +1749,7 @@ describe('Owner-control HTTP boundary', () => {
     const caseId = '33333333-3333-4333-8333-333333333333';
     const requestId = '77777777-7777-4777-8777-777777777777';
     const calls: unknown[] = [];
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         manualPayments: {
@@ -1819,7 +1818,7 @@ describe('Owner-control HTTP boundary', () => {
 
   it('validates Owner SMS search filters before querying the read-only inbox', async () => {
     const calls: unknown[] = [];
-    const app = buildOwnerControlApp(config(false, false, 'staging'), {
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         manualPayments: {
@@ -2226,7 +2225,7 @@ describe('Owner-control HTTP boundary', () => {
     expect(response.headers['cache-control']).toBe('no-store, max-age=0');
     expect(response.headers['content-security-policy']).toContain("default-src 'none'");
     expect(response.headers['content-security-policy']).toContain(
-      `connect-src 'self' https://${OWNER_CONTROL_STAGING_PROJECT_REFERENCE}.supabase.co`,
+      `connect-src 'self' https://${OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE}.supabase.co`,
     );
     expect(response.headers['x-frame-options']).toBe('DENY');
     expect(response.headers['permissions-policy']).toContain('payment=()');
@@ -2315,15 +2314,15 @@ describe('Owner-control HTTP boundary', () => {
     await app.close();
   });
 
-  it('returns only public staging Auth configuration to the private page', async () => {
+  it('returns only public production Auth configuration to the private page', async () => {
     const app = buildOwnerControlApp(config(), { runtime: runtime() });
     const response = await app.inject({ method: 'GET', url: '/owner/config.json' });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
       companionDevicePairingConfigured: false,
-      deploymentTarget: 'staging',
-      publishableKey: 'sb_publishable_test_key_for_staging_only',
-      supabaseUrl: `https://${OWNER_CONTROL_STAGING_PROJECT_REFERENCE}.supabase.co`,
+      deploymentTarget: 'production',
+      publishableKey: 'sb_publishable_test_key_for_production_only',
+      supabaseUrl: `https://${OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE}.supabase.co`,
       telebirrDevicePairingConfigured: false,
     });
     expect(response.body).not.toContain('password');
@@ -2547,9 +2546,9 @@ describe('Owner-control HTTP boundary', () => {
     expect(page.headers['content-security-policy']).toContain(
       `connect-src 'self' https://${OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE}.supabase.co`,
     );
-    expect(page.headers['content-security-policy']).not.toContain(
-      `https://${OWNER_CONTROL_STAGING_PROJECT_REFERENCE}.supabase.co`,
-    );
+    expect(page.headers['content-security-policy']?.match(/https?:\/\/[^ ;]+/gu)).toEqual([
+      `https://${OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE}.supabase.co`,
+    ]);
     expect(page.body).toContain('Private production control');
     expect(page.body).toContain('Production · Owner access');
     expect(page.body).toContain('Review payments, manage Players, and keep FetanAgent running.');
@@ -3817,7 +3816,7 @@ describe('Owner-control HTTP boundary', () => {
       revision: 2,
       rotationReason: 'protection_upgrade' as const,
     };
-    const enabled = buildOwnerControlApp(config(false, false, 'staging', false, true), {
+    const enabled = buildOwnerControlApp(config(false, false, 'production', false, true), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         receivers: {
@@ -3862,7 +3861,7 @@ describe('Owner-control HTTP boundary', () => {
 
   it('rejects malformed CBE Birr v2 upgrade requests before Owner authentication', async () => {
     let authenticationCalls = 0;
-    const app = buildOwnerControlApp(config(false, false, 'staging', false, true), {
+    const app = buildOwnerControlApp(config(false, false, 'production', false, true), {
       fetch: (async () => {
         authenticationCalls += 1;
         throw new Error('authentication must not run');
@@ -3932,7 +3931,7 @@ describe('Owner-control HTTP boundary', () => {
       receiverPhone: 'synthetic-field-that-must-not-escape',
     });
     let observed: unknown;
-    const enabled = buildOwnerControlApp(config(false, false, 'staging', false, true), {
+    const enabled = buildOwnerControlApp(config(false, false, 'production', false, true), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         receivers: {
@@ -3972,7 +3971,7 @@ describe('Owner-control HTTP boundary', () => {
   it('rejects malformed CBE provisioning snapshot requests before Owner authentication', async () => {
     let authenticationCalls = 0;
     const url = '/v1/owner/cbe-birr-receiver-v2/provisioning-snapshot';
-    const app = buildOwnerControlApp(config(false, false, 'staging', false, true), {
+    const app = buildOwnerControlApp(config(false, false, 'production', false, true), {
       fetch: (async () => {
         authenticationCalls += 1;
         throw new Error('authentication must not run');
@@ -4023,7 +4022,7 @@ describe('Owner-control HTTP boundary', () => {
       receiverVersion: 3,
       requestId: pilotRevisionId,
     };
-    const app = buildOwnerControlApp(config(false, false, 'staging', false, true), {
+    const app = buildOwnerControlApp(config(false, false, 'production', false, true), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         receivers: {
@@ -6855,7 +6854,7 @@ describe('Owner-control HTTP boundary', () => {
     expect(disabled.statusCode).toBe(409);
     await unconfigured.close();
 
-    const app = buildOwnerControlApp(config(false, false, 'staging', true), {
+    const app = buildOwnerControlApp(config(false, false, 'production', true), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
         routineTelebirrReceipt: {

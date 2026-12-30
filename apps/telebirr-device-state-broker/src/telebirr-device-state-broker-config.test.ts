@@ -13,9 +13,9 @@ import {
 } from './telebirr-device-state-broker-config.js';
 
 const directDatabaseUrl =
-  'postgresql://fetanagent_telebirr_device_state_runtime:synthetic-password-123456@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full';
+  'postgresql://fetanagent_telebirr_device_state_runtime:synthetic-password-123456@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full';
 const databaseUrl =
-  'postgresql://fetanagent_telebirr_device_state_runtime.spzpiyxheappsfyswewl:synthetic-password-123456@aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full';
+  'postgresql://fetanagent_telebirr_device_state_runtime.xzztugbgtulptnbpoelr:synthetic-password-123456@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full';
 const productionDirectDatabaseUrl = `postgresql://fetanagent_telebirr_device_state_runtime:synthetic-password-123456@${TELEBIRR_DEVICE_STATE_BROKER_DATABASE_TARGETS.production.directHost}:5432/postgres?sslmode=verify-full`;
 const productionDatabaseUrl = `postgresql://${TELEBIRR_DEVICE_STATE_BROKER_DATABASE_TARGETS.production.sessionPoolerUser}:synthetic-password-123456@${TELEBIRR_DEVICE_STATE_BROKER_DATABASE_TARGETS.production.sessionPoolerHost}:5432/postgres?sslmode=verify-full`;
 const ca = `-----BEGIN CERTIFICATE-----\n${'A'.repeat(62)}==\n-----END CERTIFICATE-----\n`;
@@ -24,7 +24,7 @@ const enabledEnvironment: NodeJS.ProcessEnv = {
   FINANCIAL_ACTIONS_MODE: 'dry_run',
   INTERNAL_TELEBIRR_DEVICE_STATE_BROKER_ENABLED: 'true',
   TELEBIRR_DEVICE_STATE_BROKER_NO_MONEY_PILOT_ENABLED: 'true',
-  TELEBIRR_DEVICE_STATE_BROKER_DEPLOYMENT_TARGET: 'staging',
+  TELEBIRR_DEVICE_STATE_BROKER_DEPLOYMENT_TARGET: 'production',
   TELEBIRR_DEVICE_STATE_BROKER_DATABASE_URL_FILE: TELEBIRR_DEVICE_STATE_BROKER_DATABASE_URL_FILE,
   NODE_EXTRA_CA_CERTS: TELEBIRR_DEVICE_STATE_BROKER_SUPABASE_CA_FILE,
 };
@@ -109,16 +109,16 @@ describe('private TeleBirr device-state broker configuration', () => {
     const config = loadTelebirrDeviceStateBrokerConfig(enabledEnvironment, dependencies);
     expect(config).toEqual({
       enabled: true,
-      deploymentTarget: 'staging',
-      projectReference: 'spzpiyxheappsfyswewl',
+      deploymentTarget: 'production',
+      projectReference: 'xzztugbgtulptnbpoelr',
       connection: {
         ca,
         database: 'postgres',
-        host: 'aws-1-eu-west-1.pooler.supabase.com',
+        host: 'aws-0-eu-west-1.pooler.supabase.com',
         password: 'synthetic-password-123456',
         port: 5432,
-        runtimeCredentialValidity: 'bounded_24h',
-        user: 'fetanagent_telebirr_device_state_runtime.spzpiyxheappsfyswewl',
+        runtimeCredentialValidity: 'continuous',
+        user: 'fetanagent_telebirr_device_state_runtime.xzztugbgtulptnbpoelr',
       },
     });
     expect(dependencies.fileSystem.lstat).toHaveBeenCalledTimes(2);
@@ -137,7 +137,7 @@ describe('private TeleBirr device-state broker configuration', () => {
     );
   });
 
-  it('also accepts only the exact staging direct route and bare runtime role', () => {
+  it('also accepts only the exact production direct route and bare runtime role', () => {
     const config = loadTelebirrDeviceStateBrokerConfig(
       enabledEnvironment,
       guardedDependencies({
@@ -148,8 +148,8 @@ describe('private TeleBirr device-state broker configuration', () => {
     expect(config).toMatchObject({
       enabled: true,
       connection: {
-        host: 'db.spzpiyxheappsfyswewl.supabase.co',
-        runtimeCredentialValidity: 'bounded_24h',
+        host: 'db.xzztugbgtulptnbpoelr.supabase.co',
+        runtimeCredentialValidity: 'continuous',
         user: 'fetanagent_telebirr_device_state_runtime',
       },
     });
@@ -196,14 +196,18 @@ describe('private TeleBirr device-state broker configuration', () => {
   });
 
   it.each([
-    ['staging target with production pooler', enabledEnvironment, productionDatabaseUrl],
     [
-      'production target with staging pooler',
+      'retired staging target with production pooler',
+      { ...enabledEnvironment, TELEBIRR_DEVICE_STATE_BROKER_DEPLOYMENT_TARGET: 'staging' },
+      productionDatabaseUrl,
+    ],
+    [
+      'production target with foreign pooler login',
       {
         ...enabledEnvironment,
         TELEBIRR_DEVICE_STATE_BROKER_DEPLOYMENT_TARGET: 'production',
       },
-      databaseUrl,
+      databaseUrl.replace('xzztugbgtulptnbpoelr', 'aaaaaaaaaaaaaaaaaaaa'),
     ],
   ])('rejects a cross-target database route: %s', (_name, environment, value) => {
     expect(() =>
@@ -255,11 +259,11 @@ describe('private TeleBirr device-state broker configuration', () => {
 
   it.each([
     ['wrong role', databaseUrl.replace('fetanagent_telebirr_device_state_runtime', 'postgres')],
-    ['wrong host', databaseUrl.replace('aws-1-eu-west-1.pooler.supabase.com', 'localhost')],
+    ['wrong host', databaseUrl.replace('aws-0-eu-west-1.pooler.supabase.com', 'localhost')],
     [
       'bare role on the session pooler',
       databaseUrl.replace(
-        'fetanagent_telebirr_device_state_runtime.spzpiyxheappsfyswewl',
+        'fetanagent_telebirr_device_state_runtime.xzztugbgtulptnbpoelr',
         'fetanagent_telebirr_device_state_runtime',
       ),
     ],
@@ -267,7 +271,7 @@ describe('private TeleBirr device-state broker configuration', () => {
       'project-suffixed role on the direct route',
       directDatabaseUrl.replace(
         'fetanagent_telebirr_device_state_runtime:',
-        'fetanagent_telebirr_device_state_runtime.spzpiyxheappsfyswewl:',
+        'fetanagent_telebirr_device_state_runtime.xzztugbgtulptnbpoelr:',
       ),
     ],
     ['transaction pooler port', databaseUrl.replace(':5432/', ':6543/')],
@@ -342,7 +346,7 @@ describe('private TeleBirr device-state broker configuration', () => {
     const projection = redactedTelebirrDeviceStateBrokerConfigForLog(config);
     expect(projection).toEqual({
       enabled: true,
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       connectionConfigured: true,
     });
     expect(JSON.stringify(projection)).not.toContain('synthetic-password');

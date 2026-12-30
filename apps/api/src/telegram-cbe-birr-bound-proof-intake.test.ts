@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { loadApiConfig } from '@fetanagent/config/api';
+import { loadApiConfig, type ApiConfig } from '@fetanagent/config/api';
 import { describe, expect, it, vi } from 'vitest';
 
 import { encodeTelegramCapabilityId } from './telegram-action-capability.js';
@@ -15,13 +15,12 @@ import {
 const inboundEventId = '64b27169-c249-4d2e-b312-d2ed9d6661ea';
 const instructionId = '17830f40-ef8f-4fe4-ab6b-57187c93e81e';
 const proofId = '6e41f167-b917-4417-92f1-38b1951d6ce3';
-const config = loadApiConfig({
+const baseConfig = loadApiConfig({
   NODE_ENV: 'test',
   INTERNAL_TELEGRAM_ACTION_CHANNEL_ENABLED: 'true',
   INTERNAL_TELEGRAM_ACTION_CAPABILITY_CONTRACT_ENABLED: 'true',
   INTERNAL_TELEGRAM_PLAYER_ACTION_RUNTIME_ENABLED: 'true',
-  PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
-  TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED: 'true',
+  PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
   BOT_TO_API_ACTION_HMAC_SECRET: 'a'.repeat(64),
   API_TELEGRAM_CAPABILITY_HMAC_SECRET: 'b'.repeat(64),
   API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET: 'c'.repeat(64),
@@ -49,8 +48,17 @@ const config = loadApiConfig({
     version: 2,
   }),
   PLAYER_ACTION_DATABASE_URL:
-    'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+    'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
 });
+if (!baseConfig.telegramPlayerActionRuntime.enabled) throw new Error('expected enabled runtime');
+const config: ApiConfig = {
+  ...baseConfig,
+  financialActionsMode: 'live',
+  telegramPlayerActionRuntime: {
+    ...baseConfig.telegramPlayerActionRuntime,
+    cbeBirrBoundNoMoneyProductionEnabled: true,
+  },
+};
 const action: TelegramCbeBirrBoundProofAction = {
   version: 1,
   kind: 'deposit_proof_command',
@@ -109,7 +117,7 @@ describe('CBE Birr instruction-bound no-money proof adapter', () => {
     expect(JSON.stringify(calls)).not.toContain(action.transactionReference);
   });
 
-  it('fails before SQL without a valid token, dry-run mode, or CBE provider', async () => {
+  it('fails before SQL without a valid token, live mode, or CBE provider', async () => {
     const database = { query: vi.fn() } as unknown as TelegramCbeBirrBoundProofDatabase;
     await expect(
       captureTelegramCbeBirrBoundProof(
@@ -122,7 +130,7 @@ describe('CBE Birr instruction-bound no-money proof adapter', () => {
     await expect(
       captureTelegramCbeBirrBoundProof(database, inboundEventId, action, {
         ...config,
-        financialActionsMode: 'live',
+        financialActionsMode: 'dry_run',
       }),
     ).rejects.toBeInstanceOf(TelegramCbeBirrBoundProofIntakeUnavailableError);
     await expect(

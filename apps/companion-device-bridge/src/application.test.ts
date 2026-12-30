@@ -20,19 +20,19 @@ import type { CompanionDeviceBridgeHandler } from './server.js';
 
 const enabledConfig: CompanionDeviceBridgeConfig = {
   enabled: true,
-  deploymentTarget: 'staging',
-  projectReference: 'spzpiyxheappsfyswewl',
+  deploymentTarget: 'production',
+  projectReference: 'xzztugbgtulptnbpoelr',
   connection: {
     ca: 'synthetic-ca',
     database: 'postgres',
-    host: 'db.spzpiyxheappsfyswewl.supabase.co',
+    host: 'db.xzztugbgtulptnbpoelr.supabase.co',
     password: 'synthetic-password-123456',
     port: 5432,
     user: 'fetanagent_companion_device_bridge_runtime',
   },
   serverSignerId: '11111111-1111-4111-8111-111111111111',
   signer: {
-    keyId: 'companion-server-staging-v1',
+    keyId: 'companion-server-production-v1',
     publicKeySpkiDer: Uint8Array.of(1),
     signP1363: async () => 'synthetic-signature',
   },
@@ -211,13 +211,13 @@ describe('companion device bridge application lifecycle', () => {
       execution: {
         enabled: true,
         signer: {
-          keyId: 'companion-execution-staging-v1',
+          keyId: 'companion-execution-production-v1',
           publicKeySpkiDer: Uint8Array.of(2),
           signP1363: async () => 'synthetic-execution-signature',
         },
         connection: {
           ...enabledConfig.connection,
-          host: 'db.spzpiyxheappsfyswewl.supabase.co',
+          host: 'db.xzztugbgtulptnbpoelr.supabase.co',
           user: 'fetanagent_companion_execution_bridge_runtime',
         },
       },
@@ -259,13 +259,13 @@ describe('companion device bridge application lifecycle', () => {
       execution: {
         enabled: true,
         signer: {
-          keyId: 'companion-execution-staging-v1',
+          keyId: 'companion-execution-production-v1',
           publicKeySpkiDer: Uint8Array.of(2),
           signP1363: async () => 'synthetic-execution-signature',
         },
         connection: {
           ...enabledConfig.connection,
-          host: 'db.spzpiyxheappsfyswewl.supabase.co',
+          host: 'db.xzztugbgtulptnbpoelr.supabase.co',
           user: 'fetanagent_companion_execution_bridge_runtime',
         },
       },

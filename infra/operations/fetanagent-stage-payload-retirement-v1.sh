@@ -105,6 +105,11 @@ require_production() {
   visudo -cf /etc/sudoers >/dev/null || die 'the sudoers configuration is invalid'
 }
 
+stage_mount_overlaps() {
+  local source="$1" root="$2"
+  [[ "$source" == / || "$source" == "$root" || "$source" == "$root"/* || "$root" == "$source"/* ]]
+}
+
 require_dormant_projects() {
   local project ids callers status=0 source container mounts
   for project in fetanagent-companion-device-pairing fetanagent-telebirr-shadow-verifier fetanagent-telebirr-device-pilot; do
@@ -129,10 +134,11 @@ require_dormant_projects() {
     mounts="$(docker inspect "$container" --format '{{range .Mounts}}{{println .Source}}{{end}}')" ||
       die "container mounts could not be inspected: $container"
     while IFS= read -r source; do
-      case "$source" in
-        "$PAIRING_ROOT"|"$PAIRING_ROOT"/*|"$SHADOW_ROOT"|"$SHADOW_ROOT"/*|"$PILOT_ROOT"|"$PILOT_ROOT"/*)
-          die "a container still mounts a stage payload: $container" ;;
-      esac
+      if stage_mount_overlaps "$source" "$PAIRING_ROOT" ||
+        stage_mount_overlaps "$source" "$SHADOW_ROOT" ||
+        stage_mount_overlaps "$source" "$PILOT_ROOT"; then
+        die "a container mount overlaps a stage payload: $container"
+      fi
     done <<< "$mounts"
   done <<< "$ids"
 }

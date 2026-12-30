@@ -160,15 +160,6 @@ begin
   end if;
 end;
 $assert_original_triggers$;
-drop trigger routine_telebirr_broker_requests_immutable on app.routine_telebirr_broker_requests;
-create trigger routine_telebirr_broker_requests_immutable
-  before update or delete on app.routine_telebirr_broker_requests
-  for each row execute function app.guard_routine_telebirr_broker_retention_delete();
-drop trigger telegram_player_validation_http_replays_immutable
-  on app.telegram_player_validation_http_replays;
-create trigger telegram_player_validation_http_replays_immutable
-  before update or delete on app.telegram_player_validation_http_replays
-  for each row execute function app.guard_telegram_player_validation_poll_retention_delete();
 
 create function app.prune_routine_telebirr_replay_payload_batch(p_limit integer default 250)
 returns table (scanned integer, mirrored integer, deleted integer, sweep_complete boolean)
@@ -457,4 +448,16 @@ revoke all on function app.prune_routine_telebirr_replay_payload_batch(integer),
 
 comment on table app.replay_payload_retention_progress is
   'Private pilot cursors. No sweep starts on migration apply; only the guarded postgres operator can invoke a bounded batch.';
+
+-- Acquire write-blocking source-table locks only after all routines and grants
+-- are installed, so the trigger handoff is the last work before commit.
+drop trigger routine_telebirr_broker_requests_immutable on app.routine_telebirr_broker_requests;
+create trigger routine_telebirr_broker_requests_immutable
+  before update or delete on app.routine_telebirr_broker_requests
+  for each row execute function app.guard_routine_telebirr_broker_retention_delete();
+drop trigger telegram_player_validation_http_replays_immutable
+  on app.telegram_player_validation_http_replays;
+create trigger telegram_player_validation_http_replays_immutable
+  before update or delete on app.telegram_player_validation_http_replays
+  for each row execute function app.guard_telegram_player_validation_poll_retention_delete();
 commit;

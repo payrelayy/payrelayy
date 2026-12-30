@@ -85,6 +85,8 @@ function fixture(
   const signerSpki = Buffer.from(signer.publicKey.export({ format: 'der', type: 'spki' }));
   const operations: string[] = [];
   const diagnostics: RoutineDepositHttpStoreDiagnostic[] = [];
+  let currentProbeMode = probeMode;
+  let leaseAvailable = returnLease;
   const createSignedHttpRequest = vi.fn((path: string, contentDigest: string, issuedAt?: Date) => ({
     synthetic: true,
     body: { issuedAt: issuedAt?.toISOString(), canonicalPath: path, contentDigest },
@@ -105,8 +107,8 @@ function fixture(
     };
     if (parsed.probe) {
       operations.push('idle_probe');
-      if (probeMode === 'lost') throw new Error('lost probe response');
-      if (probeMode === 'revoked') return new Response('{}', { status: 401 });
+      if (currentProbeMode === 'lost') throw new Error('lost probe response');
+      if (currentProbeMode === 'revoked') return new Response('{}', { status: 401 });
       const issuedAt = parsed.httpRequest?.body?.issuedAt;
       if (!issuedAt) throw new Error('Missing test issuance time.');
       const probe = {
@@ -121,15 +123,18 @@ function fixture(
         capability: ROUTINE_DEPOSIT_IDLE_PROBE_CAPABILITY,
         requestId: probe.requestId,
         requestContentDigest: digestRoutineDepositIdleProbe(probe, issuedAt)!,
-        serverIssuedAt: new Date(Date.now() - (probeMode === 'stale' ? 11_000 : 0)).toISOString(),
-        result: probeMode === 'idle' || probeMode === 'stale' ? 'idle' : 'work_possible',
+        serverIssuedAt: new Date(
+          Date.now() - (currentProbeMode === 'stale' ? 11_000 : 0),
+        ).toISOString(),
+        result:
+          currentProbeMode === 'idle' || currentProbeMode === 'stale' ? 'idle' : 'work_possible',
       } as const;
       const transcript = canonicalRoutineDepositIdleProbeResponseSignatureBytes(body)!;
       const signature = sign('sha256', transcript, {
         key: signer.privateKey,
         dsaEncoding: 'ieee-p1363',
       });
-      if (probeMode === 'invalid') signature[0] = signature[0]! ^ 1;
+      if (currentProbeMode === 'invalid') signature[0] = signature[0]! ^ 1;
       const response = {
         contractVersion: 2,
         protocolMode: ROUTINE_DEPOSIT_IDLE_PROBE_MODE,
@@ -145,7 +150,7 @@ function fixture(
         status: 200,
         headers: {
           'content-type': AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE,
-          date: new Date(Date.now() - (probeMode === 'stale' ? 11_000 : 0)).toUTCString(),
+          date: new Date(Date.now() - (currentProbeMode === 'stale' ? 11_000 : 0)).toUTCString(),
         },
       });
     }
@@ -153,7 +158,7 @@ function fixture(
     const command = parsed.command;
     operations.push(command.operation);
     const result: RoutineDepositResponseResult =
-      command.operation === 'lease' && returnLease
+      command.operation === 'lease' && leaseAvailable
         ? fullLease
         : command.operation === 'fence'
           ? {
@@ -221,31 +226,115 @@ function fixture(
     fetch: fetchImplementation as unknown as typeof fetch,
     reportDiagnostic: (event) => diagnostics.push(event),
   });
-  return { abort, createSignedHttpRequest, diagnostics, fetchImplementation, operations, store };
+  return {
+    abort,
+    createSignedHttpRequest,
+    diagnostics,
+    fetchImplementation,
+    operations,
+    store,
+    setLeaseAvailable(value: boolean) {
+      leaseAvailable = value;
+    },
+    setProbeMode(value: typeof probeMode) {
+      currentProbeMode = value;
+    },
+  };
 }
 
 describe('routine deposit HTTP store', () => {
-  it('uses a verified idle hint without creating a v1 replay row', async () => {
+  it('enters verified idle probing only after a signed empty v1 lease', async () => {
     const selected = fixture(false, false, 'idle');
     await expect(selected.store.leaseNext()).resolves.toBeNull();
-    expect(selected.operations).toEqual(['idle_probe']);
-    expect(selected.createSignedHttpRequest).toHaveBeenCalledOnce();
-    expect(selected.createSignedHttpRequest.mock.calls[0]?.[0]).toBe(
+    await expect(selected.store.leaseNext()).resolves.toBeNull();
+    await expect(selected.store.leaseNext()).resolves.toBeNull();
+    expect(selected.operations).toEqual(['lease', 'idle_probe', 'idle_probe']);
+    expect(selected.createSignedHttpRequest).toHaveBeenCalledTimes(3);
+    expect(selected.createSignedHttpRequest.mock.calls[1]?.[0]).toBe(
       '/v3/companion/device/routine-deposits:idle-probe',
     );
+  });
+
+  it('keeps v1 through brief empty gaps between credits and probes after sustained idle', async () => {
+    const selected = fixture(false, true, 'idle');
+    await expect(selected.store.leaseNext()).resolves.toMatchObject({ jobId: fullLease.jobId });
+    selected.setLeaseAvailable(false);
+    // Eight empty polls at the default 500 ms interval model roughly four
+    // seconds between jobs, close to an evenly spaced 20k-per-day stream.
+    for (let index = 0; index < 8; index += 1) {
+      await expect(selected.store.leaseNext()).resolves.toBeNull();
+    }
+    selected.setLeaseAvailable(true);
+    await expect(selected.store.leaseNext()).resolves.toMatchObject({ jobId: fullLease.jobId });
+    expect(selected.operations).toEqual(Array(10).fill('lease'));
+    selected.setLeaseAvailable(false);
+    for (let index = 0; index < 10; index += 1) {
+      await expect(selected.store.leaseNext()).resolves.toBeNull();
+    }
+    expect(selected.operations).toEqual(Array(20).fill('lease'));
+    await expect(selected.store.leaseNext()).resolves.toBeNull();
+    expect(selected.operations.at(-1)).toBe('idle_probe');
+    selected.setProbeMode('work_possible');
+    selected.setLeaseAvailable(true);
+    await expect(selected.store.leaseNext()).resolves.toMatchObject({ jobId: fullLease.jobId });
+    await expect(selected.store.leaseNext()).resolves.toMatchObject({ jobId: fullLease.jobId });
+    expect(selected.operations.slice(-3)).toEqual(['idle_probe', 'lease', 'lease']);
+  });
+
+  it('does not arm idle probing after an unverified v1 result', async () => {
+    const selected = fixture(true, false, 'idle');
+    await expect(selected.store.leaseNext()).rejects.toBeInstanceOf(
+      RoutineDepositHttpStoreUnavailableError,
+    );
+    await expect(selected.store.leaseNext()).rejects.toBeInstanceOf(
+      RoutineDepositHttpStoreUnavailableError,
+    );
+    expect(selected.operations).toEqual(['lease', 'lease']);
+  });
+
+  it('does not accept a delayed idle hint after a concurrent v1 lease found work', async () => {
+    const selected = fixture(false, false, 'idle');
+    await expect(selected.store.leaseNext()).resolves.toBeNull();
+    const server = selected.fetchImplementation.getMockImplementation();
+    if (!server) throw new Error('The synthetic server is unavailable.');
+    let releaseFirstProbe: (() => void) | undefined;
+    const firstProbeHeld = new Promise<void>((resolve) => {
+      releaseFirstProbe = resolve;
+    });
+    let firstProbeStarted: (() => void) | undefined;
+    const firstProbeEntered = new Promise<void>((resolve) => {
+      firstProbeStarted = resolve;
+    });
+    selected.fetchImplementation.mockImplementationOnce(async (...args) => {
+      const response = await server(...args);
+      firstProbeStarted?.();
+      await firstProbeHeld;
+      return response;
+    });
+    const delayedIdle = selected.store.leaseNext();
+    await firstProbeEntered;
+    selected.setProbeMode('work_possible');
+    selected.setLeaseAvailable(true);
+    await expect(selected.store.leaseNext()).resolves.toMatchObject({ jobId: fullLease.jobId });
+    releaseFirstProbe?.();
+    await expect(delayedIdle).resolves.toMatchObject({ jobId: fullLease.jobId });
+    expect(selected.operations).toEqual(['lease', 'idle_probe', 'idle_probe', 'lease', 'lease']);
   });
 
   it.each(['work_possible', 'lost', 'invalid', 'revoked', 'stale'] as const)(
     'falls back to a fresh signed v1 lease after %s',
     async (mode) => {
       const selected = fixture(false, true, mode);
+      selected.setLeaseAvailable(false);
+      await expect(selected.store.leaseNext()).resolves.toBeNull();
+      selected.setLeaseAvailable(true);
       await expect(selected.store.leaseNext()).resolves.toMatchObject({ jobId: fullLease.jobId });
-      expect(selected.operations).toEqual(['idle_probe', 'lease']);
-      expect(selected.createSignedHttpRequest).toHaveBeenCalledTimes(2);
-      const first = JSON.parse(String(selected.fetchImplementation.mock.calls[0]?.[1]?.body)) as {
+      expect(selected.operations).toEqual(['lease', 'idle_probe', 'lease']);
+      expect(selected.createSignedHttpRequest).toHaveBeenCalledTimes(3);
+      const first = JSON.parse(String(selected.fetchImplementation.mock.calls[1]?.[1]?.body)) as {
         probe: { requestId: string };
       };
-      const second = JSON.parse(String(selected.fetchImplementation.mock.calls[1]?.[1]?.body)) as {
+      const second = JSON.parse(String(selected.fetchImplementation.mock.calls[2]?.[1]?.body)) as {
         command: { requestId: string };
       };
       expect(first.probe.requestId).toMatch(/^bk2_/u);
@@ -254,23 +343,65 @@ describe('routine deposit HTTP store', () => {
     },
   );
 
+  it.each(['work_possible', 'lost'] as const)(
+    'keeps v1 fast after a %s probe falls back to an empty lease',
+    async (mode) => {
+      const selected = fixture(false, false, mode);
+      await expect(selected.store.leaseNext()).resolves.toBeNull();
+      await expect(selected.store.leaseNext()).resolves.toBeNull();
+      expect(selected.operations).toEqual(['lease', 'idle_probe', 'lease']);
+      for (let index = 0; index < 4; index += 1) {
+        await expect(selected.store.leaseNext()).resolves.toBeNull();
+      }
+      selected.setLeaseAvailable(true);
+      await expect(selected.store.leaseNext()).resolves.toMatchObject({ jobId: fullLease.jobId });
+      expect(selected.operations).toEqual([
+        'lease',
+        'idle_probe',
+        'lease',
+        'lease',
+        'lease',
+        'lease',
+        'lease',
+        'lease',
+      ]);
+    },
+  );
+
+  it('resumes bounded idle probing after ten verified empty v1 fallbacks', async () => {
+    const selected = fixture(false, false, 'lost');
+    await expect(selected.store.leaseNext()).resolves.toBeNull();
+    await expect(selected.store.leaseNext()).resolves.toBeNull();
+    for (let index = 0; index < 9; index += 1) {
+      await expect(selected.store.leaseNext()).resolves.toBeNull();
+    }
+    expect(selected.operations.filter((operation) => operation === 'idle_probe')).toHaveLength(1);
+    selected.setProbeMode('idle');
+    await expect(selected.store.leaseNext()).resolves.toBeNull();
+    expect(selected.operations.filter((operation) => operation === 'idle_probe')).toHaveLength(2);
+  });
+
   it('uses independent fresh v1 commands for concurrent work-possible probes', async () => {
-    const selected = fixture(false, true, 'work_possible');
+    const selected = fixture(false, false, 'work_possible');
+    await expect(selected.store.leaseNext()).resolves.toBeNull();
+    selected.setLeaseAvailable(true);
     const leases = await Promise.all([selected.store.leaseNext(), selected.store.leaseNext()]);
     expect(leases).toHaveLength(2);
     expect(selected.operations.filter((operation) => operation === 'idle_probe')).toHaveLength(2);
-    expect(selected.operations.filter((operation) => operation === 'lease')).toHaveLength(2);
+    expect(selected.operations.filter((operation) => operation === 'lease')).toHaveLength(3);
     const leaseIds = selected.fetchImplementation.mock.calls
       .map(
         ([, init]) =>
           JSON.parse(String(init?.body)) as { command?: { requestId: string; operation: string } },
       )
       .flatMap(({ command }) => (command?.operation === 'lease' ? [command.requestId] : []));
-    expect(new Set(leaseIds).size).toBe(2);
+    expect(new Set(leaseIds).size).toBe(3);
   });
 
   it('falls back to v1 if a signed idle reply arrives after the probe deadline', async () => {
-    const selected = fixture(false, true, 'idle');
+    const selected = fixture(false, false, 'idle');
+    await expect(selected.store.leaseNext()).resolves.toBeNull();
+    selected.setLeaseAvailable(true);
     const server = selected.fetchImplementation.getMockImplementation();
     if (!server) throw new Error('The synthetic server is unavailable.');
     selected.fetchImplementation.mockImplementationOnce(async (...args) => {
@@ -284,7 +415,7 @@ describe('routine deposit HTTP store', () => {
       return response;
     });
     await expect(selected.store.leaseNext()).resolves.toMatchObject({ jobId: fullLease.jobId });
-    expect(selected.operations).toEqual(['idle_probe', 'lease']);
+    expect(selected.operations).toEqual(['lease', 'idle_probe', 'lease']);
   }, 8_000);
 
   it('projects the exact binding from a full signed lease for every bound command', async () => {

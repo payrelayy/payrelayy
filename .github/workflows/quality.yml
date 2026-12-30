@@ -86,6 +86,8 @@ jobs:
           bash -n infra/operations/fetanagent-hosted-stage-assets-retirement-v1.sh
           node --test infra/verify-hosted-stage-authority-retirement.mjs
           bash -n infra/operations/fetanagent-hosted-stage-authority-retirement-v1.sh
+          node --test infra/verify-stage-legacy-helper-retirement.mjs
+          bash -n infra/operations/fetanagent-stage-legacy-helper-retirement-v1.sh
           pnpm verify:routine-deposits
           node infra/verify-production-companion-execution-activation-status.mjs
           node infra/verify-production-live-telebirr-receipt-shape-diagnostic-retry.mjs

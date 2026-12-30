@@ -10,12 +10,10 @@ readonly ROOT='/srv/fetanagent/production'
 readonly RELEASE_ROOT="$ROOT/releases"
 readonly CURRENT_LINK="$ROOT/current"
 readonly STATE_ROOT='/var/lib/fetanagent/production'
-readonly STAGING_PROJECT='fetanagent-staging-beta'
 readonly LEGACY_TELEBIRR_PROJECT='fetanagent-telebirr-device-pilot'
 readonly TELEBIRR_INGRESS_NETWORK='fetanagent-telebirr-device-ingress'
 readonly TELEBIRR_PUBLIC_ORIGIN='https://device.fetanagent.com'
 readonly HELPER_PATH='/usr/local/sbin/fetanagent-production-deploy-helper-v2'
-readonly STAGING_BOT_TOKEN='/srv/fetanagent/secrets/staging/bot-token'
 readonly COMPANION_EXECUTION_V2_MARKER="$STATE_ROOT/companion-execution-v2.release"
 readonly COMPANION_EXECUTION_V2_KEY='/etc/fetanagent/companion-execution-secrets/production-execution-signer.pkcs8.der'
 readonly COMPANION_EXECUTION_V2_KEY_SHA256='c7028976e436f39a10634631a9e0e610b2b054d78cc7c89f115d6260371d21e2'
@@ -387,36 +385,25 @@ start_if_stopped() {
   if [[ -n "$id" ]] && ! container_running "$id"; then docker container start "$id" >/dev/null; fi
 }
 
-disable_staging_bot_token() {
-  local id root temporary
-  root="${STAGING_BOT_TOKEN%/*}"
-  id="$(container_for "$STAGING_PROJECT" bot)"
-  ! container_running "$id" || die 'the staging Telegram bot must be stopped before disabling its token'
-  if [[ ! -e "$root" && ! -L "$root" ]]; then
-    [[ ! -e "$STAGING_BOT_TOKEN" && ! -L "$STAGING_BOT_TOKEN" ]] ||
-      die 'the staging Telegram token exists outside its expected root'
-    return
-  fi
-  [[ ! -L "$root" && -d "$root" && "$(realpath -- "$root")" == "$root" &&
-    "$(stat --format='%u:%g:%a' "$root")" == '0:0:755' ]] ||
-    die 'the staging secret root is unsafe'
-  if [[ -e "$STAGING_BOT_TOKEN" || -L "$STAGING_BOT_TOKEN" ]]; then
-    [[ ! -L "$STAGING_BOT_TOKEN" && -f "$STAGING_BOT_TOKEN" &&
-      "$(realpath -- "$STAGING_BOT_TOKEN")" == "$STAGING_BOT_TOKEN" &&
-      "$(stat --format='%u:%g:%a:%h' "$STAGING_BOT_TOKEN")" == '10001:10001:400:1' ]] ||
-      die 'the staging Telegram token file is unsafe'
-  fi
-  temporary="$(mktemp "$root/.bot-token-disabled.XXXXXX")" ||
-    die 'the disabled staging Telegram token temporary file could not be created'
-  printf '%s\n' 'telegram-disabled-until-separate-smoke' >"$temporary"
-  install -o 10001 -g 10001 -m 0400 "$temporary" "$STAGING_BOT_TOKEN"
-  rm -f -- "$temporary"
-  sync -f "$STAGING_BOT_TOKEN"
-  [[ ! -L "$STAGING_BOT_TOKEN" &&
-    "$(stat --format='%u:%g:%a:%h' "$STAGING_BOT_TOKEN")" == '10001:10001:400:1' ]] ||
-    die 'the disabled staging Telegram token metadata is unsafe'
-  grep -Fxq 'telegram-disabled-until-separate-smoke' "$STAGING_BOT_TOKEN" ||
-    die 'the staging Telegram token was not disabled exactly'
+require_no_other_telegram_bot() {
+  [[ $# -eq 1 ]] || die 'a Telegram bot singleton mode is required'
+  local mode="$1" ids id project count=0
+  case "$mode" in at-most-one|exactly-one|none) ;; *) die 'invalid Telegram bot singleton mode' ;; esac
+  ids="$(docker container ls --filter 'label=com.docker.compose.service=bot' --format '{{.ID}}')" ||
+    die 'the Telegram bot inventory is unavailable'
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    project="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$id")" ||
+      die 'a Telegram bot container cannot be inspected'
+    [[ "$project" == "$PROJECT_NAME" ]] ||
+      die 'another Telegram bot is running; stop it before starting production polling'
+    count=$((count + 1))
+    [[ "$count" -le 1 ]] || die 'multiple production Telegram bots are running'
+  done <<<"$ids"
+  case "$mode" in
+    exactly-one) [[ "$count" -eq 1 ]] || die 'the production Telegram bot is not running' ;;
+    none) [[ "$count" -eq 0 ]] || die 'a Telegram bot remains running after production was stopped' ;;
+  esac
 }
 
 verify_images() {
@@ -801,18 +788,18 @@ rollback_transition() {
   local sha="$1" release="$2" previous=''
   validate_rollback_transition "$sha" "$release"
   previous="$ROLLBACK_PREVIOUS"
+  require_no_other_telegram_bot at-most-one
   compose_release "$release" down --remove-orphans --timeout 30 >/dev/null 2>&1 || true
+  require_no_other_telegram_bot none
   restore_routine_marker_for_rollback "$sha" "$previous"
-  stop_if_running "$(container_for "$STAGING_PROJECT" bot)"
   if [[ -n "$previous" ]]; then
     compose_release "$previous" up --detach --no-build --wait --wait-timeout 120
+    require_no_other_telegram_bot exactly-one
     ln -sfn -- "$previous" "$CURRENT_LINK.next"
     mv -Tf -- "$CURRENT_LINK.next" "$CURRENT_LINK"
-    disable_staging_bot_token
   else
-    start_if_stopped "$(container_for "$STAGING_PROJECT" bot)"
-    start_if_stopped "$(container_for "$STAGING_PROJECT" gateway)"
     rm -f -- "$CURRENT_LINK"
+    printf '%s\n' 'No production predecessor exists; the failed release remains stopped for explicit recovery.' >&2
   fi
   restore_legacy_telebirr_bridge "$sha"
 }
@@ -1154,6 +1141,7 @@ case "${1:-}" in
     tag="$(<"$release/.image-tag")"
     verify_release_files "$release"
     verify_images "$sha" "$tag" "$release"
+    require_no_other_telegram_bot at-most-one
     printf '%s\n' "$previous" >"$previous_file"
     trap 'rollback_transition "$sha" "$release"' ERR
     if [[ "$carry_routine_marker" == true ]]; then
@@ -1174,17 +1162,15 @@ case "${1:-}" in
       start_release_services_with_session_handoff_retry "$release" routine-paid-settlement
     fi
     verify_api_financial_mode_for_release "$release"
-    stop_if_running "$(container_for "$STAGING_PROJECT" bot)"
-    if [[ -z "$previous" ]]; then
-      stop_if_running "$(container_for "$STAGING_PROJECT" gateway)"
-    fi
     quiesce_legacy_telebirr_bridge "$sha"
     compose_release "$release" up --detach --no-build --wait --wait-timeout 120 \
       telebirr-device-bridge
     if grep -Fq '  production-companion-device-bridge:' "$release/compose.production.yaml"; then
       start_release_services_with_session_handoff_retry "$release" production-companion-device-bridge
     fi
+    require_no_other_telegram_bot at-most-one
     compose_release "$release" up --detach --no-build --wait --wait-timeout 120 bot gateway
+    require_no_other_telegram_bot exactly-one
     owner_body="$(curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 15 https://owner.fetanagent.com/owner)"
     if ! grep -Fq 'Private production control' <<<"$owner_body"; then
       rollback_transition "$sha" "$release"
@@ -1242,6 +1228,7 @@ case "${1:-}" in
     verify_api_financial_mode_for_release "$release"
     id="$(container_for "$PROJECT_NAME" bot)"
     container_running "$id" || die 'the Telegram bot is not running'
+    require_no_other_telegram_bot exactly-one
     [[ "$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$id")" == "$sha" ]] ||
       die 'the Telegram bot revision is wrong'
     if grep -Fq 'apps/bot/dist/telegram-polling-healthcheck.js' "$release/compose.production.yaml"; then
@@ -1277,16 +1264,11 @@ case "${1:-}" in
       routine_deposits_enabled_for_release "$release" ||
         die 'the signed routine transport was not retained'
     fi
-    for service in owner-control customer-web api beta-admission; do
-      stop_if_running "$(container_for "$STAGING_PROJECT" "$service")"
-    done
     id="$(container_for "$PROJECT_NAME" beta-admission)"
     if [[ -n "$id" ]] && ! grep -Fq '  beta-admission:' "$release/compose.production.yaml"; then
       stop_if_running "$id"
       docker container rm -- "$id" >/dev/null
     fi
-    stop_if_running "$(container_for "$STAGING_PROJECT" bot)"
-    disable_staging_bot_token
     for service in telebirr-device-bridge telebirr-device-state-broker telebirr-assignment-broker; do
       stop_if_running "$(container_for "$LEGACY_TELEBIRR_PROJECT" "$service")"
     done

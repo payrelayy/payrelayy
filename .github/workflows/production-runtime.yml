@@ -1527,7 +1527,8 @@ jobs:
           rm -f -- "$assignment_verifier"
           trap - EXIT
 
-      - name: Require a healthy compatible v1 bridge before broker v2 grant
+      - name: Require a healthy compatible routine bridge before broker v2 grant
+        id: broker_idle_preflight
         if: inputs.mode == 'deploy-inert' && inputs.confirm_routine_idle_probe_v2 == 'enabled'
         shell: bash
         env:
@@ -1542,10 +1543,24 @@ jobs:
           # function grant while continuing to enforce the four v1 functions.
           [[ "$(git rev-parse "$PREDECESSOR_SHA:apps/companion-device-bridge/src/routine-postgres-runtime.ts")" == \
             '549264ec6d3722e3bba75eebe6e16c24696b1e46' ]]
-          # The exact compatible predecessor has the old public allowlist. Its
-          # dormant app handler exists, but the gateway must still return 404.
-          [[ "$(git rev-parse "$PREDECESSOR_SHA:infra/gateway/Caddyfile")" == \
-            'de38d1000332aac20f92126e719a24fa388d6564' ]]
+          # First activation has a v1-only gateway. Later deployments may
+          # inherit the exact already-active gateway; do not accept a new or
+          # unreviewed predecessor route from a source SHA alone.
+          gateway_blob="$(git rev-parse "$PREDECESSOR_SHA:infra/gateway/Caddyfile")"
+          case "$gateway_blob" in
+            de38d1000332aac20f92126e719a24fa388d6564)
+              predecessor_route=blocked
+              expected_status=404
+              ;;
+            f8562855e73ea381470736214a449616ffe5a264)
+              predecessor_route=active
+              expected_status=400
+              ;;
+            *)
+              echo '::error::The predecessor gateway is not an exact reviewed routine bridge route.'
+              exit 1
+              ;;
+          esac
           ssh_opts=(-F /dev/null -i "$SECRET_DIR/deploy-key" -o BatchMode=yes \
             -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$SECRET_DIR/known-hosts")
@@ -1559,10 +1574,11 @@ jobs:
             --header 'Content-Type: application/vnd.fetanagent.companion-device-bridge+json' \
             --header 'Accept: application/vnd.fetanagent.companion-device-bridge+json' \
             --data '{}' https://device.fetanagent.com/v3/companion/device/routine-deposits:idle-probe)"
-          [[ "$status" == '404' ]] || {
-            echo '::error::The exact compatible predecessor must keep broker v2 blocked at its gateway before grant.'
+          [[ "$status" == "$expected_status" ]] || {
+            echo '::error::The predecessor routine bridge route does not match its exact reviewed gateway.'
             exit 1
           }
+          echo "predecessor_route=$predecessor_route" >>"$GITHUB_OUTPUT"
 
       - name: Grant the exact prepared broker idle probe only for explicit opt-in
         id: broker_idle_grant
@@ -1580,11 +1596,20 @@ jobs:
           PGAPPNAME: fetanagent_routine_broker_idle_optin
           PGSERVICEFILE: /dev/null
           PGPASSFILE: /dev/null
+          PREDECESSOR_ROUTE: ${{ steps.broker_idle_preflight.outputs.predecessor_route }}
         run: |
           set -euo pipefail
           previous="$(psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
             --file=infra/sql/production-routine-broker-idle-probe-v2-grant-state.sql)"
-          [[ "$previous" == 'ungranted' || "$previous" == 'granted' ]]
+          # An active predecessor already used this grant. Only the blocked
+          # first-activation route may add it, so rollback can revoke safely.
+          case "$PREDECESSOR_ROUTE:$previous" in
+            blocked:ungranted|blocked:granted|active:granted) ;;
+            *)
+              echo '::error::An active predecessor must retain its existing broker idle probe grant.'
+              exit 1
+              ;;
+          esac
           echo "previous_grant=$previous" >>"$GITHUB_OUTPUT"
           if [[ "$previous" == 'ungranted' ]]; then
             psql -X --set=ON_ERROR_STOP=1 \

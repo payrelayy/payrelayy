@@ -841,23 +841,44 @@ assert.match(workflow, /fetch-depth: 0/u);
 assert.match(workflow, /git merge-base --is-ancestor "\$PREDECESSOR_SHA" "\$GITHUB_SHA"/u);
 assert.match(workflow, /549264ec6d3722e3bba75eebe6e16c24696b1e46/u);
 assert.match(workflow, /de38d1000332aac20f92126e719a24fa388d6564/u);
-assert.match(
-  workflow,
-  /exact compatible predecessor must keep broker v2 blocked at its gateway before grant/u,
-);
+assert.match(workflow, /f8562855e73ea381470736214a449616ffe5a264/u);
 const brokerGrantPreflight = workflow
-  .split('      - name: Require a healthy compatible v1 bridge before broker v2 grant')[1]
+  .split('      - name: Require a healthy compatible routine bridge before broker v2 grant')[1]
   ?.split('      - name: Grant the exact prepared broker idle probe only for explicit opt-in')[0];
 assert.ok(brokerGrantPreflight);
 assert.match(brokerGrantPreflight, /PREDECESSOR_SHA:infra\/gateway\/Caddyfile/u);
-assert.match(brokerGrantPreflight, /"\$status" == '404'/u);
+assert.match(
+  brokerGrantPreflight,
+  /de38d1000332aac20f92126e719a24fa388d6564\)[\s\S]*?predecessor_route=blocked[\s\S]*?expected_status=404/u,
+);
+assert.match(
+  brokerGrantPreflight,
+  /f8562855e73ea381470736214a449616ffe5a264\)[\s\S]*?predecessor_route=active[\s\S]*?expected_status=400/u,
+);
+assert.match(brokerGrantPreflight, /\*\)[\s\S]*?exit 1/u);
+assert.match(brokerGrantPreflight, /"\$status" == "\$expected_status"/u);
+assert.match(brokerGrantPreflight, /predecessor_route=\$predecessor_route" >>"\$GITHUB_OUTPUT"/u);
 assert.ok(
   brokerGrantPreflight.indexOf('PREDECESSOR_SHA:infra/gateway/Caddyfile') <
-    brokerGrantPreflight.indexOf('[[ "$status" == \'404\' ]]'),
-  'the exact old gateway must be pinned before accepting the public 404 predecessor result',
+    brokerGrantPreflight.indexOf('[[ "$status" == "$expected_status" ]]'),
+  'the exact reviewed gateway must be pinned before accepting its public predecessor result',
+);
+const brokerGrantStep = workflow
+  .split('      - name: Grant the exact prepared broker idle probe only for explicit opt-in')[1]
+  ?.split('      - name: Transfer and install the sealed release')[0];
+assert.ok(brokerGrantStep);
+assert.match(
+  brokerGrantStep,
+  /PREDECESSOR_ROUTE: \$\{\{ steps\.broker_idle_preflight\.outputs\.predecessor_route \}\}/u,
+);
+assert.match(brokerGrantStep, /blocked:ungranted\|blocked:granted\|active:granted/u);
+assert.ok(
+  brokerGrantStep.indexOf('case "$PREDECESSOR_ROUTE:$previous"') <
+    brokerGrantStep.indexOf('echo "previous_grant=$previous"'),
+  'an active predecessor without its old grant must stop before a new grant can be recorded',
 );
 assert.ok(
-  workflow.indexOf('Require a healthy compatible v1 bridge before broker v2 grant') <
+  workflow.indexOf('Require a healthy compatible routine bridge before broker v2 grant') <
     workflow.indexOf('Grant the exact prepared broker idle probe only for explicit opt-in'),
 );
 assert.ok(

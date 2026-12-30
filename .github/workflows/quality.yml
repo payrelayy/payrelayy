@@ -82,6 +82,8 @@ jobs:
           pnpm test:infra
           node infra/verify-cbe-bank-production-release.mjs
           node infra/verify-receipt-runtime-retirement.mjs
+          node --test infra/verify-hosted-stage-assets-retirement.mjs
+          bash -n infra/operations/fetanagent-hosted-stage-assets-retirement-v1.sh
           pnpm verify:routine-deposits
           node infra/verify-production-companion-execution-activation-status.mjs
           node infra/verify-production-live-telebirr-receipt-shape-diagnostic-retry.mjs

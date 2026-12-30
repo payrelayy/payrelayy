@@ -30,6 +30,7 @@ import {
 import { registerRoutineModalConfirmationSqlTests } from './routine-modal-confirmation.suite.js';
 import { registerRoutineTelebirrUntrustedProofSqlTests } from './routine-telebirr-untrusted-proof.suite.js';
 import { registerRoutineTelebirrProofRetentionSqlTests } from './routine-telebirr-proof-retention.suite.js';
+import { registerCronRunHistoryRetentionSqlTests } from './cron-run-history-retention.suite.js';
 import { registerCompactReplayKeyMirrorsSqlTests } from './compact-replay-key-mirrors.suite.js';
 import { registerCompactReplayFingerprintsSqlTests } from './compact-replay-fingerprints.suite.js';
 import { registerReplayPayloadRetentionProofSqlTests } from './replay-payload-retention-proof.suite.js';
@@ -951,6 +952,7 @@ describe('disposable SQL migration baseline', () => {
         name !== atomicReplayPayloadRetentionMigrationName &&
         name !== replayRetentionCapacityCheckpointMigrationName &&
         name !== retiredFullReplayKeyMirrorsMigrationName &&
+        name !== '20261230130000_bound_cron_run_history.sql' &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11733,7 +11735,8 @@ describe('production deposit policy cutovers', () => {
         name !== compactReplayFingerprintsMigrationName &&
         name !== atomicReplayPayloadRetentionMigrationName &&
         name !== replayRetentionCapacityCheckpointMigrationName &&
-        name !== retiredFullReplayKeyMirrorsMigrationName,
+        name !== retiredFullReplayKeyMirrorsMigrationName &&
+        name !== '20261230130000_bound_cron_run_history.sql',
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',
@@ -12395,5 +12398,9 @@ describe('production deposit policy cutovers', () => {
     () => postCutoverOwnerAdminId,
     () => join(environment.migrationsDirectory, '..', '..'),
     () => createSqlIntegrationClient(environment, environment.postCutoverHost),
+  );
+  registerCronRunHistoryRetentionSqlTests(
+    () => postCutoverClient,
+    () => environment.migrationsDirectory,
   );
 });

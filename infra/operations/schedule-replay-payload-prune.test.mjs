@@ -4,10 +4,12 @@ import { test } from 'node:test';
 import {
   dispatchScheduledPrune,
   planScheduledPrune,
+  requireHealthyRecentPrunes,
   SCHEDULE_SOURCES,
 } from './schedule-replay-payload-prune.mjs';
 
 const SHA = 'a'.repeat(40);
+const NOW = Date.parse('2026-12-30T12:00:00Z');
 const POLICY = {
   enabled: true,
   maximum_batches: { broker: 1, player_validation: 1 },
@@ -22,6 +24,48 @@ const CONTEXT = {
 
 function planFor(cron = '7,27,47 * * * *') {
   return planScheduledPrune({ policy: POLICY, ...CONTEXT, cron });
+}
+
+function completedRun({
+  id,
+  source,
+  mode = 'prune',
+  conclusion = 'success',
+  updatedAt = '2026-12-30T11:45:00Z',
+  title,
+}) {
+  return {
+    id,
+    repository: { full_name: CONTEXT.repository },
+    head_branch: 'main',
+    path: '.github/workflows/production-replay-payload-prune.yml',
+    event: 'workflow_dispatch',
+    head_sha: SHA,
+    status: 'completed',
+    conclusion,
+    display_title: title ?? `Replay ${mode} ${source} (1 batches)`,
+    created_at: '2026-12-30T08:00:00Z',
+    updated_at: updatedAt,
+  };
+}
+
+function healthyRuns() {
+  return [
+    completedRun({ id: 101, source: 'broker', updatedAt: '2026-12-30T11:40:00Z' }),
+    completedRun({ id: 102, source: 'player_validation' }),
+  ];
+}
+
+function mockRunHistory(runs = healthyRuns()) {
+  return async (url, options) => {
+    if (options.method === 'POST') return { status: 204 };
+    if (String(url).includes('status=completed'))
+      return {
+        status: 200,
+        json: async () => ({ total_count: runs.length, workflow_runs: runs }),
+      };
+    return { status: 200, json: async () => ({ total_count: 0, workflow_runs: [] }) };
+  };
 }
 
 test('both independent opt-ins are required before any dispatch can be planned', () => {
@@ -102,15 +146,14 @@ test('clean active-run checks dispatch one exact manual prune request', async ()
   const result = await dispatchScheduledPrune({
     plan: planFor('17,37,57 * * * *'),
     token: 'test-token',
+    nowMs: NOW,
     fetchImpl: async (url, options) => {
       requests.push({ url: String(url), options });
-      return options.method === 'POST'
-        ? { status: 204 }
-        : { status: 200, json: async () => ({ total_count: 0, workflow_runs: [] }) };
+      return mockRunHistory()(url, options);
     },
   });
   assert.equal(result, 'dispatched');
-  assert.equal(requests.filter((request) => request.options.method === 'GET').length, 5);
+  assert.equal(requests.filter((request) => request.options.method === 'GET').length, 6);
   const posts = requests.filter((request) => request.options.method === 'POST');
   assert.equal(posts.length, 1);
   assert.ok(posts[0].url.endsWith('/production-replay-payload-prune.yml/dispatches'));
@@ -155,16 +198,183 @@ test('a modified dispatch target or rejected POST cannot be treated as success',
     dispatchScheduledPrune({
       plan: planFor(),
       token: 'test-token',
+      nowMs: NOW,
       fetchImpl: async (_url, options) => {
         if (options.method === 'POST') {
           posts += 1;
           return { status: 403 };
         }
-        return { status: 200, json: async () => ({ total_count: 0, workflow_runs: [] }) };
+        return mockRunHistory()(_url, options);
       },
     }),
   );
   assert.equal(posts, 1);
+});
+
+test('a failed or cancelled prune cannot be cleared by a later read-only preflight', async () => {
+  for (const conclusion of ['failure', 'cancelled', 'timed_out']) {
+    const runs = [
+      ...healthyRuns(),
+      completedRun({
+        id: 103,
+        source: 'broker',
+        conclusion,
+        updatedAt: '2026-12-30T11:50:00Z',
+      }),
+      completedRun({
+        id: 104,
+        source: 'broker',
+        mode: 'preflight_only',
+        updatedAt: '2026-12-30T11:55:00Z',
+      }),
+    ];
+    const methods = [];
+    await assert.rejects(
+      dispatchScheduledPrune({
+        plan: planFor(),
+        token: 'test-token',
+        nowMs: NOW,
+        fetchImpl: async (url, options) => {
+          methods.push(options.method);
+          return mockRunHistory(runs)(url, options);
+        },
+      }),
+      /latest broker prune did not succeed/u,
+    );
+    assert.ok(methods.every((method) => method === 'GET'));
+  }
+});
+
+test('any failed workflow after the older source success keeps the circuit open', () => {
+  const runs = [
+    ...healthyRuns(),
+    completedRun({
+      id: 103,
+      source: 'broker',
+      mode: 'preflight_only',
+      conclusion: 'failure',
+      updatedAt: '2026-12-30T11:50:00Z',
+    }),
+    completedRun({
+      id: 104,
+      source: 'broker',
+      mode: 'preflight_only',
+      updatedAt: '2026-12-30T11:55:00Z',
+    }),
+  ];
+  assert.throws(() => requireHealthyRecentPrunes(runs, { nowMs: NOW }), /later prune workflow/u);
+  runs.push(completedRun({ id: 105, source: 'broker', updatedAt: '2026-12-30T11:57:00Z' }));
+  assert.throws(() => requireHealthyRecentPrunes(runs, { nowMs: NOW }), /later prune workflow/u);
+  runs.push(
+    completedRun({ id: 106, source: 'player_validation', updatedAt: '2026-12-30T11:58:00Z' }),
+  );
+  assert.doesNotThrow(() => requireHealthyRecentPrunes(runs, { nowMs: NOW }));
+});
+
+test('both sources need a fresh typed successful prune; legacy titles and stale runs do not seed dispatch', () => {
+  assert.throws(
+    () => requireHealthyRecentPrunes([healthyRuns()[0]], { nowMs: NOW }),
+    /player_validation/u,
+  );
+  assert.throws(
+    () =>
+      requireHealthyRecentPrunes(
+        [
+          completedRun({ id: 101, title: 'Production replay-payload prune pilot' }),
+          healthyRuns()[1],
+        ],
+        { nowMs: NOW },
+      ),
+    /broker/u,
+  );
+  assert.throws(
+    () =>
+      requireHealthyRecentPrunes(
+        [
+          completedRun({ id: 101, source: 'broker', updatedAt: '2026-12-30T09:00:00Z' }),
+          healthyRuns()[1],
+        ],
+        { nowMs: NOW },
+      ),
+    /stale/u,
+  );
+});
+
+test('a new reviewed main SHA needs fresh successful source seeds', () => {
+  assert.doesNotThrow(() =>
+    requireHealthyRecentPrunes(healthyRuns(), { nowMs: NOW, expectedSha: SHA }),
+  );
+  assert.throws(
+    () =>
+      requireHealthyRecentPrunes(healthyRuns(), {
+        nowMs: NOW,
+        expectedSha: 'b'.repeat(40),
+      }),
+    /another main SHA/u,
+  );
+});
+
+test('the dispatcher denies a new main SHA before POST', async () => {
+  const plan = planFor();
+  plan.inputs.confirm_main_commit_sha = 'b'.repeat(40);
+  const methods = [];
+  await assert.rejects(
+    dispatchScheduledPrune({
+      plan,
+      token: 'test-token',
+      nowMs: NOW,
+      fetchImpl: async (url, options) => {
+        methods.push(options.method);
+        return mockRunHistory()(url, options);
+      },
+    }),
+    /another main SHA/u,
+  );
+  assert.ok(methods.every((method) => method === 'GET'));
+});
+
+test('malformed or incomplete completed-run history fails closed', async () => {
+  for (const runs of [
+    [{ ...healthyRuns()[0], repository: { full_name: 'other/repository' } }, healthyRuns()[1]],
+    [{ ...healthyRuns()[0], status: 'in_progress' }, healthyRuns()[1]],
+    [{ ...healthyRuns()[0], conclusion: null }, healthyRuns()[1]],
+    [healthyRuns()[0], { ...healthyRuns()[1], id: healthyRuns()[0].id }],
+  ]) {
+    assert.throws(() => requireHealthyRecentPrunes(runs, { nowMs: NOW }));
+  }
+  const crowdedWindow = [
+    ...healthyRuns(),
+    ...Array.from({ length: 98 }, (_, index) =>
+      completedRun({
+        id: 200 + index,
+        source: 'broker',
+        mode: 'preflight_only',
+        updatedAt: '2026-12-30T11:50:00Z',
+      }),
+    ),
+  ];
+  assert.doesNotThrow(() => requireHealthyRecentPrunes(crowdedWindow, { nowMs: NOW }));
+  const methods = [];
+  for (const badResponse of [
+    { status: 200, json: async () => ({ total_count: 2, workflow_runs: [] }) },
+    // A 101st, older-created row omitted by the first page could have failed only now.
+    { status: 200, json: async () => ({ total_count: 101, workflow_runs: crowdedWindow }) },
+    { status: 403 },
+  ]) {
+    await assert.rejects(
+      dispatchScheduledPrune({
+        plan: planFor(),
+        token: 'test-token',
+        nowMs: NOW,
+        fetchImpl: async (url, options) => {
+          methods.push(options.method);
+          if (String(url).includes('status=completed')) return badResponse;
+          return mockRunHistory()(url, options);
+        },
+      }),
+    );
+  }
+  assert.ok(methods.every((method) => method === 'GET'));
 });
 
 test('no scheduled workflow exists, policy is off, and manual safety gates remain', async () => {
@@ -192,6 +402,10 @@ test('no scheduled workflow exists, policy is off, and manual safety gates remai
   assert.match(manualWorkflow, /MAX_RUN_WAL_BYTES: '33554432'/u);
   assert.match(manualWorkflow, /MAX_DATABASE_BYTES: '15032385536'/u);
   assert.match(manualWorkflow, /require-production-ci\.mjs/u);
+  assert.match(
+    manualWorkflow,
+    /^run-name: Replay \$\{\{ inputs\.mode \}\} \$\{\{ inputs\.source \}\}/mu,
+  );
   assert.match(indexWorkflow, /MAX_DATABASE_BYTES: '15032385536'/u);
   assert.match(indexWorkflow, /MAX_INDEX_WAL_BYTES: '1073741824'/u);
   assert.match(indexWorkflow, /PREFLIGHT_MIN_FREE_BYTES: '6442450944'/u);

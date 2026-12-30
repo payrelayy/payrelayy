@@ -1,18 +1,26 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Client } from 'pg';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { activeCertificate, digest } from './routine-telebirr-execution-broker.suite.js';
+import {
+  activeCertificate,
+  digest,
+  execute,
+  leaseCommand,
+} from './routine-telebirr-execution-broker.suite.js';
+import { persistentPolicyFixture } from './routine-telebirr-processing-policy.suite.js';
 
 const hex = (value: string): string => value.slice('sha256:'.length);
 
 export function registerCompactReplayKeyMirrorsSqlTests(
   getClient: () => Client,
   getOwnerAdminId: () => string,
+  getOwnerAuthUserId: () => string,
   getMigrationsDirectory: () => string,
+  createBrokerRuntimeClient: (password: string) => Client,
 ): void {
   describe('compact replay-key mirrors', () => {
     beforeAll(async () => {
@@ -24,6 +32,112 @@ export function registerCompactReplayKeyMirrorsSqlTests(
         'insert into sql_integration.applied_migrations(filename) values($1)',
         [migrationName],
       );
+    });
+
+    it('mirrors an idle lease issued by the live broker without creating a credit', async () => {
+      const client = getClient();
+      const policy = await persistentPolicyFixture(client, getOwnerAuthUserId());
+      const certificate = await activeCertificate(client, getOwnerAdminId());
+      const password = randomBytes(32).toString('hex');
+      const before = await client.query<{ claims: string; attempts: string }>(
+        `select (select count(*)::text from app.deposit_payment_claims) as claims,
+          (select count(*)::text from app.deposit_execution_attempts) as attempts`,
+      );
+      await client.query(
+        `select app.activate_routine_telebirr_execution_transport(
+          $1::uuid, $2::uuid, $3::uuid, $4::text)`,
+        [getOwnerAuthUserId(), certificate.certificateId, randomUUID(), password],
+      );
+      const runtime = createBrokerRuntimeClient(password);
+      try {
+        await runtime.connect();
+        const command = leaseCommand(policy.accountId);
+        const first = await execute(runtime, certificate, command);
+        expect(first.result).toBeNull();
+        expect((await execute(runtime, certificate, command, first.identities)).result).toBeNull();
+        const mirrored = await client.query<{ source_count: number; mirror_count: number }>(
+          `select
+            (select count(*)::integer from app.routine_telebirr_broker_requests
+              where request_id = $1::uuid) as source_count,
+            (select count(*)::integer from app.routine_telebirr_broker_replay_keys
+              where request_id = $1::uuid
+                and http_replay_identity = decode($2, 'hex')
+                and http_request_body_digest = decode($3, 'hex')
+                and command_digest = decode($4, 'hex')) as mirror_count`,
+          [
+            command.requestId,
+            hex(first.identities.replayIdentity),
+            hex(first.identities.bodyDigest),
+            hex(first.identities.commandDigest),
+          ],
+        );
+        expect(mirrored.rows).toEqual([{ source_count: 1, mirror_count: 1 }]);
+        expect(
+          (
+            await client.query<{ claims: string; attempts: string }>(
+              `select (select count(*)::text from app.deposit_payment_claims) as claims,
+                (select count(*)::text from app.deposit_execution_attempts) as attempts`,
+            )
+          ).rows,
+        ).toEqual(before.rows);
+      } finally {
+        await runtime.end().catch(() => undefined);
+        await client.query(
+          `select app.disable_routine_telebirr_execution_transport($1::uuid, 'operator_requested')`,
+          [randomUUID()],
+        );
+      }
+    });
+
+    it('mirrors a live Player validation poll without touching payment claims', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const certificate = await activeCertificate(client, getOwnerAdminId());
+        const requestId = randomUUID();
+        const replayIdentity = digest();
+        const bodyDigest = digest();
+        const now = new Date(Math.floor(Date.now() / 1000) * 1000);
+        const before = await client.query<{ claims: string }>(
+          'select count(*)::text as claims from app.deposit_payment_claims',
+        );
+        await client.query(
+          `select * from app.claim_telegram_player_validation_assignment(
+            $1::text, $2::text, $3::text, $4::text, $5::text, $6::text,
+            $7::timestamptz, $8::timestamptz, $9::timestamptz, $10::text)`,
+          [
+            replayIdentity,
+            bodyDigest,
+            requestId,
+            certificate.certificateId,
+            certificate.deviceId,
+            certificate.deviceKeyId,
+            now,
+            new Date(now.getTime() + 60_000),
+            now,
+            certificate.signerKeyId,
+          ],
+        );
+        const mirrored = await client.query<{ source_count: number; mirror_count: number }>(
+          `select
+            (select count(*)::integer from app.telegram_player_validation_http_replays
+              where request_id = $1) as source_count,
+            (select count(*)::integer from app.telegram_player_validation_http_replay_keys
+              where request_id = $1 and replay_identity = decode($2, 'hex')
+                and request_body_digest = decode($3, 'hex')) as mirror_count`,
+          [requestId, hex(replayIdentity), hex(bodyDigest)],
+        );
+        expect(mirrored.rows).toEqual([{ source_count: 1, mirror_count: 1 }]);
+        expect(
+          (
+            await client.query<{ claims: string }>(
+              'select count(*)::text as claims from app.deposit_payment_claims',
+            )
+          ).rows,
+        ).toEqual(before.rows);
+      } finally {
+        await client.query('rollback');
+      }
     });
     it('mirrors new broker requests atomically and keeps older keys reserved', async () => {
       const client = getClient();

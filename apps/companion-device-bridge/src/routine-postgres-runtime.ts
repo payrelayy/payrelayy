@@ -14,6 +14,8 @@ const HISTORY_FUNCTION =
 const MODAL_FUNCTION =
   'app.execute_agent_platform_routine_deposit_modal_confirmation(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,text,text,text,jsonb)';
 const WINDOW_FUNCTION = 'app.routine_telebirr_pending_history_window(uuid,uuid)';
+const IDLE_PROBE_FUNCTION =
+  'app.probe_routine_telebirr_broker_idle_v2(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,text,text,text,jsonb,text)';
 
 export const ROUTINE_DEPOSIT_POSTGRES_PREFLIGHT_SQL = `
   select
@@ -58,6 +60,8 @@ export const ROUTINE_DEPOSIT_POSTGRES_PREFLIGHT_SQL = `
             pg_catalog.to_regprocedure('${MODAL_FUNCTION}'),
             pg_catalog.to_regprocedure('${WINDOW_FUNCTION}')
           )
+          and routine.oid is distinct from
+            pg_catalog.to_regprocedure('${IDLE_PROBE_FUNCTION}')
       ) as command_allowed,
     pg_catalog.has_schema_privilege(current_user, 'app', 'usage')
       and not pg_catalog.has_schema_privilege(current_user, 'app', 'create')
@@ -141,7 +145,26 @@ export const ROUTINE_DEPOSIT_POSTGRES_PREFLIGHT_SQL = `
          and owner_role.rolname = 'postgres'
          and routine.prosecdef
          and routine.proconfig = array['search_path=pg_catalog']::text[]
-    ) as history_window_hardened
+    ) as history_window_hardened,
+    case
+      when pg_catalog.to_regprocedure('${IDLE_PROBE_FUNCTION}') is null then true
+      when not pg_catalog.has_function_privilege(
+        current_user, pg_catalog.to_regprocedure('${IDLE_PROBE_FUNCTION}'), 'execute'
+      ) then true
+      else exists (
+        select 1 from pg_catalog.pg_proc routine
+        join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
+        join pg_catalog.pg_roles owner_role on owner_role.oid = routine.proowner
+        where routine.oid = pg_catalog.to_regprocedure('${IDLE_PROBE_FUNCTION}')
+          and namespace.nspname = 'app'
+          and owner_role.rolname = 'postgres'
+          and routine.prosecdef
+          and routine.prorettype = 'pg_catalog.text'::pg_catalog.regtype
+          and routine.proconfig = array[
+            'search_path=pg_catalog', 'statement_timeout=2s'
+          ]::text[]
+      )
+    end as probe_grant_safe
 `;
 
 interface RoutinePool {
@@ -181,6 +204,7 @@ function passed(row: unknown): boolean {
         'history_window_hardened',
         'modal_command_hardened',
         'no_app_relation_privileges',
+        'probe_grant_safe',
         'schema_usage',
       ]
         .sort()

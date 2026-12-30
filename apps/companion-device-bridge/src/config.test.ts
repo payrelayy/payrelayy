@@ -335,6 +335,7 @@ describe('companion device bridge configuration', () => {
     const dependencies = guardedDependencies(routineFiles());
     const config = loadCompanionDeviceBridgeConfig(routineEnvironment, dependencies);
     if (!config.enabled || !config.routine.enabled) throw new Error('expected routine config');
+    expect(config.routine.idleProbeEnabled).toBe(false);
     expect(config.execution.enabled).toBe(false);
     expect(config.routine.connection).toMatchObject({
       host: 'db.xzztugbgtulptnbpoelr.supabase.co',
@@ -342,6 +343,13 @@ describe('companion device bridge configuration', () => {
       ca,
     });
     expect(config.routine.signer.keyId).toBe('companion-execution-production-v1');
+    const probeConfig = loadCompanionDeviceBridgeConfig(
+      { ...routineEnvironment, INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'true' },
+      guardedDependencies(routineFiles()),
+    );
+    if (!probeConfig.enabled || !probeConfig.routine.enabled)
+      throw new Error('expected routine config');
+    expect(probeConfig.routine.idleProbeEnabled).toBe(true);
     const transcript = Buffer.from('routine-deposit-trust-root-check', 'utf8');
     const signature = await config.routine.signer.signP1363(transcript);
     expect(

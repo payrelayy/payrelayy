@@ -89,6 +89,16 @@ describe('dormant signed routine idle probe', () => {
         signed,
         signed.signerKeyId,
         publicKeySpki,
+        probe,
+        issuedAt,
+        new Date('2026-12-30T11:30:11.123Z'),
+      ),
+    ).toBeUndefined();
+    expect(
+      verifySignedRoutineDepositIdleProbeResponse(
+        signed,
+        signed.signerKeyId,
+        publicKeySpki,
         { ...probe, workerInstanceId: randomUUID() },
         issuedAt,
         new Date(issuedAt),

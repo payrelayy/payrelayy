@@ -18,65 +18,143 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
   getOwnerAuthUserId: () => string,
   getOwnerAdminId: () => string,
   getMigrationsDirectory: () => string,
-  createRuntimeClient: (password: string) => Client,
 ): void {
   describe('inert routine broker idle probe review draft', () => {
-    it('makes no ledger writes, preserves queued work, and has no production grant', async () => {
+    it('skips genuine idle and observes newly queued work without persistent fixture state', async () => {
       const client = getClient();
-      const sql = await readFile(
-        join(
-          getMigrationsDirectory(),
-          '..',
-          '..',
-          'infra',
-          'sql',
-          'draft-routine-broker-idle-probe-v2.sql',
-        ),
-        'utf8',
-      );
-      await client.query(sql);
-      const grant = await client.query<{ allowed: boolean }>(
-        `select has_function_privilege(
-          'fetanagent_routine_deposit_broker_runtime', $1::text, 'execute'
-        ) as allowed`,
+      const absent = await client.query<{ absent: boolean }>(
+        'select pg_catalog.to_regprocedure($1::text) is null as absent',
         [signature],
       );
-      expect(grant.rows).toEqual([{ allowed: false }]);
-
-      const originalModes = await client.query<{ feature_key: string; mode: string }>(
-        `select feature_key, mode::text from app.feature_switches
-          where feature_key in ('payment_verification','deposit_execution',
-            'private_live_deposit_pilot') order by feature_key`,
-      );
-      const password = randomBytes(32).toString('hex');
-      const runtime = createRuntimeClient(password);
-      let activated = false;
-      let granted = false;
+      expect(absent.rows).toEqual([{ absent: true }]);
+      await client.query('begin');
       try {
-        await client.query(
-          `update app.feature_switches set mode = case
-            when feature_key in ('payment_verification','deposit_execution')
-              then 'live'::app.feature_mode
-            else 'disabled'::app.feature_mode end
-           where feature_key in ('payment_verification','deposit_execution',
-             'private_live_deposit_pilot')`,
+        const source = await readFile(
+          join(
+            getMigrationsDirectory(),
+            '..',
+            '..',
+            'infra',
+            'sql',
+            'draft-routine-broker-idle-probe-v2.sql',
+          ),
+          'utf8',
         );
+        // Strip the review draft's transaction wrapper so the entire fixture
+        // remains rollback-only in the disposable post-cutover database.
+        const sql = source.replace(/^begin;\s*$/mu, '').replace(/^commit;\s*$/mu, '');
+        expect(sql).not.toBe(source);
+        await client.query(`update app.feature_switches set mode = case
+          when feature_key in ('payment_verification','deposit_execution')
+            then 'live'::app.feature_mode
+          else 'disabled'::app.feature_mode end
+          where feature_key in ('payment_verification','deposit_execution',
+            'private_live_deposit_pilot')`);
         const policy = await persistentPolicyFixture(client, getOwnerAuthUserId());
         const certificate = await activeCertificate(client, getOwnerAdminId());
         await client.query(
           `select app.activate_routine_telebirr_execution_transport(
             $1::uuid,$2::uuid,$3::uuid,$4::text)`,
-          [getOwnerAuthUserId(), certificate.certificateId, randomUUID(), password],
+          [
+            getOwnerAuthUserId(),
+            certificate.certificateId,
+            randomUUID(),
+            randomBytes(32).toString('hex'),
+          ],
         );
-        activated = true;
+        const bridgeSource = await readFile(
+          join(
+            getMigrationsDirectory(),
+            '..',
+            '..',
+            'apps',
+            'companion-device-bridge',
+            'src',
+            'routine-postgres-runtime.ts',
+          ),
+          'utf8',
+        );
+        const template =
+          /export const ROUTINE_DEPOSIT_POSTGRES_PREFLIGHT_SQL = `([\s\S]*?)`;/u.exec(
+            bridgeSource,
+          )?.[1];
+        if (!template) throw new Error('The exact broker preflight SQL is missing.');
+        const signatures: Record<string, string> = {
+          ROUTINE_FUNCTION:
+            'app.execute_agent_platform_routine_deposit_command(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,text,text,text,jsonb)',
+          HISTORY_FUNCTION:
+            'app.execute_agent_platform_routine_deposit_history_confirmation(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,text,text,text,jsonb)',
+          MODAL_FUNCTION:
+            'app.execute_agent_platform_routine_deposit_modal_confirmation(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,text,text,text,jsonb)',
+          WINDOW_FUNCTION: 'app.routine_telebirr_pending_history_window(uuid,uuid)',
+          IDLE_PROBE_FUNCTION: signature,
+        };
+        const preflightSql = template.replace(/\$\{([A-Z_]+)\}/gu, (_match, key: string) => {
+          const value = signatures[key];
+          if (!value) throw new Error('The broker preflight uses an unknown signature.');
+          return value;
+        });
+        expect(preflightSql).not.toContain('${');
+        const legacyPreflightSql = preflightSql.replace(
+          /[ \t]+and routine\.oid is distinct from\s+pg_catalog\.to_regprocedure\('app\.probe_routine_telebirr_broker_idle_v2\([^']+\)'\)/u,
+          '',
+        );
+        expect(legacyPreflightSql).not.toBe(preflightSql);
+        const preflightAsRuntime = async (
+          preflight = preflightSql,
+        ): Promise<Record<string, boolean>> => {
+          await client.query(`set local session authorization
+            'fetanagent_routine_deposit_broker_runtime'`);
+          try {
+            const result = await client.query<Record<string, boolean>>(preflight);
+            return result.rows[0]!;
+          } finally {
+            await client.query('reset session authorization');
+          }
+        };
+        expect(Object.values(await preflightAsRuntime()).every((value) => value === true)).toBe(
+          true,
+        );
+        expect(
+          Object.values(await preflightAsRuntime(legacyPreflightSql)).every(
+            (value) => value === true,
+          ),
+        ).toBe(true);
+        await client.query(sql);
+        const ungranted = await client.query<{ allowed: boolean; text_result: boolean }>(
+          `select pg_catalog.has_function_privilege(
+              'fetanagent_routine_deposit_broker_runtime', $1::text, 'execute') as allowed,
+            routine.prorettype = 'pg_catalog.text'::pg_catalog.regtype as text_result
+           from pg_catalog.pg_proc routine
+           where routine.oid = pg_catalog.to_regprocedure($1::text)`,
+          [signature],
+        );
+        expect(ungranted.rows).toEqual([{ allowed: false, text_result: true }]);
+        expect(Object.values(await preflightAsRuntime()).every((value) => value === true)).toBe(
+          true,
+        );
+        expect(
+          Object.values(await preflightAsRuntime(legacyPreflightSql)).every(
+            (value) => value === true,
+          ),
+        ).toBe(true);
         await client.query(`grant execute on function ${signature}
           to fetanagent_routine_deposit_broker`);
-        granted = true;
-        await runtime.connect();
-        await client.query(
-          `update app.feature_switches set mode = 'disabled'::app.feature_mode
-             where feature_key in ('payment_verification','deposit_execution')`,
+        const granted = await client.query<{ allowed: boolean }>(
+          `select pg_catalog.has_function_privilege(
+            'fetanagent_routine_deposit_broker_runtime', $1::text, 'execute') as allowed`,
+          [signature],
         );
+        expect(granted.rows).toEqual([{ allowed: true }]);
+        expect(Object.values(await preflightAsRuntime()).every((value) => value === true)).toBe(
+          true,
+        );
+        expect((await preflightAsRuntime(legacyPreflightSql)).command_allowed).toBe(false);
+        await client.query('savepoint unsafe_catalog');
+        await client.query(`alter function ${signature} set statement_timeout = '1s'`);
+        expect((await preflightAsRuntime()).probe_grant_safe).toBe(false);
+        await client.query('rollback to savepoint unsafe_catalog');
+        await client.query('release savepoint unsafe_catalog');
         const assessedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
         const issuedAt = new Date(assessedAt.getTime() - 1000);
         const requestId = `bk2_${issuedAt.getTime()}_${randomBytes(16).toString('base64url')}`;
@@ -104,14 +182,32 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
           JSON.stringify(command),
           path,
         ];
-        const call = `select ${signature.slice(0, signature.indexOf('('))}(
+        const call = `select app.probe_routine_telebirr_broker_idle_v2(
           $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,
           $7::timestamptz,$8::timestamptz,$9::timestamptz,
           $10::text,$11::text,$12::text,$13::jsonb,$14::text
         ) as state`;
+        const asRuntime = async (values: unknown[]): Promise<string> => {
+          await client.query(`set local session authorization
+            'fetanagent_routine_deposit_broker_runtime'`);
+          try {
+            const result = await client.query<{ state: string }>(call, values);
+            return result.rows[0]!.state;
+          } finally {
+            await client.query('reset session authorization');
+          }
+        };
         const before = await client.query<{ count: number }>(
-          `select count(*)::integer as count from app.routine_telebirr_broker_requests`,
+          'select count(*)::integer as count from app.routine_telebirr_broker_requests',
         );
+        const replayTable = await client.query<{ present: boolean }>(
+          "select pg_catalog.to_regclass('app.routine_telebirr_broker_replay_keys') is not null as present",
+        );
+        const replayBefore = replayTable.rows[0]?.present
+          ? await client.query<{ count: number }>(
+              'select count(*)::integer as count from app.routine_telebirr_broker_replay_keys',
+            )
+          : undefined;
         const active = await client.query<{ count: number }>(
           `select count(*)::integer as count from app.deposit_execution_attempts attempt
             where attempt.platform_agent_account_id = $1::uuid
@@ -121,67 +217,82 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
                 and not attempt.routine_review_isolated))`,
           [policy.accountId],
         );
-        const expectedState = active.rows[0]!.count > 0 ? 'work_possible' : 'idle';
-        expect((await runtime.query<{ state: string }>(call, args)).rows).toEqual([
-          { state: expectedState },
-        ]);
-        expect((await runtime.query<{ state: string }>(call, args)).rows).toEqual([
-          { state: expectedState },
-        ]);
-        expect(
-          (
-            await client.query<{ count: number }>(
-              `select count(*)::integer as count from app.routine_telebirr_broker_requests`,
-            )
-          ).rows,
-        ).toEqual(before.rows);
+        expect(active.rows).toEqual([{ count: 0 }]);
+        await client.query(`update app.feature_switches set mode = 'disabled'::app.feature_mode
+          where feature_key in ('payment_verification','deposit_execution')`);
+        expect(await asRuntime(args)).toBe('idle');
+        expect(await asRuntime(args)).toBe('idle');
+        await client.query('savepoint invalid_probe');
+        await client.query(`set local session authorization
+          'fetanagent_routine_deposit_broker_runtime'`);
         await expect(
-          runtime.query(call, [
+          client.query(call, [
             ...args.slice(0, 12),
             JSON.stringify({ ...command, requestId: `bk2_0_${requestId.slice(-22)}` }),
             path,
           ]),
         ).rejects.toThrow();
-
+        await client.query('rollback to savepoint invalid_probe');
+        await client.query('release savepoint invalid_probe');
+        await client.query(`update app.feature_switches set mode = 'live'::app.feature_mode
+          where feature_key in ('payment_verification','deposit_execution')`);
+        expect(await asRuntime(args)).toBe('idle');
+        await client.query('savepoint paused_lane');
         await client.query(
-          `update app.feature_switches set mode = 'live'::app.feature_mode
-             where feature_key in ('payment_verification','deposit_execution')`,
+          `insert into app.routine_telebirr_runtime_pauses (
+          authorization_event_sequence, broker_request_id, reason_code, certificate_id
+        ) select event.event_sequence, $1::uuid, 'operator_stopped', $2::uuid
+          from app.routine_telebirr_processing_events event
+          order by event.event_sequence desc limit 1`,
+          [randomUUID(), certificate.certificateId],
         );
+        expect(await asRuntime(args)).toBe('idle');
+        await client.query('rollback to savepoint paused_lane');
+        await client.query('release savepoint paused_lane');
+        expect(await asRuntime(args)).toBe('idle');
+        await client.query('savepoint revoked_device');
+        await client.query(
+          `insert into app.agent_platform_companion_device_revocations (
+          certificate_id, revocation_request_key, revoked_by_admin_id,
+          revoked_at, reason
+        ) values ($1::uuid,$2::uuid,$3::uuid,$4::timestamptz,'owner_requested')`,
+          [
+            certificate.certificateId,
+            randomUUID(),
+            getOwnerAdminId(),
+            new Date(assessedAt.getTime() - 1000),
+          ],
+        );
+        await expect(asRuntime(args)).rejects.toThrow();
+        await client.query('rollback to savepoint revoked_device');
+        await client.query('release savepoint revoked_device');
+        expect(await asRuntime(args)).toBe('idle');
         await paidJob(client, 2501);
-        expect((await runtime.query<{ state: string }>(call, args)).rows).toEqual([
-          { state: 'work_possible' },
-        ]);
+        expect(await asRuntime(args)).toBe('work_possible');
         expect(
           (
             await client.query<{ count: number }>(
-              `select count(*)::integer as count from app.routine_telebirr_broker_requests`,
+              'select count(*)::integer as count from app.routine_telebirr_broker_requests',
             )
           ).rows,
         ).toEqual(before.rows);
+        if (replayBefore) {
+          expect(
+            (
+              await client.query<{ count: number }>(
+                'select count(*)::integer as count from app.routine_telebirr_broker_replay_keys',
+              )
+            ).rows,
+          ).toEqual(replayBefore.rows);
+        }
       } finally {
-        await runtime.end().catch(() => undefined);
-        if (activated)
-          await client
-            .query(
-              `select app.disable_routine_telebirr_execution_transport(
-            $1::uuid,'operator_requested')`,
-              [randomUUID()],
-            )
-            .catch(() => undefined);
-        if (granted)
-          await client
-            .query(
-              `revoke all on function ${signature}
-          from fetanagent_routine_deposit_broker`,
-            )
-            .catch(() => undefined);
-        for (const item of originalModes.rows)
-          await client.query(
-            `update app.feature_switches set mode = $2::app.feature_mode
-            where feature_key = $1::text`,
-            [item.feature_key, item.mode],
-          );
+        await client.query('rollback');
       }
+      const removed = await client.query<{ absent: boolean }>(
+        'select pg_catalog.to_regprocedure($1::text) is null as absent',
+        [signature],
+      );
+      expect(removed.rows).toEqual([{ absent: true }]);
     });
   });
 }

@@ -44,6 +44,8 @@ import {
   ROUTINE_DEPOSIT_CAPABILITY,
   ROUTINE_DEPOSIT_CONTRACT_VERSION,
   ROUTINE_DEPOSIT_PROTOCOL_MODE,
+  digestRoutineDepositIdleProbe,
+  type RoutineDepositIdleProbe,
   type RoutineDepositCommand,
   type RoutineDepositResponseResult,
   type SignedAuthoritativeExecutionStatus,
@@ -342,6 +344,14 @@ export const EXECUTE_ROUTINE_DEPOSIT_COMMAND_SQL = `
     $12::text,
     $13::jsonb
   ) as result
+`;
+
+export const PROBE_ROUTINE_DEPOSIT_IDLE_SQL = `
+  select app.probe_routine_telebirr_broker_idle_v2(
+    $1::text, $2::text, $3::text, $4::text, $5::text, $6::text,
+    $7::timestamptz, $8::timestamptz, $9::timestamptz,
+    $10::text, $11::text, $12::text, $13::jsonb, $14::text
+  ) as state
 `;
 
 export const CONFIRM_ROUTINE_DEPOSIT_HISTORY_SQL = `
@@ -1275,6 +1285,42 @@ export class PostgresCompanionDeviceState {
       return response?.result;
     } catch (error) {
       if (error instanceof CompanionDeviceStateUnavailableError) throw error;
+      throw new CompanionDeviceStateUnavailableError();
+    }
+  }
+
+  async probeRoutineDepositIdle(
+    certificate: SignedCompanionEnrollmentCertificate,
+    request: SignedCompanionHttpRequest,
+    httpReplayIdentity: string,
+    probe: RoutineDepositIdleProbe,
+    assessedAt: string,
+  ): Promise<'idle' | 'work_possible' | undefined> {
+    try {
+      const digest = digestRoutineDepositIdleProbe(probe, request.body.issuedAt);
+      if (!digest) throw new CompanionDeviceStateUnavailableError();
+      const response = await this.database.query(PROBE_ROUTINE_DEPOSIT_IDLE_SQL, [
+        httpReplayIdentity,
+        request.bodyDigest,
+        request.body.requestId,
+        certificate.body.certificateId,
+        certificate.body.deviceId,
+        certificate.body.deviceKeyId,
+        request.body.issuedAt,
+        request.body.expiresAt,
+        assessedAt,
+        this.signerKeyId,
+        this.requireExecutionSignerKeyId(),
+        digest,
+        JSON.stringify(probe),
+        '/v3/companion/device/routine-deposits:idle-probe',
+      ]);
+      if (response.rows.length !== 1) return undefined;
+      const row = rowObject(response.rows[0]);
+      return exactKeys(row, ['state']) && (row.state === 'idle' || row.state === 'work_possible')
+        ? row.state
+        : undefined;
+    } catch {
       throw new CompanionDeviceStateUnavailableError();
     }
   }

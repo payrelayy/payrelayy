@@ -271,7 +271,9 @@ export function verifySignedRoutineDepositIdleProbeResponse(
     response.body.requestId !== probe.requestId ||
     response.body.requestContentDigest !== digest ||
     !Number.isFinite(trustedNow.getTime()) ||
-    Math.abs(trustedNow.getTime() - Date.parse(response.body.serverIssuedAt)) > 60_000
+    // A delayed idle hint must not suppress a newer poll. Clock skew beyond
+    // this short window is safe: the caller falls back to the v1 lease.
+    Math.abs(trustedNow.getTime() - Date.parse(response.body.serverIssuedAt)) > 10_000
   )
     return undefined;
   const transcript = canonicalRoutineDepositIdleProbeResponseSignatureBytes(response.body);

@@ -5,12 +5,18 @@ import {
   ROUTINE_DEPOSIT_CONTRACT_VERSION,
   ROUTINE_DEPOSIT_DIGEST_ALGORITHM,
   ROUTINE_DEPOSIT_PROTOCOL_MODE,
+  ROUTINE_DEPOSIT_IDLE_PROBE_MODE,
+  ROUTINE_DEPOSIT_IDLE_PROBE_CAPABILITY,
+  ROUTINE_DEPOSIT_IDLE_PROBE_RESPONSE_TRANSCRIPT,
   ROUTINE_DEPOSIT_RESPONSE_TRANSCRIPT,
+  canonicalRoutineDepositIdleProbeResponseSignatureBytes,
   ROUTINE_DEPOSIT_SIGNATURE_ALGORITHM,
   ROUTINE_DEPOSIT_SIGNATURE_ENCODING,
   canonicalRoutineDepositResponseSignatureBytes,
   decodeRoutineDepositResponseBody,
   digestRoutineDepositCommand,
+  digestRoutineDepositIdleProbe,
+  digestRoutineDepositIdleProbeResponseBody,
   digestRoutineDepositResponseBody,
   type RoutineDepositCommand,
   type RoutineDepositResponseResult,
@@ -70,20 +76,80 @@ const fullLease: RoutineDepositLease = {
   finalActionFenced: false,
 };
 
-function fixture(tamperSignature = false, returnLease = false) {
+function fixture(
+  tamperSignature = false,
+  returnLease = false,
+  probeMode: 'off' | 'idle' | 'stale' | 'work_possible' | 'lost' | 'invalid' | 'revoked' = 'off',
+) {
   const signer = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const signerSpki = Buffer.from(signer.publicKey.export({ format: 'der', type: 'spki' }));
   const operations: string[] = [];
   const diagnostics: RoutineDepositHttpStoreDiagnostic[] = [];
-  const createSignedHttpRequest = vi.fn((_path: string, _contentDigest: string) => ({
+  const createSignedHttpRequest = vi.fn((path: string, contentDigest: string, issuedAt?: Date) => ({
     synthetic: true,
+    body: { issuedAt: issuedAt?.toISOString(), canonicalPath: path, contentDigest },
   }));
   const device = {
     certificate: { synthetic: true },
     createSignedHttpRequest,
   } as unknown as CompanionDeviceSigningRuntime;
   const fetchImplementation = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-    const parsed = JSON.parse(String(init?.body)) as { command: RoutineDepositCommand };
+    const parsed = JSON.parse(String(init?.body)) as {
+      command?: RoutineDepositCommand;
+      probe?: {
+        requestId: string;
+        workerInstanceId: string;
+        expectedPlatformAgentAccountId: string;
+      };
+      httpRequest?: { body?: { issuedAt?: string } };
+    };
+    if (parsed.probe) {
+      operations.push('idle_probe');
+      if (probeMode === 'lost') throw new Error('lost probe response');
+      if (probeMode === 'revoked') return new Response('{}', { status: 401 });
+      const issuedAt = parsed.httpRequest?.body?.issuedAt;
+      if (!issuedAt) throw new Error('Missing test issuance time.');
+      const probe = {
+        contractVersion: 2,
+        protocolMode: ROUTINE_DEPOSIT_IDLE_PROBE_MODE,
+        capability: ROUTINE_DEPOSIT_IDLE_PROBE_CAPABILITY,
+        ...parsed.probe,
+      } as const;
+      const body = {
+        contractVersion: 2,
+        protocolMode: ROUTINE_DEPOSIT_IDLE_PROBE_MODE,
+        capability: ROUTINE_DEPOSIT_IDLE_PROBE_CAPABILITY,
+        requestId: probe.requestId,
+        requestContentDigest: digestRoutineDepositIdleProbe(probe, issuedAt)!,
+        serverIssuedAt: new Date(Date.now() - (probeMode === 'stale' ? 11_000 : 0)).toISOString(),
+        result: probeMode === 'idle' || probeMode === 'stale' ? 'idle' : 'work_possible',
+      } as const;
+      const transcript = canonicalRoutineDepositIdleProbeResponseSignatureBytes(body)!;
+      const signature = sign('sha256', transcript, {
+        key: signer.privateKey,
+        dsaEncoding: 'ieee-p1363',
+      });
+      if (probeMode === 'invalid') signature[0] = signature[0]! ^ 1;
+      const response = {
+        contractVersion: 2,
+        protocolMode: ROUTINE_DEPOSIT_IDLE_PROBE_MODE,
+        transcriptVersion: ROUTINE_DEPOSIT_IDLE_PROBE_RESPONSE_TRANSCRIPT,
+        bodyDigest: digestRoutineDepositIdleProbeResponseBody(body),
+        signatureAlgorithm: 'ecdsa-p256-sha256',
+        signatureEncoding: 'ieee-p1363-base64url',
+        signerKeyId,
+        body,
+        signature: signature.toString('base64url'),
+      };
+      return new Response(JSON.stringify({ response }), {
+        status: 200,
+        headers: {
+          'content-type': AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE,
+          date: new Date(Date.now() - (probeMode === 'stale' ? 11_000 : 0)).toUTCString(),
+        },
+      });
+    }
+    if (!parsed.command) throw new Error('Missing test command.');
     const command = parsed.command;
     operations.push(command.operation);
     const result: RoutineDepositResponseResult =
@@ -150,6 +216,7 @@ function fixture(tamperSignature = false, returnLease = false) {
       .update(signerSpki)
       .digest('hex')}`,
     signal: abort.signal,
+    idleProbeEnabled: probeMode !== 'off',
     workerInstanceId,
     fetch: fetchImplementation as unknown as typeof fetch,
     reportDiagnostic: (event) => diagnostics.push(event),
@@ -158,6 +225,68 @@ function fixture(tamperSignature = false, returnLease = false) {
 }
 
 describe('routine deposit HTTP store', () => {
+  it('uses a verified idle hint without creating a v1 replay row', async () => {
+    const selected = fixture(false, false, 'idle');
+    await expect(selected.store.leaseNext()).resolves.toBeNull();
+    expect(selected.operations).toEqual(['idle_probe']);
+    expect(selected.createSignedHttpRequest).toHaveBeenCalledOnce();
+    expect(selected.createSignedHttpRequest.mock.calls[0]?.[0]).toBe(
+      '/v3/companion/device/routine-deposits:idle-probe',
+    );
+  });
+
+  it.each(['work_possible', 'lost', 'invalid', 'revoked', 'stale'] as const)(
+    'falls back to a fresh signed v1 lease after %s',
+    async (mode) => {
+      const selected = fixture(false, true, mode);
+      await expect(selected.store.leaseNext()).resolves.toMatchObject({ jobId: fullLease.jobId });
+      expect(selected.operations).toEqual(['idle_probe', 'lease']);
+      expect(selected.createSignedHttpRequest).toHaveBeenCalledTimes(2);
+      const first = JSON.parse(String(selected.fetchImplementation.mock.calls[0]?.[1]?.body)) as {
+        probe: { requestId: string };
+      };
+      const second = JSON.parse(String(selected.fetchImplementation.mock.calls[1]?.[1]?.body)) as {
+        command: { requestId: string };
+      };
+      expect(first.probe.requestId).toMatch(/^bk2_/u);
+      expect(second.command.requestId).toMatch(/^[0-9a-f-]{36}$/u);
+      expect(second.command.requestId).not.toBe(first.probe.requestId);
+    },
+  );
+
+  it('uses independent fresh v1 commands for concurrent work-possible probes', async () => {
+    const selected = fixture(false, true, 'work_possible');
+    const leases = await Promise.all([selected.store.leaseNext(), selected.store.leaseNext()]);
+    expect(leases).toHaveLength(2);
+    expect(selected.operations.filter((operation) => operation === 'idle_probe')).toHaveLength(2);
+    expect(selected.operations.filter((operation) => operation === 'lease')).toHaveLength(2);
+    const leaseIds = selected.fetchImplementation.mock.calls
+      .map(
+        ([, init]) =>
+          JSON.parse(String(init?.body)) as { command?: { requestId: string; operation: string } },
+      )
+      .flatMap(({ command }) => (command?.operation === 'lease' ? [command.requestId] : []));
+    expect(new Set(leaseIds).size).toBe(2);
+  });
+
+  it('falls back to v1 if a signed idle reply arrives after the probe deadline', async () => {
+    const selected = fixture(false, true, 'idle');
+    const server = selected.fetchImplementation.getMockImplementation();
+    if (!server) throw new Error('The synthetic server is unavailable.');
+    selected.fetchImplementation.mockImplementationOnce(async (...args) => {
+      const response = await server(...args);
+      const signal = args[1]?.signal;
+      if (!signal) throw new Error('The probe deadline is missing.');
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) resolve();
+        else signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+      return response;
+    });
+    await expect(selected.store.leaseNext()).resolves.toMatchObject({ jobId: fullLease.jobId });
+    expect(selected.operations).toEqual(['idle_probe', 'lease']);
+  }, 8_000);
+
   it('projects the exact binding from a full signed lease for every bound command', async () => {
     const selected = fixture(false, true);
     const lease = await selected.store.leaseNext();

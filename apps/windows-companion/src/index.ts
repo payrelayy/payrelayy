@@ -265,6 +265,11 @@ function reportRoutineDepositBrokerDiagnostic(event: RoutineDepositHttpStoreDiag
       operation: event.operation,
       stage: event.stage,
       ...(event.httpStatus === undefined ? {} : { httpStatus: event.httpStatus }),
+      ...(event.probeCount === undefined ? {} : { probeCount: event.probeCount }),
+      ...(event.workPossibleCount === undefined
+        ? {}
+        : { workPossibleCount: event.workPossibleCount }),
+      ...(event.fallbackCount === undefined ? {} : { fallbackCount: event.fallbackCount }),
       detailsRedacted: true,
       identifiersRedacted: true,
       credentialsRedacted: true,
@@ -560,6 +565,7 @@ export async function runWindowsCompanion(): Promise<void> {
               trustedExecutionSignerPublicKeySpkiSha256:
                 PRODUCTION_COMPANION_EXECUTION_SIGNER_PUBLIC_KEY_SPKI_SHA256,
               signal: lookupAbort.signal,
+              idleProbeEnabled: config.routineIdleProbeEnabled === true,
               reportDiagnostic: reportRoutineDepositBrokerDiagnostic,
             }),
             session,

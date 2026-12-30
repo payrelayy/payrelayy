@@ -132,6 +132,7 @@ export type CompanionDeviceBridgeConfig =
             readonly enabled: true;
             readonly connection: CompanionRoutineDepositConnectionConfig;
             readonly signer: CompanionBridgeSigner;
+            readonly idleProbeEnabled?: boolean;
           };
     };
 
@@ -782,6 +783,10 @@ export function loadCompanionDeviceBridgeConfig(
   if (!enabled) return Object.freeze({ enabled: false });
   const executionEnabled = exactBoolean(environment.INTERNAL_COMPANION_EXECUTION_V2_ENABLED);
   const routineEnabled = exactBoolean(environment.INTERNAL_COMPANION_ROUTINE_DEPOSITS_ENABLED);
+  const routineIdleProbeEnabled = exactBoolean(
+    environment.INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED,
+  );
+  if (routineIdleProbeEnabled && !routineEnabled) return unavailable();
   if (executionEnabled && routineEnabled) return unavailable();
   const financialTransportEnabled = executionEnabled || routineEnabled;
   const deploymentTarget = environment.COMPANION_DEVICE_BRIDGE_DEPLOYMENT_TARGET;
@@ -878,6 +883,7 @@ export function loadCompanionDeviceBridgeConfig(
         enabled: true,
         signer: executionSigner,
         connection: Object.freeze({ ...routineConnection, ca }),
+        idleProbeEnabled: routineIdleProbeEnabled,
       });
     } else {
       routine = Object.freeze({ enabled: false });

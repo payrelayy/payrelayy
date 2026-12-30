@@ -11043,6 +11043,13 @@ describe('production deposit policy cutovers', () => {
     await postCutoverClient?.end();
   });
 
+  registerRoutineBrokerIdleProbeDraftSqlTests(
+    () => postCutoverClient,
+    () => ownerAuthUserId,
+    () => postCutoverOwnerAdminId,
+    () => environment.migrationsDirectory,
+  );
+
   it('bounds the Player-ID action runtime to four connections without added authority', async () => {
     const result = await postCutoverClient.query<{
       readonly rolconnlimit: number;

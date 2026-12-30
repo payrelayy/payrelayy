@@ -1,9 +1,11 @@
 # Routine broker v2 idle probe review draft
 
-This is an inactive design and disposable test fixture. The SQL is in
+This is an inactive implementation and disposable test fixture. The SQL is in
 `infra/sql/draft-routine-broker-idle-probe-v2.sql`, outside the migration
-directory. It has no production grant, server route, Companion flag, or
-deployment. The current signed v1 lease, one-use payment claim, final-action
+directory. The server route and Companion consumer exist behind separate
+default-off `INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED` flags in their
+respective protected environments; there is no production grant or deployment. The current
+signed v1 lease, one-use payment claim, final-action
 fence, and reconciliation path remain authoritative.
 
 ## Why a v1 null lease cannot be discarded
@@ -35,10 +37,17 @@ yields `work_possible`, even if that job might later prove ineligible. The
 Companion must then send a fresh v1 lease. Otherwise the probe yields `idle`
 and the Companion waits until its next short poll. A job queued just after a
 read may wait for that next poll; the v2 result cannot claim or lose it.
+The global queued-job check is deliberately conservative. An unrelated stuck
+queue entry could cause `work_possible` on every poll and retain v1 idle-write
+growth. The Companion emits redacted counts of idle probes, work-possible
+results, and fallbacks per 100 probes for the pilot. If work-possible remains
+high without claimable jobs, stop the cutover and examine queue eligibility;
+refine this check only after proving parity with the v1 selector.
 
 Both `idle` and `work_possible` need an execution-signed response bound to the
 exact v2 request ID and content digest. The draft contract verifies the P-256
-signature and a fresh server timestamp. A bare 204 is insufficient for this
+signature and a server timestamp within ten seconds of the Companion clock.
+Clock skew or a delayed reply falls back to v1. A bare 204 is insufficient for this
 broker because the current v1 responses are signed. A replay of a v2 request
 within its one-minute validity re-evaluates current state and still cannot
 move money. No bounded replay table or partition is needed for a read-only
@@ -46,24 +55,51 @@ hint. The v2 ID cannot be used as a v1 command request ID because v1 accepts
 only UUIDs; the signed HTTP path and digest also differ. Expired v2 envelopes
 are rejected independently of any retained key.
 
-## Activation proof still needed
+## Production baseline and activation proof still needed
 
-1. Add the signed handler and Companion consumer behind a default-off flag.
-   Accept `idle` only after signature, request binding, timestamp, account,
-   and certificate checks; on `work_possible`, timeout, invalid response,
-   verification error, or v2 server failure, use a fresh unchanged v1 command.
-2. Add SQL as a guarded migration without a runtime grant. Update the
-   broker's exact catalog preflight to recognize a fifth, tightly scoped
-   function, then grant it only in the compatible server release. The
-   migration must not silently alter a live financial switch.
-3. Prove races with new jobs, prepared and fenced expired attempts,
+At the read-only 2026-12-30 sample, the broker replay table held about 5.23
+million rows and occupied about 6.48 GB. Across 4m04s the broker replay insert
+counter rose by 195 (about 69,000/day), while Player replay rose by 191 (about
+67,600/day). No queued execute-deposit job existed at that instant. These are
+observations, not an idle-rate guarantee. A stuck unrelated queued job may
+force broker `work_possible` on every poll. Before a pilot, record the same
+replay insert counters, relation sizes, and queue state. Compare equal-duration
+windows after the pilot and check the redacted per-100 probe diagnostic. If
+the broker growth remains near baseline with no claimable jobs, turn off the
+Companion flag and investigate queue eligibility.
+Also sample the probe query plan and database load: a 500 ms poll trades
+permanent writes for repeated read-only scans.
+
+1. Review the default-off signed handler and Companion consumer. They accept
+   `idle` only after signature, request binding, and timestamp checks; on
+   `work_possible`, timeout, invalid response, verification error, or v2 server
+   failure, they use a fresh unchanged v1 command.
+2. Add SQL as a guarded migration without a runtime grant. The old server must
+   continue starting with the new function installed but ungranted. The broker's exact
+   catalog preflight tolerates an absent or ungranted fifth function and pins
+   its owner, SECURITY DEFINER status, return type `text`, and settings when
+   granted. Grant only in the compatible server release. The
+   migration must not silently alter a live financial switch. Deploy the
+   compatible server with its route flag still off before granting the broker
+   runtime execution on the new function.
+3. Inspect the live Windows Companion process and protected launcher on the
+   Kamatera Windows host; their installed release and launcher arguments are
+   not yet confirmed. Forward the default-off Companion
+   flag through that launcher without changing its current live arguments. Install the new
+   Companion release, then enable a single canary only after the server and
+   grant are ready. The routine poll interval defaults to 500 ms. A job
+   arriving just after an idle read waits for the next poll; a v2 timeout can
+   add up to three seconds before fresh v1 fallback. Other network and browser
+   work has no fixed end-to-end bound.
+4. Prove races with new jobs, prepared and fenced expired attempts,
    reconciliation, policy pause/resume, receiver rotation, certificate
    revocation, forged responses, and response loss in disposable tests.
-4. Measure v1 broker request and fingerprint arrivals before and after a
+5. Measure v1 broker request and fingerprint arrivals before and after a
    small cutover. Preserve the old v1 replay keys. A separate v2 Player idle
    probe is also required; changing only this broker leaves the Player poll
-   growth unbounded.
-5. Roll back the Companion flag first. The unchanged v1 lease remains safe,
+   growth unbounded. Measure queue-to-lease latency as well; the probe adds a
+   network request for work-bearing polls and must not materially delay credit.
+6. Roll back the Companion flag first. The unchanged v1 lease remains safe,
    though its permanent replay-key growth resumes. Never delete financial
    claims, final-action fences, or v1 result-bearing requests as rollback.
 

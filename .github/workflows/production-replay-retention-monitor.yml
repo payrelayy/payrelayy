@@ -1,6 +1,9 @@
 name: Production replay retention read-only monitor
 
 on:
+  schedule:
+    # Daily, after the project's scheduled backup window. This path is read-only.
+    - cron: '17 6 * * *'
   workflow_dispatch:
     inputs:
       confirm_production_project_ref:
@@ -32,13 +35,25 @@ jobs:
       CONFIRMED_PROJECT: ${{ inputs.confirm_production_project_ref }}
       CONFIRMED_COMMIT: ${{ inputs.confirm_main_commit_sha }}
     steps:
-      - name: Validate read-only target
+      - name: Validate read-only target and trigger
         shell: bash
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == 'refs/heads/main' ]]
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$CONFIRMED_COMMIT" == "$GITHUB_SHA" ]]
-          [[ "$CONFIRMED_PROJECT" == "$PRODUCTION_PROJECT_REF" ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch)
+              [[ "$CONFIRMED_COMMIT" == "$GITHUB_SHA" ]]
+              [[ "$CONFIRMED_PROJECT" == "$PRODUCTION_PROJECT_REF" ]]
+              ;;
+            schedule)
+              [[ -z "$CONFIRMED_COMMIT" && -z "$CONFIRMED_PROJECT" ]]
+              ;;
+            *)
+              echo '::error::Unsupported replay retention monitor trigger.' >&2
+              exit 1
+              ;;
+          esac
 
   report:
     name: Measure retention, filesystem and recent prune runs

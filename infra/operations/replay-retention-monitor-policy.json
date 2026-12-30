@@ -1,5 +1,7 @@
 {
   "expected_active": false,
   "minimum_free_bytes": 6442450944,
-  "maximum_database_bytes": 15032385536
+  "warning_free_bytes": 8589934592,
+  "maximum_database_bytes": 15032385536,
+  "warning_database_bytes": 12884901888
 }

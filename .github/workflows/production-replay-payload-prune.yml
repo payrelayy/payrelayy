@@ -149,6 +149,26 @@ jobs:
                 echo 'Financial switch fingerprint unchanged: yes' >>"$GITHUB_STEP_SUMMARY"
               fi
             fi
+            if [[ "$status" -ne 0 && "$CONFIRMED_MODE" == 'prune' ]]; then
+              printf 'Pilot stopped before full success: yes\nBatches with confirmed results: %s\nRows scanned with confirmed results: %s\nNew fingerprints with confirmed results: %s\nPayloads pruned with confirmed results: %s\n' \
+                "${completed_batches:-0}" "${scanned_total:-0}" \
+                "${mirrored_total:-0}" "${deleted_total:-0}" >>"$GITHUB_STEP_SUMMARY"
+              if [[ "$CONFIRMED_SOURCE" == 'broker' ||
+                    "$CONFIRMED_SOURCE" == 'player_validation' ]] &&
+                  declare -F psql_scalar >/dev/null && [[ -n "${PGSSLROOTCERT:-}" ]]; then
+                local source_progress
+                source_progress="$(psql_scalar "select scanned_rows, mirrored_rows, deleted_rows
+                  from app.replay_payload_retention_progress
+                  where source_name = '$CONFIRMED_SOURCE'" 2>/dev/null)" || source_progress=''
+                if [[ "$source_progress" =~ ^[0-9]+\|[0-9]+\|[0-9]+$ ]]; then
+                  printf 'Durable source progress (scanned|mirrored|deleted): %s\n' \
+                    "$source_progress" >>"$GITHUB_STEP_SUMMARY"
+                else
+                  echo 'Durable source progress: unavailable; inspect the private progress table.' \
+                    >>"$GITHUB_STEP_SUMMARY"
+                fi
+              fi
+            fi
             if [[ -d "$protected" && ! -L "$protected" &&
                   "$(realpath -- "$protected")" == "$protected" ]]; then
               rm -f -- "$protected/ca.crt"
@@ -170,6 +190,60 @@ jobs:
             timeout --signal=TERM --kill-after=5s 35s \
               psql -X --quiet --tuples-only --no-align --field-separator='|' \
                 --set=ON_ERROR_STOP=1 --command "$1"
+          }
+          check_preflight_capacity() {
+            local lock_check
+            for ((lock_check=0; lock_check<=3; lock_check++)); do
+              metrics="$(psql_scalar "$metrics_sql")"
+              IFS='|' read -r database_bytes initial_lsn waiting_locks <<<"$metrics"
+              if [[ ! "$database_bytes" =~ ^[0-9]+$ ||
+                    ! "$initial_lsn" =~ ^[0-9A-F]+/[0-9A-F]+$ ||
+                    ! "$waiting_locks" =~ ^[0-9]+$ ]]; then
+                echo '::error::The replay preflight metrics were invalid.' >&2
+                return 1
+              fi
+              if (( database_bytes >= MAX_DATABASE_BYTES )); then
+                echo "::error::Replay database-size preflight exceeded its ceiling ($database_bytes / $MAX_DATABASE_BYTES bytes)." >&2
+                return 1
+              fi
+              if (( waiting_locks == 0 )); then
+                return 0
+              fi
+              if (( lock_check == 3 )); then
+                echo "::error::Replay preflight still has $waiting_locks waiting lock(s) after three no-write rechecks." >&2
+                return 1
+              fi
+              sleep 5
+            done
+          }
+          check_batch_capacity() {
+            local lock_check
+            for ((lock_check=0; lock_check<=3; lock_check++)); do
+              metrics="$(psql_scalar "$guard_sql")"
+              IFS='|' read -r database_bytes wal_bytes waiting_locks <<<"$metrics"
+              if [[ ! "$database_bytes" =~ ^[0-9]+$ ||
+                    ! "$wal_bytes" =~ ^[0-9]+$ ||
+                    ! "$waiting_locks" =~ ^[0-9]+$ ]]; then
+                echo '::error::The replay batch capacity metrics were invalid.' >&2
+                return 1
+              fi
+              if (( database_bytes >= MAX_DATABASE_BYTES )); then
+                echo "::error::Replay database size exceeded its ceiling ($database_bytes / $MAX_DATABASE_BYTES bytes)." >&2
+                return 1
+              fi
+              if (( wal_bytes >= MAX_RUN_WAL_BYTES )); then
+                echo "::error::Replay run WAL growth exceeded its ceiling ($wal_bytes / $MAX_RUN_WAL_BYTES bytes)." >&2
+                return 1
+              fi
+              if (( waiting_locks == 0 )); then
+                return 0
+              fi
+              if (( lock_check == 3 )); then
+                echo "::error::Replay batch guard still has $waiting_locks waiting lock(s) after three no-write rechecks." >&2
+                return 1
+              fi
+              sleep 5
+            done
           }
           switch_fingerprint() {
             timeout --signal=TERM --kill-after=5s 35s \
@@ -266,15 +340,7 @@ jobs:
           metrics_sql="select pg_database_size(current_database()),
             pg_current_wal_insert_lsn()::text,
             (select count(*) from pg_stat_activity where wait_event_type = 'Lock')"
-          metrics="$(psql_scalar "$metrics_sql")"
-          IFS='|' read -r database_bytes initial_lsn waiting_locks <<<"$metrics"
-          [[ "$database_bytes" =~ ^[0-9]+$ && "$initial_lsn" =~ ^[0-9A-F]+/[0-9A-F]+$ &&
-             "$waiting_locks" =~ ^[0-9]+$ ]]
-          [[ "$database_bytes" -lt "$MAX_DATABASE_BYTES" &&
-             "$waiting_locks" -eq 0 ]] || {
-            echo '::error::Database-size or lock preflight stopped the prune pilot.' >&2
-            exit 1
-          }
+          check_preflight_capacity
           reserve_met='no'
           if (( available_bytes >= PREFLIGHT_MIN_FREE_BYTES )); then
             reserve_met='yes'
@@ -296,22 +362,14 @@ jobs:
           scanned_total=0
           mirrored_total=0
           deleted_total=0
+          completed_batches=0
           max_batch_ms=0
           completed='f'
+          guard_sql="select pg_database_size(current_database()),
+            pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '$initial_lsn'::pg_lsn)::bigint,
+            (select count(*) from pg_stat_activity where wait_event_type = 'Lock')"
           for ((batch=1; batch<=CONFIRMED_BATCHES; batch++)); do
-            guard_sql="select pg_database_size(current_database()),
-              pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '$initial_lsn'::pg_lsn)::bigint,
-              (select count(*) from pg_stat_activity where wait_event_type = 'Lock')"
-            metrics="$(psql_scalar "$guard_sql")"
-            IFS='|' read -r database_bytes wal_bytes waiting_locks <<<"$metrics"
-            [[ "$database_bytes" =~ ^[0-9]+$ && "$wal_bytes" =~ ^[0-9]+$ &&
-               "$waiting_locks" =~ ^[0-9]+$ &&
-               "$database_bytes" -lt "$MAX_DATABASE_BYTES" &&
-               "$wal_bytes" -lt "$MAX_RUN_WAL_BYTES" &&
-               "$waiting_locks" -eq 0 ]] || {
-              echo '::error::Database size, WAL growth, or lock state stopped the prune pilot.' >&2
-              exit 1
-            }
+            check_batch_capacity
             export REPLAY_MIN_FREE_BYTES="$IN_RUN_MIN_FREE_BYTES"
             disk="$(node infra/operations/check-replay-payload-disk.mjs)"
             IFS='|' read -r available_bytes provisioned_bytes <<<"$disk"
@@ -333,19 +391,11 @@ jobs:
             scanned_total=$((scanned_total + scanned))
             mirrored_total=$((mirrored_total + mirrored))
             deleted_total=$((deleted_total + deleted))
+            completed_batches=$((completed_batches + 1))
             [[ "$completed" == 't' ]] && break
             sleep 1
           done
-          metrics="$(psql_scalar "$guard_sql")"
-          IFS='|' read -r database_bytes wal_bytes waiting_locks <<<"$metrics"
-          [[ "$database_bytes" =~ ^[0-9]+$ && "$wal_bytes" =~ ^[0-9]+$ &&
-             "$waiting_locks" =~ ^[0-9]+$ &&
-             "$database_bytes" -lt "$MAX_DATABASE_BYTES" &&
-             "$wal_bytes" -lt "$MAX_RUN_WAL_BYTES" &&
-             "$waiting_locks" -eq 0 ]] || {
-            echo '::error::Final capacity guard stopped the prune pilot.' >&2
-            exit 1
-          }
+          check_batch_capacity
           export REPLAY_MIN_FREE_BYTES="$IN_RUN_MIN_FREE_BYTES"
           disk="$(node infra/operations/check-replay-payload-disk.mjs)"
           IFS='|' read -r available_bytes provisioned_bytes <<<"$disk"

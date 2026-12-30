@@ -131,7 +131,7 @@ function fixture() {
   const server = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const serverSpki = Buffer.from(server.publicKey.export({ format: 'der', type: 'spki' }));
   const signer = createP256CompanionBridgeSigner(
-    'companion-server-staging-v1',
+    'companion-server-production-v1',
     server.privateKey,
     serverSpki,
   );

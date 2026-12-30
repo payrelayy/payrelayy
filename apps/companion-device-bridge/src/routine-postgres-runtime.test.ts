@@ -80,7 +80,7 @@ describe('routine-deposit PostgreSQL runtime', () => {
     let observedConfig: Readonly<Record<string, unknown>> | undefined;
     const runtime = await createRoutineDepositPostgresRuntime(
       connection,
-      'companion_server_signer_2026_01',
+      'companion-server-production-v1',
       'companion-execution-production-v1',
       {
         createPool: (config) => {
@@ -120,7 +120,7 @@ describe('routine-deposit PostgreSQL runtime', () => {
       await expect(
         createRoutineDepositPostgresRuntime(
           connection,
-          'companion_server_signer_2026_01',
+          'companion-server-production-v1',
           'companion-execution-production-v1',
           { createPool: () => fake.pool },
         ),

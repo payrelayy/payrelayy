@@ -840,7 +840,6 @@ export interface TelebirrDeviceStateConnectionConfig {
   readonly runtimeCredentialValidity: TelebirrDeviceStateRuntimeCredentialValidity;
   readonly user:
     | 'fetanagent_telebirr_device_state_runtime'
-    | 'fetanagent_telebirr_device_state_runtime.spzpiyxheappsfyswewl'
     | 'fetanagent_telebirr_device_state_runtime.xzztugbgtulptnbpoelr';
 }
 

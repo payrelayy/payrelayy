@@ -3405,10 +3405,8 @@ assert.doesNotMatch(
   assignmentBrokerContinuousRuntimeMigration,
   /\b(?:grant|revoke|insert|update|delete|truncate|drop)\b/iu,
 );
-assert.match(
-  assignmentBrokerConfig,
-  /deploymentTarget === 'production' \? \('continuous' as const\) : \('bounded_24h' as const\)/u,
-);
+assert.match(assignmentBrokerConfig, /runtimeCredentialValidity: 'continuous' as const/u);
+assert.doesNotMatch(assignmentBrokerConfig, /deploymentTarget === 'staging'/u);
 assert.match(assignmentBrokerPostgres, /\$1::text = 'bounded_24h'/u);
 assert.match(assignmentBrokerPostgres, /\$1::text = 'continuous'/u);
 assert.match(assignmentBrokerPostgres, /role\.rolvaliduntil = 'infinity'::timestamptz/u);

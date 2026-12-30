@@ -36,9 +36,18 @@ Read-only 0.1% page samples on December 30 found 4,613 old broker no-work
 leases and 10 old broker leases with non-null results; a separate old Player
 HTTP sample contained only `:poll` rows. These are workload hints, not exact
 counts or a reason to broaden the predicate. The production broker source has
-three foreign keys pointing into it. Neither source currently has an age
-index; any future bounded sweep must use its existing primary-key cursor and
-limit work per transaction.
+three foreign keys pointing into it. Broker already has a partial
+`(certificate_id, completed_at DESC)` lease index, which can support a bounded
+age cursor by walking the three current certificates. Player has no age
+index; a partial `(received_at, request_id)` B-tree would require a separate
+reviewed `CREATE INDEX CONCURRENTLY` with live disk/WAL and latency gates.
+This design does not build that index or authorize a sweep.
+
+Other replay payload tables remain outside this first scope. In particular,
+the Companion HTTP poll replay table supplies Owner connection last-seen
+status, and the private device command replay table retains responses for
+idempotent claims. They need separate summary, one-use, and key-preservation
+proofs before any deletion.
 
 For **each** candidate, require an exact compact mapping before deletion,
 not just a fingerprint row count or a global backfill-complete flag. A missing
@@ -84,10 +93,12 @@ target. Measure per-batch WAL, latency, dead tuples, relation and index size,
 then decide whether a larger cap is safe. These are proposed gates, not an
 implemented workflow or authorization to run one.
 
-A primary-key cursor can scan bounded rows without a new large age index,
-but the scan must fix an age cutoff for each sweep and restart from the
-beginning on a later sweep: rows younger than seven days when passed can age
-after the cursor. A lock conflict must stop before advancing the cursor.
+A bounded age cursor should use the broker's existing per-certificate lease
+index and a separately reviewed Player partial age index. The sweep must fix
+an age cutoff and restart from the beginning after reaching the end: rows
+that age or are inserted behind the cursor can be seen in the next sweep. A
+lock conflict must stop before advancing the cursor. The 11 GiB database-size
+limit is a first pilot checkpoint, not a permanent retention capacity cap.
 Throughput eventually needs to exceed the measured ~158,000 new rows/day
 across both tables; a 250-row batch requires more than 632 combined batches
 per day merely to keep pace. The pilot run of at most 12,500 scanned rows is

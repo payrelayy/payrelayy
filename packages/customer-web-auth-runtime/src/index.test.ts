@@ -139,7 +139,7 @@ describe('customer web Auth port', () => {
       createCustomerWebAuthPort({
         ...productionConfig,
         deploymentTarget: 'staging',
-      } as CustomerWebAuthConfig),
+      } as unknown as CustomerWebAuthConfig),
     ).toThrow('Customer web Auth runtime configuration is invalid');
   });
 

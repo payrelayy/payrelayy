@@ -33,6 +33,7 @@ import { registerRoutineTelebirrProofRetentionSqlTests } from './routine-telebir
 import { registerCompactReplayKeyMirrorsSqlTests } from './compact-replay-key-mirrors.suite.js';
 import { registerCompactReplayFingerprintsSqlTests } from './compact-replay-fingerprints.suite.js';
 import { registerReplayPayloadRetentionProofSqlTests } from './replay-payload-retention-proof.suite.js';
+import { registerCompanionPollReplayRetentionProofSqlTests } from './companion-poll-replay-retention-proof.suite.js';
 import { registerAtomicReplayPayloadRetentionSqlTests } from './atomic-replay-payload-retention.suite.js';
 import { registerRetiredFullReplayKeyMirrorsSqlTests } from './retired-full-replay-key-mirrors.suite.js';
 import { registerRoutineTelebirrRotatedInstructionReviewSqlTests } from './routine-telebirr-rotated-instruction-review.suite.js';
@@ -12351,6 +12352,11 @@ describe('production deposit policy cutovers', () => {
         ssl: false,
         user: 'fetanagent_routine_deposit_broker_runtime',
       }),
+  );
+  registerCompanionPollReplayRetentionProofSqlTests(
+    () => postCutoverClient,
+    () => postCutoverOwnerAdminId,
+    () => ownerAuthUserId,
   );
   registerAtomicReplayPayloadRetentionSqlTests(
     () => postCutoverClient,

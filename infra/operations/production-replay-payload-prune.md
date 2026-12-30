@@ -335,6 +335,50 @@ replica lag, waiting locks, and deposit latency. The current 15-minute media
 sample is too sparse to establish a latency baseline on its own. Prove a full
 first and subsequent sweep for both sources, sustained deletion above arrival,
 an acceptable catch-up period, and a physical page-reuse or reclaim plan.
+For an initial rate comparison, capture two results from the reviewed
+`infra/sql/production-replay-retention-telemetry.sql` after the v0.1.85
+idle-probe cutover, preferably at least three representative days apart.
+An authorized operator can run that **whole SQL file**, including its
+`BEGIN READ ONLY`, through the Supabase `execute_sql` connector for the exact
+production project. The connector returns one `json_build_object` value.
+Check that the returned `session_user` is `postgres`,
+`transaction_read_only` is `on`, and both expected source rows and their
+payload, fingerprint, and progress tables are present. Save only these
+returned fields in a private user-profile directory **outside this public
+repository**: `observed_at`, `session_user`, `transaction_read_only`,
+`database_stats_reset`, and, for each source, `source_name`, `payload_exists`,
+`fingerprint_exists`, `progress_exists`,
+`rows_inserted_since_stats_reset`, `rows_deleted_since_stats_reset`, and
+`deleted_rows`. Preserve the returned provenance values exactly; do not
+invent a read-only marker or copy customer/payment data. The database
+password is not needed for this connector path. Repeat the same capture
+later, then run locally:
+
+```text
+node infra/operations/estimate-replay-retention-capacity.mjs PRIVATE_DIR/earlier.json PRIVATE_DIR/later.json
+```
+
+Keep both snapshots private and do not attach them to a GitHub run, issue, or
+commit. The existing daily monitor remains read-only and does not publish a
+rate artifact.
+The calculator rejects changed database statistics-reset values and backward
+counters. It reports sampled all-source insert rates, durable prune progress,
+and the hypothetical capacity of the checked-in hourly batch policy. Some
+source inserts are never prune-eligible. A single-table statistics reset may
+invalidate a rate difference without changing the database reset timestamp,
+even when the later counter is higher. Cross-check independent observations;
+this comparison alone cannot authorize a schedule. The calculator does not
+count the exact eligible backlog, assess disk/WAL/latency, schedule a run, or
+authorize deletion. If the database reports no statistics-reset timestamp,
+matching null values and monotonic counters are required, but they do not
+prove continuity.
+This rate estimate does not establish a lower storage bill. As described in
+the [capacity envelope](#capacity-and-run-envelope), row deletion and regular
+[PostgreSQL vacuuming](https://www.postgresql.org/docs/17/routine-vacuuming.html)
+usually make pages reusable within the table; they do not guarantee a smaller
+provisioned disk or an immediate bill reduction. Measure page reuse and plan
+any physical rebuild or disk right-sizing under a separate capacity and
+live-traffic review. This calculator performs neither operation.
 Set a separate failure and no-progress alert before activation; a completed
 dispatch job does not monitor the downstream workflow. Keep the 32 MiB
 cluster-wide WAL/run and the revised 14 GiB SQL-plus-workflow checkpoint until a

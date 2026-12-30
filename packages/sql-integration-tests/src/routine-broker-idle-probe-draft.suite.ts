@@ -30,7 +30,7 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
       await client.query('begin');
       try {
         const source = await readFile(
-          join(getMigrationsDirectory(), '20261230132000_prepare_routine_broker_idle_probe_v2.sql'),
+          join(getMigrationsDirectory(), '20261230141000_prepare_routine_broker_idle_probe_v2.sql'),
           'utf8',
         );
         // Strip the preparation migration's transaction wrapper so the entire fixture

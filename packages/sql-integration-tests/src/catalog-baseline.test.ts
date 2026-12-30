@@ -325,7 +325,7 @@ const cbeBankBeneficiaryBindingMigrationName = '20261223194500_cbe_bank_benefici
 const routineWorkerLivenessIndexMigrationName =
   '20261223201500_routine_worker_liveness_index_cutoff.sql';
 const routineBrokerIdleProbePreparationMigrationName =
-  '20261230132000_prepare_routine_broker_idle_probe_v2.sql';
+  '20261230141000_prepare_routine_broker_idle_probe_v2.sql';
 const cbeBankResolvedOutsideCreditReplyMigrationName =
   '20261223203554_cbe_bank_resolved_outside_credit_reply.sql';
 const cbeBankOwnerSubmittedPaymentsMigrationName =
@@ -882,6 +882,12 @@ describe('disposable SQL migration baseline', () => {
     } finally {
       await client.query('rollback');
     }
+  });
+
+  it('orders broker preparation after the live cron retention schedule', () => {
+    expect(Number(routineBrokerIdleProbePreparationMigrationName.slice(0, 14))).toBeGreaterThan(
+      20261230140000,
+    );
   });
 
   it('applies historical migrations in lexical filename order', async () => {

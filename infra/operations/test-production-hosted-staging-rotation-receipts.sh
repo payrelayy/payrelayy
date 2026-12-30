@@ -18,6 +18,18 @@ PRODUCTION_STATE="$test_root"
 EXPECTED_CURRENT_SHA='62d2499bbe901862b9f4262d955f57c03baf392f'
 EXPECTED_RELEASE="/srv/fetanagent/production/releases/$EXPECTED_CURRENT_SHA"
 
+# GitHub's Linux runner is non-root. Substitute only the root ownership facts
+# for disposable fixture paths; the production rotation retains its real stat.
+stat() {
+  if [[ "$1" == '--format=%u:%g:%a' && "$2" == "$test_root" ]]; then
+    printf '0:0:700\n'
+  elif [[ "$1" == '--format=%u:%g:%a:%h' && "$2" == "$test_root"/pending-* ]]; then
+    printf '0:0:600:1\n'
+  else
+    command stat "$@"
+  fi
+}
+
 mapfile -t records < <(sed -n '/^  local -a receipts=(/,/^  )/p' "$rotation" |
   sed -n "s/^    '\(.*\)'$/\1/p")
 [[ "${#records[@]}" -eq 8 ]] || die 'the historical fixture count changed'

@@ -64,7 +64,7 @@ test(
     assert.notEqual(result.status, 0);
     assert.match(
       result.stderr,
-      /required command is absent|this is not the reviewed production Droplet/u,
+      /root identity is required|required command is absent|this is not the reviewed production Droplet/u,
     );
   },
 );

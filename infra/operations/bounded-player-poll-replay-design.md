@@ -99,7 +99,9 @@ pending request age during the canary.
    fourteen-function preflight, then the ungranted fifteenth-function
    preflight. Drain old bridge instances. Only then merge and apply the
    separate exact-function bridge grant migration through the guarded production
-   release. Verify all catalog checks with the actual runtime role and confirm
+   release. Its preflight pins the prepared SECURITY DEFINER function body to
+   the production `pg_get_functiondef` digest; any body change needs separate
+   review and a new grant migration. Verify all catalog checks with the actual runtime role and confirm
    `anon`, `authenticated`, and `service_role` cannot execute the probe.
    Check project health, waiting locks, replay arrivals, financial switches,
    claims, and execution attempts before a Companion opt-in.

@@ -28,6 +28,9 @@ begin
       and routine.prorettype = 'pg_catalog.text'::pg_catalog.regtype
       and pg_catalog.lower(pg_catalog.pg_get_function_result(routine.oid)) =
         'table(probe_state text)'
+      -- Pin the deployed SECURITY DEFINER body before exposing this function.
+      and pg_catalog.md5(pg_catalog.pg_get_functiondef(routine.oid)) =
+        'ecbcc473081c470565a4216de896e771'
       and routine.proacl = array['postgres=X/postgres'::pg_catalog.aclitem]
   ) then
     raise exception 'The prepared Player idle probe contract or private ACL changed.';

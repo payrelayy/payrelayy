@@ -301,6 +301,44 @@ export function registerBoundedPlayerIdleProbeSqlTests(
       }
     });
 
+    it('rejects an altered SECURITY DEFINER body before granting bridge access', async () => {
+      const client = getClient();
+      const migrationName = '20261230230000_activate_player_idle_probe_v2_bridge_grant.sql';
+      const migration = await readFile(
+        join(getRepositoryRoot(), 'supabase/migrations', migrationName),
+        'utf8',
+      );
+      const original = await client.query<{ definition: string; digest: string }>(
+        `select pg_catalog.pg_get_functiondef($1::regprocedure) as definition,
+          pg_catalog.md5(pg_catalog.pg_get_functiondef($1::regprocedure)) as digest`,
+        [probeSignature],
+      );
+      expect(original.rows[0]?.digest).toBe('ecbcc473081c470565a4216de896e771');
+      const changed = original.rows[0]!.definition.replace("'none'::text", "'work_possible'::text");
+      expect(changed).not.toBe(original.rows[0]!.definition);
+
+      await client.query('begin');
+      try {
+        await client.query(changed);
+        const drifted = await client.query<{ digest: string }>(
+          `select pg_catalog.md5(pg_catalog.pg_get_functiondef($1::regprocedure)) as digest`,
+          [probeSignature],
+        );
+        expect(drifted.rows[0]?.digest).not.toBe(original.rows[0]!.digest);
+        await expect(client.query(migration)).rejects.toThrow(
+          'The prepared Player idle probe contract or private ACL changed.',
+        );
+      } finally {
+        await client.query('rollback');
+      }
+      const restored = await client.query<{ digest: string; runtime_allowed: boolean }>(
+        `select pg_catalog.md5(pg_catalog.pg_get_functiondef($1::regprocedure)) as digest,
+          pg_catalog.has_function_privilege($2::name, $1::text, 'EXECUTE') as runtime_allowed`,
+        [probeSignature, runtimeRole],
+      );
+      expect(restored.rows).toEqual([{ digest: original.rows[0]!.digest, runtime_allowed: false }]);
+    });
+
     it('applies the narrow bridge grant without touching replay or financial state', async () => {
       const client = getClient();
       const before = (

@@ -956,6 +956,7 @@ describe('disposable SQL migration baseline', () => {
         name !== replayRetentionCapacityCheckpointMigrationName &&
         name !== retiredFullReplayKeyMirrorsMigrationName &&
         name !== '20261230130000_bound_cron_run_history.sql' &&
+        name !== '20261230140000_schedule_bounded_cron_run_history.sql' &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11746,7 +11747,8 @@ describe('production deposit policy cutovers', () => {
         name !== atomicReplayPayloadRetentionMigrationName &&
         name !== replayRetentionCapacityCheckpointMigrationName &&
         name !== retiredFullReplayKeyMirrorsMigrationName &&
-        name !== '20261230130000_bound_cron_run_history.sql',
+        name !== '20261230130000_bound_cron_run_history.sql' &&
+        name !== '20261230140000_schedule_bounded_cron_run_history.sql',
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

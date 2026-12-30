@@ -80,6 +80,8 @@ jobs:
         shell: bash
         run: |
           pnpm test:infra
+          node --test infra/verify-stage-source-archive-retirement.mjs
+          bash -n infra/operations/fetanagent-stage-source-archive-retirement-v1.sh
           node infra/verify-cbe-bank-production-release.mjs
           node infra/verify-receipt-runtime-retirement.mjs
           pnpm verify:routine-deposits

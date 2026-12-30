@@ -5708,19 +5708,25 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
 ) {
   describe('CBE Bank verified settlement failure Owner resolution', () => {
     beforeAll(async () => {
-      const name = '20261230234000_cbe_bank_verified_failed_owner_resolution.sql';
-      await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
-      await getClient().query(
-        'insert into sql_integration.applied_migrations(filename) values($1)',
-        [name],
-      );
+      for (const name of [
+        '20261230224628_emergency_restore_owner_control_function_allowlist_20261230.sql',
+        '20261230234000_cbe_bank_verified_failed_owner_resolution.sql',
+        '20261230235500_cbe_bank_failed_settlement_owner_compatible_route.sql',
+      ]) {
+        await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
+        await getClient().query(
+          'insert into sql_integration.applied_migrations(filename) values($1)',
+          [name],
+        );
+      }
     });
 
-    it('exposes only the bounded Owner eligibility and six-argument resolution capabilities', async () => {
+    it('keeps the prior Owner EXECUTE allowlist and private failed-settlement helpers', async () => {
       const roles = await getClient().query<{
         role_name: string;
         can_check: boolean;
         can_resolve: boolean;
+        can_resolve_via_existing_route: boolean;
         can_resolve_directly: boolean;
       }>(`select role_name,
         has_function_privilege(role_name,
@@ -5730,36 +5736,78 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
           'app.resolve_owner_cbe_bank_submitted_payment(uuid,uuid,uuid,text,boolean,boolean)',
           'EXECUTE') as can_resolve,
         has_function_privilege(role_name,
+          'app.resolve_owner_cbe_bank_submitted_payment(uuid,uuid,uuid,text,boolean)',
+          'EXECUTE') as can_resolve_via_existing_route,
+        has_function_privilege(role_name,
           'app.resolve_owner_cbe_bank_settlement_failed_payment(uuid,uuid,uuid,text,boolean,boolean)',
           'EXECUTE') as can_resolve_directly
         from (values ('public'),('anon'),('authenticated'),('service_role'),
           ('fetanagent_owner_control_runtime')) as roles(role_name)
         order by role_name`);
       expect(roles.rows).toEqual([
-        { role_name: 'anon', can_check: false, can_resolve: false, can_resolve_directly: false },
+        {
+          role_name: 'anon',
+          can_check: false,
+          can_resolve: false,
+          can_resolve_via_existing_route: false,
+          can_resolve_directly: false,
+        },
         {
           role_name: 'authenticated',
           can_check: false,
           can_resolve: false,
+          can_resolve_via_existing_route: false,
           can_resolve_directly: false,
         },
         {
           role_name: 'fetanagent_owner_control_runtime',
-          can_check: true,
-          can_resolve: true,
+          can_check: false,
+          can_resolve: false,
+          can_resolve_via_existing_route: true,
           can_resolve_directly: false,
         },
-        { role_name: 'public', can_check: false, can_resolve: false, can_resolve_directly: false },
+        {
+          role_name: 'public',
+          can_check: false,
+          can_resolve: false,
+          can_resolve_via_existing_route: false,
+          can_resolve_directly: false,
+        },
         {
           role_name: 'service_role',
           can_check: false,
           can_resolve: false,
+          can_resolve_via_existing_route: false,
           can_resolve_directly: false,
         },
       ]);
     });
 
-    it.each(['manually_credited', 'reject'] as const)(
+    it('passes the unchanged Owner startup preflight under the runtime role', async () => {
+      const source = await readFile('/workspace/apps/admin/src/postgres-runtime.ts', 'utf8');
+      const preflight = source.match(
+        /export const OWNER_CONTROL_PREFLIGHT_SQL = `([\s\S]*?)`;/u,
+      )?.[1];
+      expect(preflight).toBeDefined();
+      const client = getClient();
+      await client.query('begin read only');
+      try {
+        await client.query('set local search_path = pg_catalog');
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        const result = await client.query<Record<string, boolean>>(preflight!);
+        expect(result.rows).toHaveLength(1);
+        expect(result.rows[0]).toMatchObject({
+          exact_runtime: true,
+          exact_app_execute_count: true,
+          all_other_app_functions_denied: true,
+        });
+      } finally {
+        await client.query('rollback');
+        await client.query('reset session authorization');
+      }
+    });
+
+    it.each(['approve', 'reject'] as const)(
       'reserves an unclaimed verified FT after Owner %s, without an execution job',
       async (decision) => {
         const client = getClient();
@@ -5777,48 +5825,40 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
           );
           expect(eligible.rows[0]?.allowed).toBe(true);
           await client.query('set session authorization fetanagent_owner_control_runtime');
-          const visible = await client.query<{ allowed: boolean }>(
-            `select case when review_reason='settlement_failed'
-              then app.owner_can_resolve_cbe_bank_settlement_failed_payment(
-                $1::uuid,candidate_id) else false end as allowed
+          const visible = await client.query<{ review_reason: string }>(
+            `select review_reason
               from app.list_owner_cbe_bank_submitted_payments(
                 $1::uuid,'pending',25,0) where candidate_id=$2::uuid`,
             [getOwnerAuthUserId(), candidateId],
           );
-          expect(visible.rows).toEqual([{ allowed: true }]);
+          expect(visible.rows).toEqual([{ review_reason: 'settlement_failed_resolvable' }]);
           await client.query('reset session authorization');
+          await client.query('savepoint unsupported_prior_credit_decision');
+          await expect(
+            client.query(
+              `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true)`,
+              [getOwnerAuthUserId(), candidateId, randomUUID()],
+            ),
+          ).rejects.toThrow();
+          await client.query('rollback to savepoint unsupported_prior_credit_decision');
           await client.query('savepoint missing_confirmation');
           await expect(
             client.query(
               `select app.resolve_owner_cbe_bank_submitted_payment(
-              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,false)`,
+              $1::uuid,$2::uuid,$3::uuid,'approve',false)`,
               [getOwnerAuthUserId(), candidateId, randomUUID()],
             ),
           ).rejects.toThrow();
           await client.query('rollback to savepoint missing_confirmation');
-          await client.query('savepoint premature_approval');
-          await expect(
-            client.query(
-              `select app.resolve_owner_cbe_bank_submitted_payment(
-              $1::uuid,$2::uuid,$3::uuid,'approve',true,true)`,
-              [getOwnerAuthUserId(), candidateId, randomUUID()],
-            ),
-          ).rejects.toThrow();
-          await client.query('rollback to savepoint premature_approval');
           const requestId = randomUUID();
           const resolve = () =>
             client.query<{
               resolution: { resolutionId: string; status: string; alreadyRecorded: boolean };
             }>(
               `select app.resolve_owner_cbe_bank_submitted_payment(
-            $1::uuid,$2::uuid,$3::uuid,$4::text,true,$5::boolean) as resolution`,
-              [
-                getOwnerAuthUserId(),
-                candidateId,
-                requestId,
-                decision,
-                decision === 'manually_credited',
-              ],
+            $1::uuid,$2::uuid,$3::uuid,$4::text,true) as resolution`,
+              [getOwnerAuthUserId(), candidateId, requestId, decision],
             );
           const first = (await resolve()).rows[0]!.resolution;
           expect(first).toMatchObject({ status: decision, alreadyRecorded: false });
@@ -5899,7 +5939,7 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
           await expect(
             client.query(
               `select app.resolve_owner_cbe_bank_submitted_payment(
-            $1::uuid,$2::uuid,$3::uuid,'reject',true,false)`,
+            $1::uuid,$2::uuid,$3::uuid,'reject',true)`,
               [getOwnerAuthUserId(), candidateId, randomUUID()],
             ),
           ).rejects.toThrow();
@@ -5943,6 +5983,12 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
         );
         expect(opening.rowCount).toBe(1);
         expect(await eligible()).toBe(false);
+        const blocked = await client.query<{ review_reason: string }>(
+          `select review_reason from app.list_owner_cbe_bank_submitted_payments(
+            $1::uuid,'pending',25,0) where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), candidateId],
+        );
+        expect(blocked.rows).toEqual([{ review_reason: 'settlement_failed_blocked' }]);
         await client.query('rollback to savepoint opening_block');
         expect(await eligible()).toBe(true);
         await client.query('savepoint evidence_block');
@@ -5963,7 +6009,53 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
       }
     });
 
-    it('fails closed through both Owner dispatchers if a failed hold loses eligibility', async () => {
+    it('keeps a pause-affected failed settlement in investigation without Approve', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const { candidateId } = await fixtureVerifiedBankSettlementFailure(
+          client,
+          getOwnerAdminId(),
+          getOwnerAuthUserId(),
+        );
+        await client.query(
+          `insert into app.owner_provider_deposit_control_requests
+            (request_id,provider_code,requested_enabled,actor_admin_id)
+            values($1::uuid,'cbe_bank',false,$2::uuid)`,
+          [randomUUID(), getOwnerAdminId()],
+        );
+        await client.query('set session authorization fetanagent_owner_control_runtime');
+        const listed = await client.query<{
+          review_reason: string;
+          pause_review: boolean;
+        }>(
+          `select review_reason,
+            app.owner_payment_has_pause_history('cbe_bank',submitted_at,payment_at)
+              as pause_review
+            from app.list_owner_cbe_bank_submitted_payments(
+              $1::uuid,'pending',25,0) where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), candidateId],
+        );
+        expect(listed.rows).toEqual([
+          { review_reason: 'settlement_failed_blocked', pause_review: true },
+        ]);
+        await client.query('savepoint paused_approval');
+        await expect(
+          client.query(
+            `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,'approve',true)`,
+            [getOwnerAuthUserId(), candidateId, randomUUID()],
+          ),
+        ).rejects.toThrow('The verified payment is not ready for Owner resolution');
+        await client.query('rollback to savepoint paused_approval');
+        await client.query('reset session authorization');
+      } finally {
+        await client.query('rollback');
+        await client.query('reset session authorization');
+      }
+    });
+
+    it('fails closed through the Owner dispatcher if a failed hold loses eligibility', async () => {
       const client = getClient();
       await client.query('begin');
       try {
@@ -5992,17 +6084,17 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
               $1::uuid,$2::uuid,$3::uuid,'approve',true)`,
             [getOwnerAuthUserId(), candidateId, randomUUID()],
           ),
-        ).rejects.toThrow('A prior-credit confirmation is required');
+        ).rejects.toThrow('The verified payment is not ready for Owner resolution');
         await client.query('rollback to savepoint old_dispatcher');
-        await client.query('savepoint new_dispatcher');
+        await client.query('savepoint unsupported_prior_credit');
         await expect(
           client.query(
             `select app.resolve_owner_cbe_bank_submitted_payment(
-              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,true)`,
+              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true)`,
             [getOwnerAuthUserId(), candidateId, randomUUID()],
           ),
-        ).rejects.toThrow('The verified payment is not ready for Owner resolution');
-        await client.query('rollback to savepoint new_dispatcher');
+        ).rejects.toThrow('The Owner decision is unavailable');
+        await client.query('rollback to savepoint unsupported_prior_credit');
         const resolutions = await client.query<{ count: string }>(
           `select count(*)::text from app.owner_cbe_bank_stale_resolutions
             where candidate_id=$1::uuid`,
@@ -6080,7 +6172,7 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
           {
             candidate_id: candidateId,
             payment_status: 'pending',
-            review_reason: 'settlement_failed',
+            review_reason: 'settlement_failed_resolvable',
           },
         ]);
         const rejected = await client.query<{ candidate_id: string }>(
@@ -6110,10 +6202,10 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
         ]);
         const resolved = await client.query<{ resolution: { status: string } }>(
           `select app.resolve_owner_cbe_bank_submitted_payment(
-            $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,true) as resolution`,
+            $1::uuid,$2::uuid,$3::uuid,'approve',true) as resolution`,
           [getOwnerAuthUserId(), candidateId, randomUUID()],
         );
-        expect(resolved.rows[0]?.resolution.status).toBe('manually_credited');
+        expect(resolved.rows[0]?.resolution.status).toBe('approve');
         const correction = await client.query<{
           notification_stage: string;
           outcome_code: string;
@@ -6223,7 +6315,7 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
         await expect(
           client.query(
             `select app.resolve_owner_cbe_bank_submitted_payment(
-              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,true)`,
+              $1::uuid,$2::uuid,$3::uuid,'approve',true)`,
             [getOwnerAuthUserId(), later.candidate_id, randomUUID()],
           ),
         ).rejects.toThrow();
@@ -6278,7 +6370,7 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
         await expect(
           client.query(
             `select app.resolve_owner_cbe_bank_submitted_payment(
-              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,true)`,
+              $1::uuid,$2::uuid,$3::uuid,'approve',true)`,
             [getOwnerAuthUserId(), candidateId, randomUUID()],
           ),
         ).rejects.toThrow();
@@ -6291,10 +6383,10 @@ export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
         );
         const resolved = await client.query<{ resolution: { status: string } }>(
           `select app.resolve_owner_cbe_bank_submitted_payment(
-            $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,true) as resolution`,
+            $1::uuid,$2::uuid,$3::uuid,'approve',true) as resolution`,
           [getOwnerAuthUserId(), candidateId, randomUUID()],
         );
-        expect(resolved.rows[0]?.resolution.status).toBe('manually_credited');
+        expect(resolved.rows[0]?.resolution.status).toBe('approve');
         await client.query('select app.claim_telegram_deposit_outcome_notification()');
         const after = await client.query<{ notification_stage: string; status: string }>(
           `select notification_stage,status from app.telegram_deposit_outcome_deliveries

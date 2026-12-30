@@ -7959,7 +7959,7 @@ function canResolveCbeBankSubmittedPayment(value) {
 
 function canResolveCbeBankSettlementFailedPayment(value) {
   return value.status === 'pending' && value.reviewReason === 'settlement_failed' &&
-    value.canResolveSettlementFailed === true && value.paymentAt &&
+    value.canResolveSettlementFailed === true && !value.pauseReview && value.paymentAt &&
     value.receiverAccountId && value.amountMinor &&
     Number(value.amountMinor) >= 2500 && Number(value.amountMinor) <= 2500000;
 }
@@ -8091,41 +8091,41 @@ function cbeBankUnavailableForm(value) {
   return section;
 }
 
-async function resolveCbeBankSettlementFailedPayment(value, decision, form, button) {
+async function resolveCbeBankSettlementFailedPayment(value, decision, button) {
   if (!accessToken || receiverSmsOldBusy ||
       !canResolveCbeBankSettlementFailedPayment(value)) return;
-  if (decision === 'approve' && !form.elements.playerAlreadyCredited.checked) {
-    setNotice('Credit and verify this exact Player and amount in KemerBet before approving.');
-    return;
-  }
   const prompt = decision === 'approve'
-    ? 'Confirm you already credited Player ID ' + value.playerId + ' with ' +
-      minorEtb(value.amountMinor) + ' ETB in KemerBet and verified it completed? ' +
-      'FetanAgent will then send the customer a credited message.'
+    ? 'Approve this verified CBE Bank payment? FetanAgent will reserve the FT and send ' +
+      'the customer a credited message. You must credit Player ID ' + value.playerId +
+      ' with ' + minorEtb(value.amountMinor) + ' in KemerBet immediately afterward. ' +
+      'No automatic credit will run.'
     : 'Reject this verified CBE Bank payment after review? Confirm that the Player has not been credited for it.';
   if (!window.confirm(prompt)) return;
   receiverSmsOldBusy = true;
   button.disabled = true;
   const requestId = crypto.randomUUID();
-  const effectiveDecision = decision === 'approve' ? 'manually_credited' : 'reject';
   try {
     const response = await ownerRequest('/v1/owner/cbe-bank-submitted-payments/' +
       encodeURIComponent(value.candidateId) + '/resolve', {
         method: 'POST', headers: manualPaymentHeaders(requestId),
-        body: JSON.stringify({ decision: effectiveDecision, requestId, confirmed: true,
-          ...(decision === 'approve' ? { playerAlreadyCredited: true } : {}) }),
+        body: JSON.stringify({ decision, requestId, confirmed: true }),
       });
     if (!response.ok) throw new Error('cbe_bank_settlement_failed_resolution');
     const payload = await response.json();
-    if (payload?.resolution?.status !== effectiveDecision)
+    if (payload?.resolution?.status !== decision)
       throw new Error('cbe_bank_settlement_failed_resolution');
     manualPaymentStatusFilter.value = decision === 'approve' ? 'approved' : 'rejected';
     setNotice(decision === 'approve'
-      ? 'Earlier KemerBet credit recorded. The customer message is queued.'
+      ? 'Approved. Credit Player ID ' + value.playerId + ' with ' +
+        minorEtb(value.amountMinor) + ' in KemerBet now. The customer message is queued.'
       : 'Rejection recorded. The customer message is queued.');
   } catch (error) {
     if (!isSignedOutError(error))
-      setNotice('Decision status is uncertain. Refresh the submitted payments before trying again.');
+      setNotice(decision === 'approve'
+        ? 'Approval status is uncertain. Refresh submitted payments. If Approved, credit Player ID ' +
+          value.playerId + ' with ' + minorEtb(value.amountMinor) +
+          ' in KemerBet now. If Pending, do not credit until the decision is confirmed.'
+        : 'Rejection status is uncertain. Refresh submitted payments before trying again.');
   } finally {
     receiverSmsOldBusy = false;
     button.disabled = false;
@@ -8137,15 +8137,6 @@ function cbeBankSettlementFailedForm(value) {
   const section = document.createElement('form');
   section.className = 'manual-completion-form';
   section.addEventListener('submit',(event) => event.preventDefault());
-  const alreadyCreditedLabel = document.createElement('label');
-  alreadyCreditedLabel.className = 'confirmation-row';
-  const alreadyCreditedCheck = document.createElement('input');
-  alreadyCreditedCheck.type = 'checkbox';
-  alreadyCreditedCheck.name = 'playerAlreadyCredited';
-  const alreadyCreditedText = document.createElement('span');
-  alreadyCreditedText.textContent = 'I already credited Player ID ' + value.playerId +
-    ' with ' + minorEtb(value.amountMinor) + ' ETB in KemerBet and verified it completed.';
-  alreadyCreditedLabel.append(alreadyCreditedCheck,alreadyCreditedText);
   const actions = document.createElement('div');
   actions.className = 'request-actions';
   for (const [decision,label,className] of [
@@ -8157,10 +8148,10 @@ function cbeBankSettlementFailedForm(value) {
     button.className = className;
     button.textContent = label;
     button.addEventListener('click',() =>
-      void resolveCbeBankSettlementFailedPayment(value,decision,section,button));
+      void resolveCbeBankSettlementFailedPayment(value,decision,button));
     actions.append(button);
   }
-  section.append(alreadyCreditedLabel,actions);
+  section.append(actions);
   return section;
 }
 
@@ -8260,8 +8251,10 @@ function renderCbeBankSubmittedPayment(value) {
         ? 'The bank receipt was verified, but the payment is outside the one-hour window. Automatic credit did not start. Check this FT and Player before choosing an outcome.'
         : value.reviewReason === 'settlement_failed'
           ? (canResolveCbeBankSettlementFailedPayment(value)
-            ? 'The bank receipt was verified, but automatic credit did not start. Check this FT, receiving account, amount, and Player. Approve only after you have credited and verified this exact Player in KemerBet; then FetanAgent sends a credited message.'
+            ? 'The bank receipt was verified, but automatic credit did not start. Check this FT, receiving account, amount, and Player. Approve to reserve the FT and send the credited message, then credit this exact Player in KemerBet immediately. No automatic credit will run.'
             : 'The verified payment needs investigation. Do not manually credit the Player until its execution status is confirmed.')
+        : value.reviewReason === 'settlement_failed_blocked'
+          ? 'The verified payment needs investigation. Do not credit the Player or retry this FT until its execution status is confirmed.'
         : value.reviewReason === 'source_unavailable'
           ? 'The public CBE receipt is unavailable. Confirm the exact FT, amount, and displayed receiving account in your CBE bank history before choosing an outcome. Your decision stops automatic lookup and reserves the FT; after approval, credit the Player in KemerBet immediately.'
         : 'Pending does not mean automatic credit has stopped. Check the exact FT and execution status before any manual KemerBet credit.';

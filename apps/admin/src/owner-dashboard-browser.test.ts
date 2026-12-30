@@ -1771,7 +1771,7 @@ describe('Owner manual payment review', () => {
     expect(paymentActionLabels(unverifiedCard)).toEqual([]);
   });
 
-  it('offers verified settlement failure decisions only with backend eligibility and prior credit', async () => {
+  it('offers verified settlement failure approval before the Owner credits KemerBet', async () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const payment = {
       candidateId,
@@ -1797,13 +1797,13 @@ describe('Owner manual payment review', () => {
         if (url === `/v1/owner/cbe-bank-submitted-payments/${candidateId}/resolve`) {
           const body = JSON.parse(String(init.body)) as Record<string, unknown>;
           expect(body).toMatchObject({
-            decision: 'manually_credited',
-            playerAlreadyCredited: true,
+            decision: 'approve',
             confirmed: true,
           });
+          expect(body).not.toHaveProperty('playerAlreadyCredited');
           expect(init.headers).toMatchObject({ 'x-idempotency-key': body.requestId });
           return response(200, {
-            resolution: { resolutionId: candidateId, status: 'manually_credited' },
+            resolution: { resolutionId: candidateId, status: 'approve' },
           });
         }
         if (url.startsWith('/v1/owner/cbe-bank-submitted-payments?'))
@@ -1827,26 +1827,11 @@ describe('Owner manual payment review', () => {
       'Approve',
       'Reject',
     ]);
-    expect(JSON.stringify(card)).toContain('already credited Player ID');
-    const input = new FakeElement();
-    const controls = new FakeElement();
-    controls.elements.playerAlreadyCredited = input;
+    expect(JSON.stringify(card)).toContain('credit this exact Player in KemerBet immediately');
     await browser.call(
       'resolveCbeBankSettlementFailedPayment',
       payment,
       'approve',
-      controls,
-      new FakeElement(),
-    );
-    expect(browser.fetchCalls.some(({ url }) => url.endsWith(`/${candidateId}/resolve`))).toBe(
-      false,
-    );
-    input.checked = true;
-    await browser.call(
-      'resolveCbeBankSettlementFailedPayment',
-      payment,
-      'approve',
-      controls,
       new FakeElement(),
     );
     expect(browser.fetchCalls.some(({ url }) => url.endsWith(`/${candidateId}/resolve`))).toBe(
@@ -1856,6 +1841,8 @@ describe('Owner manual payment review', () => {
     for (const unsafe of [
       { canResolveSettlementFailed: false },
       { canResolveSettlementFailed: undefined },
+      { reviewReason: 'settlement_failed_blocked' },
+      { pauseReview: true },
       { paymentAt: null },
       { amountMinor: null },
       { status: 'rejected' },
@@ -1870,6 +1857,41 @@ describe('Owner manual payment review', () => {
         ),
       ).toBe(false);
     }
+  });
+
+  it('explains manual credit after an uncertain failed-settlement approval response', async () => {
+    const payment = {
+      candidateId: '22222222-2222-4222-8222-222222222222',
+      referenceMasked: '***BCDE',
+      reference: 'FT26001ABCDE',
+      submittedAt: '2026-12-30T10:00:00Z',
+      playerId: '12345678',
+      paymentAt: '2026-12-30T09:59:00Z',
+      amountMinor: '23000',
+      receiverAccountId: '55555555-5555-4555-8555-555555555555',
+      receiverAccountMasked: '***8468',
+      receiverAccount: '1000804108468',
+      status: 'pending',
+      statusDetail: 'Verified receipt held for Owner review',
+      reviewReason: 'settlement_failed',
+      canResolveSettlementFailed: true,
+      pauseReview: false,
+      completedAt: null,
+    };
+    const browser = ownerBrowserHarness(503, { confirm: true });
+    await browser.signIn();
+    await browser.call(
+      'resolveCbeBankSettlementFailedPayment',
+      payment,
+      'approve',
+      new FakeElement(),
+    );
+    expect(browser.element('#notice').textContent).toContain(
+      'If Approved, credit Player ID 12345678 with 230.00 ETB in KemerBet now.',
+    );
+    expect(browser.element('#notice').textContent).toContain(
+      'If Pending, do not credit until the decision is confirmed.',
+    );
   });
 
   it('shows Approve and Reject only after a bank lookup reaches source-unavailable review', async () => {

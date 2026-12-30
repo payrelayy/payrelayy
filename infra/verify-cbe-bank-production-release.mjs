@@ -39,7 +39,12 @@ assert.match(
   sudoers,
   new RegExp(`sha256:${helperDigest} /usr/local/sbin/fetanagent-production-deploy-helper-v2`),
 );
-assert.match(rotation, new RegExp(`SUCCESSOR_SHA256='${helperDigest}'`));
+// This is a sealed historical rotation. Its successor is the predecessor of
+// the hosted-staging retirement rotation, not the current helper source.
+assert.match(
+  rotation,
+  /SUCCESSOR_SHA256='9552bd3fb9c2f1fa3cf60ff1d47c583702af1a9020e716b16186a531ddc12e1e'/u,
+);
 assert.match(
   rotation,
   /PREDECESSOR_SHA256='fc43f0e001e66e3fcc79e650499488ffe0fd2b40d4d7ce4179e06241d4d54586'/u,

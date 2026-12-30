@@ -240,7 +240,7 @@ jobs:
                   'telegram_player_validation_http_replays_mirror_fingerprint'),
                 ('app.telegram_player_validation_http_replays'::regclass,
                   'telegram_player_validation_http_replays_immutable'))
-                and tgenabled in ('O', 'A')")"
+                and tgenabled in ('O', 'A'))")"
           [[ "$ready" == 't' ]] || {
             echo '::error::The exact prune migration, valid age indexes, mirrors, and guards are required.' >&2
             exit 1

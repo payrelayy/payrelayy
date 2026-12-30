@@ -125,6 +125,13 @@ Player `:submit`, and missing-key rows are excluded from eligibility.
 This is a design proof, not authorization to prune. A production release
 needs all of the following in a separate review:
 
+The production Supabase GitHub Integration's **Deploy to production** setting
+was found On during the compact migration release and has since been turned
+Off. Merging a migration PR must not be treated as deployment. Future schema
+changes use the exact-main, guarded
+`.github/workflows/supabase-production-release.yml`, followed by a read-only
+live schema and trigger check before any operator batch.
+
 1. The compact live mirrors are deployed; **either** both historical backfill
    cursors reached completion with exact-key checks,
    **or** a separately reviewed atomic mirror-plus-prune function proves the

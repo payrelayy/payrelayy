@@ -157,9 +157,11 @@ The workflow creates a copy of that overlay for the sealed release and inserts
 change. This server choice does not enable the Kamatera Windows Companion flag.
 
 1. First deploy a compatible bridge with `confirm_routine_idle_probe_v2=disabled`
-   and the existing signed routine transport enabled. Verify bridge health,
-   ordinary v1 leasing, and HTTP 503 for an unsigned empty v2 request. Keep
-   the v2 database function ungranted. The older live bridge rejects an extra
+   and the existing signed routine transport enabled. Verify bridge health and
+   ordinary v1 leasing. The reviewed predecessor gateway omitted both Player
+   and broker idle paths, so its public broker idle request returns HTTP 404
+   even though the bridge's dormant handler would return 503. Keep the v2
+   database function ungranted. The older live bridge rejects an extra
    executable broker function during startup, so granting before this stage
    risks taking routine deposits offline.
 2. On a later reviewed main commit, dispatch `mode=deploy-inert`,
@@ -170,12 +172,18 @@ change. This server choice does not enable the Kamatera Windows Companion flag.
    `DEPLOY CBE BIRR LIVE WITH SIGNED ROUTINE IDLE V2` and the normal exact
    project, droplet, and main SHA bindings. The workflow requires the live
    predecessor to be a healthy main ancestor with the reviewed bridge catalog
-   preflight blob and a dormant v2 route. Only then does it check the exact
+   preflight and gateway blobs, plus the exact public 404 route. Only then does it check the exact
    probe source, owner, settings, ACL, and heartbeat table, grant execution if
-   previously ungranted, deploy the optional overlay, and require HTTP 400
-   for an empty v2 request. The signed v1 route must remain HTTP 400. A
+   previously ungranted, deploy the optional overlay and the new gateway
+   allowlist, and require HTTP 400 for an empty v2 request. A disabled server
+   on the new gateway returns 503; the signed v1 route must remain HTTP 400. A
    different current release SHA is required; the helper never reactivates
    an already current release with changed inputs.
+   A single guarded cutover is possible here because the pre-grant check pins
+   both old blobs and the healthy live predecessor, while the normal sealed
+   release builds and switches the new gateway with the bridge. No idle probe
+   client is enabled at this stage. If the cutover fails, the rollback restores
+   the old gateway's HTTP 404 before revoking a newly added grant.
 3. Only after the server route and grant pass may an operator install the
    reviewed Companion package on Kamatera and enable
    `-EnableRoutineIdleProbeV2` for one idle-safe canary restart. Record equal
@@ -190,7 +198,7 @@ change. This server choice does not enable the Kamatera Windows Companion flag.
    returned to the default-off route by a later reviewed main deployment with
    `confirm_routine_idle_probe_v2=disabled`. The workflow attempts to revoke
    a grant it added only after a failed deployment has restored and verified
-   the healthy v1-only predecessor. If host rollback or route state is
+   the healthy v1-only predecessor and its public broker idle route returns 404. If host rollback or route state is
    uncertain, it retains the grant for operator investigation rather than
    risking the still-running bridge. Do not change financial switches or
    delete payment claims, final-action fences, or result-bearing v1 replays.

@@ -32,15 +32,15 @@ const createdAt = new Date('2026-08-15T12:00:00.000Z');
 const config = {
   connection: {
     database: 'postgres',
-    host: 'db.spzpiyxheappsfyswewl.supabase.co',
+    host: 'db.xzztugbgtulptnbpoelr.supabase.co',
     password: 'test-password',
     port: 5432,
     user: 'fetanagent_customer_web_runtime',
   },
-  deploymentTarget: 'staging',
+  deploymentTarget: 'production',
   enabled: true,
-  projectReference: 'spzpiyxheappsfyswewl',
-  stage: 'staging',
+  projectReference: 'xzztugbgtulptnbpoelr',
+  stage: 'production',
   tlsMode: 'verify-full',
 } satisfies Extract<CustomerWebWorkspaceConfig, { readonly enabled: true }>;
 
@@ -185,7 +185,7 @@ describe('dedicated customer workspace Postgres runtime', () => {
       application_name: 'fetanagent-customer-web',
       connectionTimeoutMillis: 5_000,
       database: 'postgres',
-      host: 'db.spzpiyxheappsfyswewl.supabase.co',
+      host: 'db.xzztugbgtulptnbpoelr.supabase.co',
       idleTimeoutMillis: 10_000,
       idle_in_transaction_session_timeout: 5_000,
       lock_timeout: 1_000,
@@ -242,8 +242,14 @@ describe('dedicated customer workspace Postgres runtime', () => {
     expect(() =>
       createCustomerWorkspacePoolConfig({
         ...productionConfig,
-        connection: { ...productionConfig.connection, host: config.connection.host },
+        connection: { ...productionConfig.connection, host: 'db.other-project.supabase.co' },
       } as CustomerWebWorkspaceConfig & { readonly enabled: true }),
+    ).toThrow(CustomerWorkspaceRuntimeUnavailableError);
+    expect(() =>
+      createCustomerWorkspacePoolConfig({
+        ...productionConfig,
+        deploymentTarget: 'staging',
+      } as unknown as typeof productionConfig),
     ).toThrow(CustomerWorkspaceRuntimeUnavailableError);
     expect(() =>
       createCustomerWorkspacePoolConfig({

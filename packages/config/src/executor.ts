@@ -21,12 +21,8 @@ import {
 
 export const KEMERBET_EXECUTOR_DATABASE_RUNTIME_ROLE =
   'fetanagent_deposit_executor_runtime' as const;
-export type KemerBetExecutorDeploymentTarget = 'staging' | 'production';
+export type KemerBetExecutorDeploymentTarget = 'production';
 export const KEMERBET_EXECUTOR_DATABASE_TARGETS = Object.freeze({
-  staging: Object.freeze({
-    projectReference: 'spzpiyxheappsfyswewl' as const,
-    host: 'db.spzpiyxheappsfyswewl.supabase.co' as const,
-  }),
   production: Object.freeze({
     projectReference: 'xzztugbgtulptnbpoelr' as const,
     host: 'db.xzztugbgtulptnbpoelr.supabase.co' as const,
@@ -442,10 +438,8 @@ function decodedUrlComponent(value: string): string {
 
 function loadDeploymentTarget(environment: NodeJS.ProcessEnv): KemerBetExecutorDeploymentTarget {
   const value = environment.KEMERBET_EXECUTOR_DEPLOYMENT_TARGET;
-  if (value !== 'staging' && value !== 'production') {
-    throw new Error(
-      'KEMERBET_EXECUTOR_DEPLOYMENT_TARGET must be explicitly set to staging or production.',
-    );
+  if (value !== 'production') {
+    throw new Error('KEMERBET_EXECUTOR_DEPLOYMENT_TARGET must be explicitly set to production.');
   }
   return value;
 }

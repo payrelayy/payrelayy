@@ -22,9 +22,8 @@ import {
   CUSTOMER_WEB_PRODUCTION_DATABASE_URL_SECRET_FILE,
   CUSTOMER_WEB_PRODUCTION_RATE_LIMIT_HMAC_SECRET_FILE,
   CUSTOMER_WEB_PRODUCTION_SUPABASE_PUBLISHABLE_KEY_SECRET_FILE,
-  CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
-  CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE,
-  CUSTOMER_WEB_STAGING_DATABASE_SESSION_POOLER_HOST,
+  CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN,
+  CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE,
   loadCustomerWebAuthConfig,
   loadCustomerWebDepositConfig,
   loadCustomerWebDryRunDepositProofConfig,
@@ -90,27 +89,27 @@ describe('customer web auth configuration', () => {
     });
   });
 
-  it('loads only the exact staging origin and a current publishable key', () => {
+  it('loads only the exact production origin and a current publishable key', () => {
     const config = loadCustomerWebAuthConfig({
-      CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+      CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
       CUSTOMER_WEB_SUPABASE_PUBLISHABLE_KEY: publishableKey,
-      CUSTOMER_WEB_SUPABASE_URL: CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
+      CUSTOMER_WEB_SUPABASE_URL: CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN,
       INTERNAL_CUSTOMER_WEB_AUTH_RUNTIME_ENABLED: 'true',
     });
 
     expect(config).toEqual({
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       enabled: true,
       passwordRecoveryRedirectUrl: 'https://fetanagent.com/auth/recovery',
-      projectReference: CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE,
+      projectReference: CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE,
       supabasePublishableKey: publishableKey,
-      supabaseUrl: 'https://spzpiyxheappsfyswewl.supabase.co',
+      supabaseUrl: 'https://xzztugbgtulptnbpoelr.supabase.co',
     });
     expect(redactedCustomerWebAuthConfigForLog(config)).toEqual({
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       enabled: true,
       passwordRecoveryRedirectUrl: 'https://fetanagent.com/auth/recovery',
-      projectReference: CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE,
+      projectReference: CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE,
       publishableKeyConfigured: true,
       supabaseOriginConfigured: true,
     });
@@ -123,10 +122,10 @@ describe('customer web auth configuration', () => {
     const readSecretFile = vi.fn(() => `${publishableKey}\n`);
     const config = loadCustomerWebAuthConfig(
       {
-        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
         CUSTOMER_WEB_SUPABASE_PUBLISHABLE_KEY_FILE:
           CUSTOMER_WEB_PRODUCTION_SUPABASE_PUBLISHABLE_KEY_SECRET_FILE,
-        CUSTOMER_WEB_SUPABASE_URL: CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
+        CUSTOMER_WEB_SUPABASE_URL: CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN,
         INTERNAL_CUSTOMER_WEB_AUTH_RUNTIME_ENABLED: 'true',
         NODE_ENV: 'production',
       },
@@ -144,8 +143,8 @@ describe('customer web auth configuration', () => {
 
   it('rejects direct, wrong, dual, relative, unreadable, and multiline production key inputs', () => {
     const enabled = {
-      CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
-      CUSTOMER_WEB_SUPABASE_URL: CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
+      CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
+      CUSTOMER_WEB_SUPABASE_URL: CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN,
       INTERNAL_CUSTOMER_WEB_AUTH_RUNTIME_ENABLED: 'true',
     } as const;
     expect(() =>
@@ -196,7 +195,7 @@ describe('customer web auth configuration', () => {
   it('rejects alternate origins, secret keys, service-role material, and malformed keys', () => {
     const loadWith = (url: string, key: string) =>
       loadCustomerWebAuthConfig({
-        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
         CUSTOMER_WEB_SUPABASE_PUBLISHABLE_KEY: key,
         CUSTOMER_WEB_SUPABASE_URL: url,
         INTERNAL_CUSTOMER_WEB_AUTH_RUNTIME_ENABLED: 'true',
@@ -206,25 +205,25 @@ describe('customer web auth configuration', () => {
       'match the explicit customer-web deployment target',
     );
     expect(() =>
-      loadWith(CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN, `sb_secret_${'a'.repeat(32)}`),
+      loadWith(CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN, `sb_secret_${'a'.repeat(32)}`),
     ).toThrow('current Supabase publishable key');
-    expect(() => loadWith(CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN, 'service_role')).toThrow(
+    expect(() => loadWith(CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN, 'service_role')).toThrow(
       'current Supabase publishable key',
     );
-    expect(() => loadWith(CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN, 'eyJ.fake.jwt')).toThrow(
+    expect(() => loadWith(CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN, 'eyJ.fake.jwt')).toThrow(
       'current Supabase publishable key',
     );
     expect(() =>
-      loadWith(CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN, `sb_publishable_${'a'.repeat(19)}`),
+      loadWith(CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN, `sb_publishable_${'a'.repeat(19)}`),
     ).toThrow('current Supabase publishable key');
     expect(() =>
-      loadWith(CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN, `sb_publishable_${'a'.repeat(20)}`),
+      loadWith(CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN, `sb_publishable_${'a'.repeat(20)}`),
     ).not.toThrow();
     expect(() =>
-      loadWith(CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN, `sb_publishable_${'a'.repeat(256)}`),
+      loadWith(CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN, `sb_publishable_${'a'.repeat(256)}`),
     ).not.toThrow();
     expect(() =>
-      loadWith(CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN, `sb_publishable_${'a'.repeat(257)}`),
+      loadWith(CUSTOMER_WEB_PRODUCTION_SUPABASE_ORIGIN, `sb_publishable_${'a'.repeat(257)}`),
     ).toThrow('current Supabase publishable key');
   });
 
@@ -247,11 +246,11 @@ describe('customer web auth configuration', () => {
       loadCustomerWebAuthConfig({
         CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
         CUSTOMER_WEB_SUPABASE_PUBLISHABLE_KEY: publishableKey,
-        CUSTOMER_WEB_SUPABASE_URL: CUSTOMER_WEB_STAGING_SUPABASE_ORIGIN,
+        CUSTOMER_WEB_SUPABASE_URL: 'https://other-project.supabase.co',
         INTERNAL_CUSTOMER_WEB_AUTH_RUNTIME_ENABLED: 'true',
       }),
     ).toThrow('match the explicit customer-web deployment target');
-    for (const target of [undefined, 'Production', 'prod']) {
+    for (const target of [undefined, 'Production', 'prod', 'staging']) {
       expect(() =>
         loadCustomerWebAuthConfig({
           CUSTOMER_WEB_DEPLOYMENT_TARGET: target,
@@ -737,9 +736,9 @@ describe('customer web workspace configuration', () => {
     });
   });
 
-  it('loads only the exact staging direct host, role, database, port, and verify-full mode', () => {
+  it('loads only the exact production direct host, role, database, port, and verify-full mode', () => {
     const config = loadCustomerWebWorkspaceConfig({
-      CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+      CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
       CUSTOMER_WEB_DATABASE_URL: databaseUrl,
       INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
     });
@@ -747,24 +746,24 @@ describe('customer web workspace configuration', () => {
     expect(config).toEqual({
       connection: {
         database: 'postgres',
-        host: 'db.spzpiyxheappsfyswewl.supabase.co',
+        host: 'db.xzztugbgtulptnbpoelr.supabase.co',
         password: 'db-password',
         port: 5432,
         user: 'fetanagent_customer_web_runtime',
       },
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       enabled: true,
-      projectReference: CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE,
-      stage: 'staging',
+      projectReference: CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE,
+      stage: 'production',
       tlsMode: 'verify-full',
     });
     const redacted = redactedCustomerWebWorkspaceConfigForLog(config);
     expect(redacted).toEqual({
       connectionConfigured: true,
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       enabled: true,
-      projectReference: 'spzpiyxheappsfyswewl',
-      stage: 'staging',
+      projectReference: 'xzztugbgtulptnbpoelr',
+      stage: 'production',
       tlsMode: 'verify-full',
     });
     expect(JSON.stringify(redacted)).not.toContain('db-password');
@@ -772,19 +771,19 @@ describe('customer web workspace configuration', () => {
   });
 
   it('loads the exact target-bound session-pooler host and suffixed runtime role', () => {
-    const stagingPoolerDatabaseUrl = `postgresql://${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}.${CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE}:db-password@${CUSTOMER_WEB_STAGING_DATABASE_SESSION_POOLER_HOST}:5432/postgres?sslmode=verify-full`;
+    const directProductionPoolerDatabaseUrl = `postgresql://${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}.${CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE}:db-password@${CUSTOMER_WEB_PRODUCTION_DATABASE_SESSION_POOLER_HOST}:5432/postgres?sslmode=verify-full`;
     expect(
       loadCustomerWebWorkspaceConfig({
-        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
-        CUSTOMER_WEB_DATABASE_URL: stagingPoolerDatabaseUrl,
+        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
+        CUSTOMER_WEB_DATABASE_URL: directProductionPoolerDatabaseUrl,
         INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
       }),
     ).toMatchObject({
       connection: {
-        host: CUSTOMER_WEB_STAGING_DATABASE_SESSION_POOLER_HOST,
-        user: `${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}.${CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE}`,
+        host: CUSTOMER_WEB_PRODUCTION_DATABASE_SESSION_POOLER_HOST,
+        user: `${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}.${CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE}`,
       },
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
     });
 
     const production = CUSTOMER_WEB_DEPLOYMENT_TARGETS.production;
@@ -823,7 +822,10 @@ describe('customer web workspace configuration', () => {
     expect(() =>
       loadCustomerWebWorkspaceConfig({
         CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
-        CUSTOMER_WEB_DATABASE_URL: databaseUrl,
+        CUSTOMER_WEB_DATABASE_URL: databaseUrl.replace(
+          CUSTOMER_WEB_DATABASE_DIRECT_HOST,
+          'db.other-project.supabase.co',
+        ),
         INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
       }),
     ).toThrow('must match the explicit deployment target');
@@ -833,7 +835,7 @@ describe('customer web workspace configuration', () => {
         CUSTOMER_WEB_DATABASE_URL: productionDatabaseUrl,
         INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
       }),
-    ).toThrow('must match the explicit deployment target');
+    ).toThrow('must be explicitly set to production');
     for (const target of [undefined, 'Production', 'prod']) {
       expect(() =>
         loadCustomerWebWorkspaceConfig({
@@ -849,7 +851,7 @@ describe('customer web workspace configuration', () => {
     const readSecretFile = vi.fn(() => `${databaseUrl}\n`);
     const config = loadCustomerWebWorkspaceConfig(
       {
-        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
         CUSTOMER_WEB_DATABASE_URL_FILE: 'C:\\runtime-secrets\\customer-web-database-url',
         INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
       },
@@ -865,7 +867,7 @@ describe('customer web workspace configuration', () => {
     expect(
       loadCustomerWebWorkspaceConfig(
         {
-          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
           CUSTOMER_WEB_DATABASE_URL_FILE: CUSTOMER_WEB_PRODUCTION_DATABASE_URL_SECRET_FILE,
           INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
           NODE_ENV: 'production',
@@ -875,7 +877,7 @@ describe('customer web workspace configuration', () => {
     ).toMatchObject({ enabled: true });
     expect(() =>
       loadCustomerWebWorkspaceConfig({
-        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
         CUSTOMER_WEB_DATABASE_URL: databaseUrl,
         INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
         NODE_ENV: 'production',
@@ -884,7 +886,7 @@ describe('customer web workspace configuration', () => {
     expect(() =>
       loadCustomerWebWorkspaceConfig(
         {
-          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
           CUSTOMER_WEB_DATABASE_URL: '',
           CUSTOMER_WEB_DATABASE_URL_FILE: CUSTOMER_WEB_PRODUCTION_DATABASE_URL_SECRET_FILE,
           INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
@@ -896,7 +898,7 @@ describe('customer web workspace configuration', () => {
     expect(() =>
       loadCustomerWebWorkspaceConfig(
         {
-          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
           CUSTOMER_WEB_DATABASE_URL_FILE: '/tmp/customer-web-database-url',
           INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
           NODE_ENV: 'production',
@@ -909,7 +911,7 @@ describe('customer web workspace configuration', () => {
   it('rejects ambiguous, relative, unreadable, empty, and multiline secret inputs', () => {
     expect(() =>
       loadCustomerWebWorkspaceConfig({
-        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
         CUSTOMER_WEB_DATABASE_URL: databaseUrl,
         CUSTOMER_WEB_DATABASE_URL_FILE: 'C:\\secret',
         INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
@@ -917,7 +919,7 @@ describe('customer web workspace configuration', () => {
     ).toThrow('must not both be configured');
     expect(() =>
       loadCustomerWebWorkspaceConfig({
-        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
         CUSTOMER_WEB_DATABASE_URL_FILE: 'relative-secret',
         INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
       }),
@@ -925,7 +927,7 @@ describe('customer web workspace configuration', () => {
     expect(() =>
       loadCustomerWebWorkspaceConfig(
         {
-          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
           CUSTOMER_WEB_DATABASE_URL_FILE: 'C:\\secret',
           INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
         },
@@ -935,7 +937,7 @@ describe('customer web workspace configuration', () => {
     expect(() =>
       loadCustomerWebWorkspaceConfig(
         {
-          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
           CUSTOMER_WEB_DATABASE_URL_FILE: 'C:\\secret',
           INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
         },
@@ -945,7 +947,7 @@ describe('customer web workspace configuration', () => {
     expect(() =>
       loadCustomerWebWorkspaceConfig(
         {
-          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
           CUSTOMER_WEB_DATABASE_URL_FILE: 'C:\\secret',
           INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
         },
@@ -955,7 +957,7 @@ describe('customer web workspace configuration', () => {
     expect(() =>
       loadCustomerWebWorkspaceConfig(
         {
-          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+          CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
           CUSTOMER_WEB_DATABASE_URL_FILE: 'C:\\secret',
           INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
         },
@@ -971,9 +973,9 @@ describe('customer web workspace configuration', () => {
   it.each([
     databaseUrl.replace(CUSTOMER_WEB_DATABASE_DIRECT_HOST, 'db.example.test'),
     databaseUrl.replace(CUSTOMER_WEB_DATABASE_RUNTIME_ROLE, 'postgres'),
-    `postgresql://${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}:db-password@${CUSTOMER_WEB_STAGING_DATABASE_SESSION_POOLER_HOST}:5432/postgres?sslmode=verify-full`,
-    `postgresql://${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}.${CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE}:db-password@${CUSTOMER_WEB_PRODUCTION_DATABASE_SESSION_POOLER_HOST}:5432/postgres?sslmode=verify-full`,
-    `postgresql://${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}.${CUSTOMER_WEB_STAGING_SUPABASE_PROJECT_REFERENCE}:db-password@${CUSTOMER_WEB_STAGING_DATABASE_SESSION_POOLER_HOST}:6543/postgres?sslmode=verify-full`,
+    `postgresql://${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}:db-password@${CUSTOMER_WEB_PRODUCTION_DATABASE_SESSION_POOLER_HOST}:5432/postgres?sslmode=verify-full`,
+    `postgresql://${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}.other-project:db-password@${CUSTOMER_WEB_PRODUCTION_DATABASE_SESSION_POOLER_HOST}:5432/postgres?sslmode=verify-full`,
+    `postgresql://${CUSTOMER_WEB_DATABASE_RUNTIME_ROLE}.${CUSTOMER_WEB_PRODUCTION_SUPABASE_PROJECT_REFERENCE}:db-password@${CUSTOMER_WEB_PRODUCTION_DATABASE_SESSION_POOLER_HOST}:6543/postgres?sslmode=verify-full`,
     databaseUrl.replace(':5432/', ':6543/'),
     databaseUrl.replace('/postgres?', '/template1?'),
     databaseUrl.replace('sslmode=verify-full', 'sslmode=require'),
@@ -983,7 +985,7 @@ describe('customer web workspace configuration', () => {
     let thrown: unknown;
     try {
       loadCustomerWebWorkspaceConfig({
-        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'staging',
+        CUSTOMER_WEB_DEPLOYMENT_TARGET: 'production',
         CUSTOMER_WEB_DATABASE_URL: unsafeUrl,
         INTERNAL_CUSTOMER_WEB_WORKSPACE_RUNTIME_ENABLED: 'true',
       });

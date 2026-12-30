@@ -8,7 +8,7 @@ import {
   OWNER_CONTROL_DATABASE_POOLER_HOST,
   OWNER_CONTROL_DATABASE_RUNTIME_ROLE,
   OWNER_CONTROL_DATABASE_POOLER_RUNTIME_ROLE,
-  OWNER_CONTROL_STAGING_PROJECT_REFERENCE,
+  OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE,
   OWNER_CONTROL_TELEGRAM_BOT_USERNAME,
   loadOwnerControlConfig,
   redactedOwnerControlConfigForLog,
@@ -16,7 +16,7 @@ import {
 
 const databaseUrl = `postgresql://fetanagent_owner_control_runtime:password@${OWNER_CONTROL_DATABASE_DIRECT_HOST}:5432/postgres?sslmode=verify-full`;
 const poolerDatabaseUrl = `postgresql://${OWNER_CONTROL_DATABASE_POOLER_RUNTIME_ROLE}:password@${OWNER_CONTROL_DATABASE_POOLER_HOST}:5432/postgres?sslmode=verify-full`;
-const publishableKey = 'sb_publishable_test_key_for_staging_only';
+const publishableKey = 'sb_publishable_test_key_for_production';
 const receiverReferenceEncryptionMaster = 'c'.repeat(64);
 const receiverReferenceFingerprintMaster = 'd'.repeat(64);
 const cbeBirrLookupEncryptionMaster = 'e'.repeat(64);
@@ -45,9 +45,9 @@ function enabledEnvironment(): NodeJS.ProcessEnv {
   return {
     NODE_ENV: 'test',
     INTERNAL_OWNER_CONTROL_RUNTIME_ENABLED: 'true',
-    OWNER_CONTROL_DEPLOYMENT_TARGET: 'staging',
+    OWNER_CONTROL_DEPLOYMENT_TARGET: 'production',
     OWNER_CONTROL_DATABASE_URL: databaseUrl,
-    OWNER_CONTROL_SUPABASE_URL: `https://${OWNER_CONTROL_STAGING_PROJECT_REFERENCE}.supabase.co`,
+    OWNER_CONTROL_SUPABASE_URL: `https://${OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE}.supabase.co`,
     OWNER_CONTROL_SUPABASE_PUBLISHABLE_KEY: publishableKey,
     OWNER_RECEIVER_REFERENCE_ENCRYPTION_MASTER: receiverReferenceEncryptionMaster,
     OWNER_RECEIVER_REFERENCE_FINGERPRINT_MASTER: receiverReferenceFingerprintMaster,
@@ -103,15 +103,15 @@ describe('Owner-control configuration', () => {
     expect(OWNER_CONTROL_TELEGRAM_BOT_USERNAME).toBe('fetanagentbot');
   });
 
-  it('accepts only the exact staging project, dedicated role, pinned database routes, and verify-full URL', () => {
+  it('accepts only the exact production project, dedicated role, pinned database routes, and verify-full URL', () => {
     expect(loadOwnerControlConfig(enabledEnvironment()).runtime).toMatchObject({
       enabled: true,
       cbeBirrLookupKeyMaterial: { configured: false },
       companionDevicePairing: { serverSignerKeyId: undefined, configured: false },
       devicePairing: { assignmentSignerKeyId: undefined, configured: false },
-      deploymentTarget: 'staging',
-      projectReference: OWNER_CONTROL_STAGING_PROJECT_REFERENCE,
-      stage: 'staging',
+      deploymentTarget: 'production',
+      projectReference: OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE,
+      stage: 'production',
       tlsMode: 'verify-full',
       connection: {
         host: OWNER_CONTROL_DATABASE_DIRECT_HOST,
@@ -277,21 +277,24 @@ describe('Owner-control configuration', () => {
     expect(() =>
       loadOwnerControlConfig({
         ...productionEnvironment,
-        OWNER_CONTROL_DATABASE_URL: databaseUrl,
+        OWNER_CONTROL_DATABASE_URL: databaseUrl.replace(
+          OWNER_CONTROL_DATABASE_DIRECT_HOST,
+          'db.other-project.supabase.co',
+        ),
       }),
     ).toThrow('must match the explicit deployment target');
     expect(() =>
       loadOwnerControlConfig({
         ...productionEnvironment,
-        OWNER_CONTROL_SUPABASE_URL: OWNER_CONTROL_DATABASE_TARGETS.staging.supabaseUrl,
+        OWNER_CONTROL_SUPABASE_URL: 'https://other-project.supabase.co',
       }),
     ).toThrow('must match the explicit deployment target');
     expect(() =>
       loadOwnerControlConfig({
         ...enabledEnvironment(),
-        OWNER_CONTROL_DATABASE_URL: productionDirectUrl,
+        OWNER_CONTROL_DEPLOYMENT_TARGET: 'staging',
       }),
-    ).toThrow('must match the explicit deployment target');
+    ).toThrow('must be explicitly set to production');
   });
 
   it('rejects a missing, differently cased, or unknown deployment target', () => {
@@ -363,7 +366,7 @@ describe('Owner-control configuration', () => {
     expect(configured.runtime).toMatchObject({
       routineEnrollmentReceiptSigner: {
         configured: true,
-        signerKeyId: 'telebirr-routine-enrollment-staging-v1',
+        signerKeyId: 'telebirr-routine-enrollment-production-v1',
         privateKeyPkcs8: key,
       },
     });
@@ -424,9 +427,9 @@ describe('Owner-control configuration', () => {
       {
         NODE_ENV: 'production',
         INTERNAL_OWNER_CONTROL_RUNTIME_ENABLED: 'true',
-        OWNER_CONTROL_DEPLOYMENT_TARGET: 'staging',
+        OWNER_CONTROL_DEPLOYMENT_TARGET: 'production',
         OWNER_CONTROL_DATABASE_URL_FILE: '/run/secrets/owner_control_database_url',
-        OWNER_CONTROL_SUPABASE_URL: `https://${OWNER_CONTROL_STAGING_PROJECT_REFERENCE}.supabase.co`,
+        OWNER_CONTROL_SUPABASE_URL: `https://${OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE}.supabase.co`,
         OWNER_CONTROL_SUPABASE_PUBLISHABLE_KEY_FILE:
           '/run/secrets/owner_control_supabase_publishable_key',
         OWNER_RECEIVER_REFERENCE_ENCRYPTION_MASTER_FILE:
@@ -454,9 +457,9 @@ describe('Owner-control configuration', () => {
       NODE_ENV: 'production',
       INTERNAL_OWNER_CONTROL_RUNTIME_ENABLED: 'true',
       INTERNAL_OWNER_CBE_BIRR_LOOKUP_KEY_LOADING_ENABLED: 'true',
-      OWNER_CONTROL_DEPLOYMENT_TARGET: 'staging',
+      OWNER_CONTROL_DEPLOYMENT_TARGET: 'production',
       OWNER_CONTROL_DATABASE_URL_FILE: '/run/secrets/owner_control_database_url',
-      OWNER_CONTROL_SUPABASE_URL: `https://${OWNER_CONTROL_STAGING_PROJECT_REFERENCE}.supabase.co`,
+      OWNER_CONTROL_SUPABASE_URL: `https://${OWNER_CONTROL_PRODUCTION_PROJECT_REFERENCE}.supabase.co`,
       OWNER_CONTROL_SUPABASE_PUBLISHABLE_KEY_FILE:
         '/run/secrets/owner_control_supabase_publishable_key',
       OWNER_RECEIVER_REFERENCE_ENCRYPTION_MASTER_FILE:

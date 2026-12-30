@@ -150,7 +150,7 @@ function companionPairingReceipt(expiresAt: string) {
         issuedAt,
         expiresAt,
         endpoint: 'https://device.fetanagent.com/v1/companion/device/enrollments:pair',
-        signerKeyId: 'companion-server-staging-v1',
+        signerKeyId: 'companion-server-production-v1',
         serverSigningPublicKeySpki: 'A'.repeat(122),
         serverSigningPublicKeySpkiSha256: `sha256:${'b'.repeat(64)}`,
         minimumCompanionVersion: '0.1.10',
@@ -377,9 +377,9 @@ function ownerBrowserHarness(
     if (url === '/owner/config.json') {
       return response(200, {
         companionDevicePairingConfigured: options.companionDevicePairingConfigured ?? false,
-        deploymentTarget: 'staging',
+        deploymentTarget: 'production',
         publishableKey: `sb_publishable_${'a'.repeat(32)}`,
-        supabaseUrl: 'https://spzpiyxheappsfyswewl.supabase.co',
+        supabaseUrl: 'https://xzztugbgtulptnbpoelr.supabase.co',
         telebirrDevicePairingConfigured: options.devicePairingConfigured ?? false,
       });
     }
@@ -2583,7 +2583,7 @@ describe('persistent routine TeleBirr policy controls', () => {
     expect(
       browser.fetchCalls.filter(({ init }) => init.method === 'POST').map(({ url }) => url),
     ).toEqual([
-      'https://spzpiyxheappsfyswewl.supabase.co/auth/v1/token?grant_type=password',
+      'https://xzztugbgtulptnbpoelr.supabase.co/auth/v1/token?grant_type=password',
       '/v1/owner/browser-session',
       '/v1/owner/routine-telebirr-processing/save',
     ]);

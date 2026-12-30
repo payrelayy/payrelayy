@@ -1,6 +1,6 @@
 import {
   loadBetaAdmissionConfig,
-  FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE,
+  FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE,
 } from '@fetanagent/config/beta-admission';
 import {
   TELEGRAM_BETA_INVITE_REDEMPTION_CONTENT_TYPE,
@@ -40,8 +40,8 @@ function config() {
     NODE_ENV: 'test',
     LOG_LEVEL: 'silent',
     INTERNAL_TELEGRAM_BETA_ADMISSION_RUNTIME_ENABLED: 'true',
-    BETA_ADMISSION_DEPLOYMENT_TARGET: 'staging',
-    BETA_ADMISSION_DATABASE_URL: `postgresql://fetanagent_beta_admission_runtime:password@db.${FETANAGENT_STAGING_SUPABASE_PROJECT_REFERENCE}.supabase.co:5432/postgres?sslmode=verify-full`,
+    BETA_ADMISSION_DEPLOYMENT_TARGET: 'production',
+    BETA_ADMISSION_DATABASE_URL: `postgresql://fetanagent_beta_admission_runtime:password@db.${FETANAGENT_PRODUCTION_SUPABASE_PROJECT_REFERENCE}.supabase.co:5432/postgres?sslmode=verify-full`,
     BOT_TO_BETA_ADMISSION_HMAC_SECRET: transportHmacSecret,
     BETA_ADMISSION_PAYLOAD_HMAC_SECRET: payloadHmacSecret,
   });

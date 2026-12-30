@@ -5,7 +5,6 @@ import {
 
 const OWNER_DASHBOARD_SUPABASE_ORIGINS = {
   production: OWNER_CONTROL_DATABASE_TARGETS.production.supabaseUrl,
-  staging: OWNER_CONTROL_DATABASE_TARGETS.staging.supabaseUrl,
 } as const;
 
 export const OWNER_CONTROL_GROUPS = [
@@ -257,16 +256,11 @@ export function ownerDashboardContentSecurityPolicy(
 }
 
 export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, { enabled: true }>) {
-  const deploymentLabel = runtime.deploymentTarget === 'production' ? 'Production' : 'Staging';
+  const deploymentLabel = 'Production';
   const deploymentLabelLower = deploymentLabel.toLowerCase();
-  const lede =
-    runtime.deploymentTarget === 'production'
-      ? 'Review payments, manage Players, and keep FetanAgent running.'
-      : 'Review payments and manage the staging system.';
+  const lede = 'Review payments, manage Players, and keep FetanAgent running.';
   const footer =
-    runtime.deploymentTarget === 'production'
-      ? 'Production control. Financial actions remain governed by explicit audited switches.'
-      : 'Staging only. Payments and KemerBet actions are disabled.';
+    'Production control. Financial actions remain governed by explicit audited switches.';
   const controlDirectory = OWNER_CONTROL_GROUPS.map(
     (group) => `
           <div class="owner-control-group">
@@ -4529,8 +4523,8 @@ async function loadOwnerAuthConfig() {
   );
   if (!response.ok) throw new Error('config');
   const config = await response.json();
-  if ((config.deploymentTarget !== 'staging' && config.deploymentTarget !== 'production') ||
-      config.supabaseUrl !== expectedSupabaseUrls[config.deploymentTarget] ||
+  if (config.deploymentTarget !== 'production' ||
+      config.supabaseUrl !== expectedSupabaseUrls.production ||
       typeof config.companionDevicePairingConfigured !== 'boolean' ||
       typeof config.telebirrDevicePairingConfigured !== 'boolean' ||
       typeof config.publishableKey !== 'string' ||

@@ -71,6 +71,7 @@ import { registerStoppedPilotPaidExecutionReviewSqlTests } from './stopped-pilot
 import { registerOwnerCompanionExecutionReadinessSqlTests } from './owner-companion-execution-readiness.suite.js';
 import { registerTelebirrAssignmentBrokerRuntimeSqlTests } from './telebirr-assignment-broker-runtime.suite.js';
 import { registerTelebirrDeviceStateRuntimeSqlTests } from './telebirr-device-state-runtime.suite.js';
+import { registerTelebirrDeviceResponseRetentionProofSqlTests } from './telebirr-device-response-retention-proof.suite.js';
 import { registerTelebirrShadowVerificationSqlTests } from './telebirr-shadow-verification.suite.js';
 import { registerTelegramLiveTelebirrProofIntakeSqlTests } from './telegram-live-telebirr-proof-intake.suite.js';
 import { registerTrustedTelebirrActivationEpochSqlTests } from './trusted-telebirr-activation-epoch.suite.js';
@@ -10520,6 +10521,7 @@ registerTelebirrDeviceStateRuntimeSqlTests(
   () => client,
   () => ownerAdminId,
 );
+registerTelebirrDeviceResponseRetentionProofSqlTests(() => client);
 registerTelebirrShadowVerificationSqlTests(
   () => client,
   () => ownerAdminId,

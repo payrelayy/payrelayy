@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import {
+  dispatchScheduledPrune,
+  planScheduledPrune,
+  SCHEDULE_SOURCES,
+} from './schedule-replay-payload-prune.mjs';
+
+const SHA = 'a'.repeat(40);
+const POLICY = {
+  enabled: true,
+  maximum_batches: { broker: 1, player_validation: 1 },
+};
+const CONTEXT = {
+  enabledVariable: 'true',
+  eventName: 'schedule',
+  repository: 'payrelayy/payrelayy',
+  ref: 'refs/heads/main',
+  sha: SHA,
+};
+
+function planFor(cron = '7,27,47 * * * *') {
+  return planScheduledPrune({ policy: POLICY, ...CONTEXT, cron });
+}
+
+test('both independent opt-ins are required before any dispatch can be planned', () => {
+  assert.equal(planScheduledPrune({ policy: { ...POLICY, enabled: false }, ...CONTEXT }), null);
+  assert.equal(
+    planScheduledPrune({ policy: POLICY, ...CONTEXT, enabledVariable: undefined }),
+    null,
+  );
+  assert.equal(planScheduledPrune({ policy: POLICY, ...CONTEXT, enabledVariable: 'TRUE' }), null);
+});
+
+test('each trusted cron selects one source and only bounded manual workflow inputs', () => {
+  for (const [cron, source] of Object.entries(SCHEDULE_SOURCES)) {
+    const plan = planFor(cron);
+    assert.deepEqual(plan, {
+      ref: 'main',
+      inputs: {
+        confirm_production_project_ref: 'xzztugbgtulptnbpoelr',
+        confirm_main_commit_sha: SHA,
+        mode: 'prune',
+        source,
+        maximum_batches: '1',
+        confirm_operation: 'PRUNE ELIGIBLE PRODUCTION REPLAY PAYLOADS',
+      },
+    });
+  }
+});
+
+test('enabled policy refuses a different repository, event, ref, sha, cron or batch bound', () => {
+  const variants = [
+    { repository: 'someone/else' },
+    { eventName: 'workflow_dispatch' },
+    { ref: 'refs/heads/feature' },
+    { sha: 'bad' },
+    { cron: '* * * * *' },
+  ];
+  for (const variant of variants) {
+    assert.throws(() => planScheduledPrune({ policy: POLICY, ...CONTEXT, ...variant }));
+  }
+  for (const maximumBatches of [0, 51, 1.5, '1']) {
+    assert.throws(() =>
+      planScheduledPrune({
+        policy: {
+          enabled: true,
+          maximum_batches: { broker: maximumBatches, player_validation: 1 },
+        },
+        ...CONTEXT,
+        cron: '7,27,47 * * * *',
+      }),
+    );
+  }
+});
+
+test('active or approval-waiting manual prune prevents a second dispatch', async () => {
+  const requests = [];
+  const result = await dispatchScheduledPrune({
+    plan: planFor(),
+    token: 'test-token',
+    fetchImpl: async (url, options) => {
+      requests.push({ url: String(url), method: options.method });
+      const active = String(url).includes('status=waiting');
+      return {
+        status: 200,
+        json: async () => ({
+          total_count: active ? 1 : 0,
+          workflow_runs: active ? [{ id: 123 }] : [],
+        }),
+      };
+    },
+  });
+  assert.equal(result, 'active-prune-exists');
+  assert.equal(requests.length, 5);
+  assert.ok(requests.every((request) => request.method === 'GET'));
+});
+
+test('clean active-run checks dispatch one exact manual prune request', async () => {
+  const requests = [];
+  const result = await dispatchScheduledPrune({
+    plan: planFor('17,37,57 * * * *'),
+    token: 'test-token',
+    fetchImpl: async (url, options) => {
+      requests.push({ url: String(url), options });
+      return options.method === 'POST'
+        ? { status: 204 }
+        : { status: 200, json: async () => ({ total_count: 0, workflow_runs: [] }) };
+    },
+  });
+  assert.equal(result, 'dispatched');
+  assert.equal(requests.filter((request) => request.options.method === 'GET').length, 5);
+  const posts = requests.filter((request) => request.options.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0].url.endsWith('/production-replay-payload-prune.yml/dispatches'));
+  assert.deepEqual(JSON.parse(posts[0].options.body), planFor('17,37,57 * * * *'));
+});
+
+test('GitHub read failure and malformed response fail before dispatch', async () => {
+  for (const badResponse of [
+    { status: 403 },
+    { status: 200, json: async () => ({ total_count: 1, workflow_runs: [] }) },
+  ]) {
+    const methods = [];
+    await assert.rejects(
+      dispatchScheduledPrune({
+        plan: planFor(),
+        token: 'test-token',
+        fetchImpl: async (_url, options) => {
+          methods.push(options.method);
+          return badResponse;
+        },
+      }),
+    );
+    assert.ok(methods.every((method) => method === 'GET'));
+  }
+});
+
+test('a modified dispatch target or rejected POST cannot be treated as success', async () => {
+  await assert.rejects(
+    dispatchScheduledPrune({
+      plan: {
+        ...planFor(),
+        inputs: { ...planFor().inputs, confirm_production_project_ref: 'other-project' },
+      },
+      token: 'test-token',
+      fetchImpl: async () => {
+        throw new Error('must not call GitHub');
+      },
+    }),
+  );
+  let posts = 0;
+  await assert.rejects(
+    dispatchScheduledPrune({
+      plan: planFor(),
+      token: 'test-token',
+      fetchImpl: async (_url, options) => {
+        if (options.method === 'POST') {
+          posts += 1;
+          return { status: 403 };
+        }
+        return { status: 200, json: async () => ({ total_count: 0, workflow_runs: [] }) };
+      },
+    }),
+  );
+  assert.equal(posts, 1);
+});
+
+test('no scheduled workflow exists, policy is off, and manual safety gates remain', async () => {
+  const policy = JSON.parse(
+    await readFile(new URL('./replay-payload-schedule-policy.json', import.meta.url), 'utf8'),
+  );
+  await assert.rejects(
+    readFile(
+      new URL('../../.github/workflows/production-replay-payload-schedule.yml', import.meta.url),
+    ),
+    { code: 'ENOENT' },
+  );
+  const manualWorkflow = await readFile(
+    new URL('../../.github/workflows/production-replay-payload-prune.yml', import.meta.url),
+    'utf8',
+  );
+  assert.equal(policy.enabled, false);
+  assert.deepEqual(policy.maximum_batches, { broker: 1, player_validation: 1 });
+  assert.match(manualWorkflow, /group: supabase-production-release/u);
+  assert.match(manualWorkflow, /environment: production/u);
+  assert.match(manualWorkflow, /MAX_RUN_WAL_BYTES: '33554432'/u);
+  assert.match(manualWorkflow, /MAX_DATABASE_BYTES: '11811160064'/u);
+  assert.match(manualWorkflow, /require-production-ci\.mjs/u);
+});

@@ -83,8 +83,9 @@ test('reports a healthy snapshot without claiming exact backlog or growth', () =
   const runStatus = assessPruneRuns([run(10, 'success')], NOW);
   const result = renderReport({ snapshot: snapshot(), disk, policy, runStatus, nowMs: NOW });
   assert.deepEqual(result.alerts, []);
-  assert.match(result.summary, /Live rows estimate \(backlog upper bound\)/u);
-  assert.match(result.summary, /Exact seven-day eligible backlog and growth rates require/u);
+  assert.match(result.summary, /Live rows planner estimate/u);
+  assert.match(result.summary, /not bounds on the exact seven-day eligible backlog/u);
+  assert.match(result.summary, /Growth rates require a separate, reviewed measurement/u);
   assert.match(result.summary, /Prune runs in 24h: 1; failed: 0; latest completed: success/u);
 });
 

@@ -49,6 +49,7 @@ jobs:
           node --test infra/operations/schedule-replay-payload-prune.test.mjs
           node --test infra/operations/verify-replay-prune-progress.test.mjs
           node --test infra/operations/report-replay-retention.test.mjs
+          node --test infra/operations/estimate-replay-retention-capacity.test.mjs
           node --test infra/operations/verify-postgres-scram-secret.test.mjs
           node --test infra/operations/production-live-telebirr-network-binding-recovery-workflow.test.mjs
           node --test infra/operations/production-live-telebirr-network-binding-observe-workflow.test.mjs

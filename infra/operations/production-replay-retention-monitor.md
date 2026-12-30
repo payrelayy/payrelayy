@@ -45,10 +45,11 @@ count, cumulative cluster WAL bytes and reset time, and recent manual prune
 workflow outcomes. These are aggregate operational counters; the report never
 queries or emits payment, account, proof, request, or player identifiers.
 
-The live-row estimate is only an **upper bound** on seven-day eligible backlog.
-It includes rows that must never be pruned and can be stale until statistics
-refresh. A single snapshot cannot establish a growth rate or deletion rate;
-compare two trusted observations with their timestamps and WAL reset times.
+The live-row count is a **planner estimate**, not an upper bound on seven-day
+eligible backlog. It includes rows that must never be pruned and can be stale
+or imprecise until statistics refresh. A single snapshot cannot establish a
+growth rate or deletion rate; compare two trusted observations with their
+timestamps and WAL reset times.
 If a precise eligible backlog or sustainable throughput is needed, design a
 separately bounded, indexed count or sample after checking its query plan.
 No automatic **prune** schedule should be enabled from this report alone. In particular,

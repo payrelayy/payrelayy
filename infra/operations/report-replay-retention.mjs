@@ -198,7 +198,7 @@ export function renderReport({ snapshot, disk, policy, runStatus, nowMs = Date.n
     `WAL bytes since ${snapshot.wal_stats_reset}: ${snapshot.wal_bytes_since_reset}`,
     `Prune runs in 24h: ${runStatus.recentCount}; failed: ${runStatus.failedCount}; latest completed: ${runStatus.latestConclusion}`,
     '',
-    '| Source | Live rows estimate (backlog upper bound) | Dead rows estimate | Payload total | Fingerprint total | Scanned | Mirrored | Deleted | Sweeps | Progress updated | Active vacuum |',
+    '| Source | Live rows planner estimate | Dead rows planner estimate | Payload total | Fingerprint total | Scanned | Mirrored | Deleted | Sweeps | Progress updated | Active vacuum |',
     '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |',
   ];
   for (const name of SOURCE_NAMES) {
@@ -212,7 +212,7 @@ export function renderReport({ snapshot, disk, policy, runStatus, nowMs = Date.n
   }
   lines.push(
     '',
-    'Live/dead rows are PostgreSQL estimates. Exact seven-day eligible backlog and growth rates require a separate, reviewed measurement or comparison with previous snapshots.',
+    'Live/dead row counts are PostgreSQL planner estimates, not bounds on the exact seven-day eligible backlog. Growth rates require a separate, reviewed measurement and counter-continuity check.',
     '',
   );
   lines.push(alerts.length ? `Alerts: ${alerts.join(' ')}` : 'Alerts: none.', '');

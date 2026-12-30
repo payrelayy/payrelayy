@@ -88,15 +88,16 @@ pending request age during the canary.
    preflight. Grant EXECUTE on only the exact v2 function after old bridge
    instances are drained, and verify all catalog checks with the actual
    runtime role. A grant alone must not enable traffic.
-3. Identify the installed package's `RELEASE_SHA`, its protected PowerShell
-   launcher command, and the current routine Player Find setting without
-   reading Companion secrets. The live automatic-deposit launcher must already
-   use `-EnablePlayerIdFind`; the new `-EnablePlayerIdleProbeV2` switch is
+3. On the Kamatera production Windows host, identify the installed package's
+   `RELEASE_SHA`, its protected PowerShell launcher command, and the current
+   routine Player Find setting without reading Companion secrets. Confirm the
+   live automatic-deposit launcher is running and already uses
+   `-EnablePlayerIdFind`; the new `-EnablePlayerIdleProbeV2` switch is
    valid only alongside it and forwards the default-off child flag. Verify
    the installed release has the new switch before considering any restart.
-   Read-only process inspection on 2026-12-30 did not confirm a live
-   automatic-deposit launcher or `EnablePlayerIdFind`; confirming the actual
-   production process and its installed release is an activation gate.
+   Read-only inspection of the local PC on 2026-12-30 did not establish the
+   Kamatera Companion process, `EnablePlayerIdFind`, or installed release;
+   confirming them on Kamatera is an activation gate.
    Do not touch the live routine process or financial switches during this
    review draft. When the release gates pass, enable the flag on one device
    only. Compare idle

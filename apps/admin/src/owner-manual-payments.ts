@@ -118,6 +118,7 @@ export interface OwnerCbeBankSubmittedPayment {
   readonly reviewReason: string | null;
   readonly completedAt: string | null;
   readonly pauseReview: boolean;
+  readonly canResolveSettlementFailed: boolean;
 }
 
 export interface OwnerCbeBankManualCredit {
@@ -477,7 +478,11 @@ export class PostgresOwnerManualPayments {
           receiver_account_masked, receiver_ciphertext, receiver_fingerprint,
           payment_status, status_detail, review_reason, completed_at,
           app.owner_payment_has_pause_history(
-            'cbe_bank',submitted_at,payment_at) as pause_review
+            'cbe_bank',submitted_at,payment_at) as pause_review,
+          case when review_reason = 'settlement_failed'
+            then app.owner_can_resolve_cbe_bank_settlement_failed_payment(
+              $1::uuid,candidate_id)
+            else false end as can_resolve_settlement_failed
         from app.list_owner_cbe_bank_submitted_payments(
           $1::uuid,$2::text,$3::integer,$4::integer)`,
         [actor, status, limit, offset],
@@ -502,7 +507,8 @@ export class PostgresOwnerManualPayments {
               !/^[1-9][0-9]*$/u.test(row.amount_minor) ||
               BigInt(row.amount_minor) > 1000000000000n)) ||
           (status === 'pending' && row.completed_at !== null) ||
-          typeof row.pause_review !== 'boolean'
+          typeof row.pause_review !== 'boolean' ||
+          typeof row.can_resolve_settlement_failed !== 'boolean'
         )
           throw new OwnerManualPaymentUnavailableError();
         return {
@@ -544,6 +550,7 @@ export class PostgresOwnerManualPayments {
           reviewReason: row.review_reason as string | null,
           completedAt: date(row.completed_at, true),
           pauseReview: row.pause_review as boolean,
+          canResolveSettlementFailed: row.can_resolve_settlement_failed as boolean,
         };
       });
     } catch (error) {
@@ -556,6 +563,7 @@ export class PostgresOwnerManualPayments {
     candidateId: string,
     requestId: string,
     decision: 'approve' | 'manually_credited' | 'reject',
+    playerCreditedConfirmed = false,
   ): Promise<{ readonly resolutionId: string; readonly status: typeof decision }> {
     if (
       !UUID.test(actor) ||
@@ -567,9 +575,9 @@ export class PostgresOwnerManualPayments {
     try {
       const result = await this.database.query(
         `select app.resolve_owner_cbe_bank_submitted_payment(
-          $1::uuid,$2::uuid,$3::uuid,$4::text,$5::boolean
+          $1::uuid,$2::uuid,$3::uuid,$4::text,$5::boolean,$6::boolean
         ) as resolution`,
-        [actor, candidateId, requestId, decision, true],
+        [actor, candidateId, requestId, decision, true, playerCreditedConfirmed],
       );
       if (result.rows.length !== 1) throw new OwnerManualPaymentUnavailableError();
       const row = object(object(result.rows[0]).resolution);

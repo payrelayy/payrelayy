@@ -1310,8 +1310,8 @@ describe('Owner-control HTTP boundary', () => {
             decide: async () => ({ caseId: candidateId, status: 'rejected' as const }),
             complete: async () => ({ caseId: candidateId, status: 'manually_credited' as const }),
             isPauseReview: async () => false,
-            resolveCbeBankStoppedPayment: async (actor, candidate, request, value) => {
-              calls.push([actor, candidate, request, value]);
+            resolveCbeBankStoppedPayment: async (actor, candidate, request, value, credited) => {
+              calls.push([actor, candidate, request, value, credited]);
               return { resolutionId: candidateId, status: value };
             },
           },
@@ -1371,7 +1371,7 @@ describe('Owner-control HTTP boundary', () => {
         expect(resolved.json()).toEqual({
           resolution: { resolutionId: candidateId, status: decision },
         });
-        expect(calls).toEqual([[authUserId, candidateId, requestId, decision]]);
+        expect(calls).toEqual([[authUserId, candidateId, requestId, decision, false]]);
       } finally {
         await app.close();
       }
@@ -1470,7 +1470,7 @@ describe('Owner-control HTTP boundary', () => {
   it('requires an earlier Player credit before recording a pause-held bank approval', async () => {
     const candidateId = '22222222-2222-4222-8222-222222222222';
     const requestId = '77777777-7777-4777-8777-777777777777';
-    const decisions: string[] = [];
+    const decisions: Array<[string, boolean | undefined]> = [];
     const app = buildOwnerControlApp(config(false, false, 'production'), {
       fetch: verifiedAuthFetch(),
       runtime: runtime({
@@ -1480,8 +1480,14 @@ describe('Owner-control HTTP boundary', () => {
           decide: async () => ({ caseId: candidateId, status: 'rejected' as const }),
           complete: async () => ({ caseId: candidateId, status: 'manually_credited' as const }),
           isPauseReview: async () => true,
-          resolveCbeBankStoppedPayment: async (_actor, _candidate, _request, decision) => {
-            decisions.push(decision);
+          resolveCbeBankStoppedPayment: async (
+            _actor,
+            _candidate,
+            _request,
+            decision,
+            credited,
+          ) => {
+            decisions.push([decision, credited]);
             return { resolutionId: candidateId, status: decision };
           },
         },
@@ -1515,7 +1521,7 @@ describe('Owner-control HTTP boundary', () => {
         payload: { ...payload, playerAlreadyCredited: true },
       });
       expect(accepted.statusCode).toBe(200);
-      expect(decisions).toEqual(['manually_credited']);
+      expect(decisions).toEqual([['manually_credited', true]]);
     } finally {
       await app.close();
     }

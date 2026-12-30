@@ -90,7 +90,10 @@ import {
   registerReceiverSmsPaymentLedgerSqlTests,
   registerReceiverSmsSettlementRetrySqlTests,
 } from './receiver-sms-payment-ledger.suite.js';
-import { registerCbeBankLocalSqlTests } from './cbe-bank-local.suite.js';
+import {
+  registerCbeBankLocalSqlTests,
+  registerCbeBankSettlementFailedOwnerResolutionSqlTests,
+} from './cbe-bank-local.suite.js';
 
 type RoleRow = {
   readonly rolbypassrls: boolean;
@@ -400,6 +403,8 @@ const telegramDepositReviewNoticeMigrationName =
   '20261229220000_telegram_deposit_review_notices.sql';
 const boundTelegramReviewNoticeScanMigrationName =
   '20261229223000_bound_telegram_review_notice_scan.sql';
+const cbeBankSettlementFailedOwnerResolutionMigrationName =
+  '20261230234000_cbe_bank_verified_failed_owner_resolution.sql';
 const playerActionConnectionHeadroomMigrationName =
   '20261229233000_player_action_connection_headroom.sql';
 const keepAuditedTelebirrProofsDuringRetentionMigrationName =
@@ -961,6 +966,7 @@ describe('disposable SQL migration baseline', () => {
         name !== restoreTelegramOwnerOffPreflightGrantMigrationName &&
         name !== telegramDepositReviewNoticeMigrationName &&
         name !== boundTelegramReviewNoticeScanMigrationName &&
+        name !== cbeBankSettlementFailedOwnerResolutionMigrationName &&
         name !== playerActionConnectionHeadroomMigrationName &&
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
         name !== preparePlayerIdleProbeV2MigrationName &&
@@ -11756,6 +11762,7 @@ describe('production deposit policy cutovers', () => {
         name !== restoreTelegramOwnerOffPreflightGrantMigrationName &&
         name !== telegramDepositReviewNoticeMigrationName &&
         name !== boundTelegramReviewNoticeScanMigrationName &&
+        name !== cbeBankSettlementFailedOwnerResolutionMigrationName &&
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
         name !== preparePlayerIdleProbeV2MigrationName &&
         name !== activatePlayerIdleProbeV2BridgeGrantMigrationName &&
@@ -12332,6 +12339,12 @@ describe('production deposit policy cutovers', () => {
     () => environment.migrationsDirectory,
   );
   registerTelegramDepositReviewNoticeSqlTests(
+    () => postCutoverClient,
+    () => postCutoverOwnerAdminId,
+    () => ownerAuthUserId,
+    () => environment.migrationsDirectory,
+  );
+  registerCbeBankSettlementFailedOwnerResolutionSqlTests(
     () => postCutoverClient,
     () => postCutoverOwnerAdminId,
     () => ownerAuthUserId,

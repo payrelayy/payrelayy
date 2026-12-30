@@ -55,6 +55,77 @@ async function candidate(
   return result.rows[0]!;
 }
 
+export async function fixtureVerifiedBankSettlementFailure(
+  client: Client,
+  ownerAdminId: string,
+  ownerAuthUserId: string,
+  withPriorSourceUnavailableHold = false,
+) {
+  const bankReceiver = await receiver(client, ownerAuthUserId);
+  await client.query(`update app.owner_provider_deposit_controls
+    set enabled=true,receiver_rotation_pending=false where provider_code='cbe_bank'`);
+  await client.query(`update app.cbe_bank_route_control set enabled=true,
+    cutover_at=clock_timestamp()-interval '2 minutes' where singleton`);
+  await client.query(`update app.feature_switches set mode='live'
+    where feature_key in ('payment_verification','deposit_execution')`);
+  const submitted = await candidate(client, ownerAdminId, digest());
+  await client.query(
+    `insert into app.cbe_bank_receipt_observations
+    (candidate_id,reference_fingerprint,receiver_account_id,
+      receiver_account_version,amount_minor,currency_code,occurred_at,
+      retrieved_at,pdf_sha256,adapter_version)
+    select candidate.id,candidate.reference_fingerprint,
+      candidate.receiver_account_id,candidate.receiver_account_version,
+      3000,'ETB',candidate.submitted_at,clock_timestamp(),$2::text,$3::text
+    from app.cbe_bank_deposit_candidates candidate where candidate.id=$1::uuid`,
+    [
+      submitted.candidate_id,
+      digest(),
+      withPriorSourceUnavailableHold ? 'cbe-bank-v2-json-v1' : 'cbe-bank-vat-receipt-v1',
+    ],
+  );
+  await client.query(
+    `update app.cbe_bank_lookup_jobs
+    set status='held_review',last_reason='settlement_failed'
+    where candidate_id=$1::uuid`,
+    [submitted.candidate_id],
+  );
+  await client.query(
+    `insert into app.cbe_bank_review_holds(candidate_id,reason_code,recorded_at)
+    values ($1::uuid,$2::text,clock_timestamp()-interval '1 minute')`,
+    [
+      submitted.candidate_id,
+      withPriorSourceUnavailableHold ? 'source_unavailable' : 'settlement_failed',
+    ],
+  );
+  if (withPriorSourceUnavailableHold) {
+    const origin = await client.query<{ origin_identity_id: string }>(
+      `select origin_identity_id from app.cbe_bank_deposit_candidates
+        where id=$1::uuid`,
+      [submitted.candidate_id],
+    );
+    const inboundId = await fixtureInboundEvent(client, origin.rows[0]!.origin_identity_id);
+    const tokenFingerprint = digest();
+    await client.query(
+      `insert into app.cbe_bank_v2_source_tokens
+        (candidate_id,token_ciphertext,token_fingerprint)
+        values ($1::uuid,$2::text,$3::text)`,
+      [
+        submitted.candidate_id,
+        `cbe-bank-v2-token-v1.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(26)}`,
+        tokenFingerprint,
+      ],
+    );
+    await client.query(
+      `insert into app.cbe_bank_v2_followup_events
+        (origin_inbound_event_id,candidate_id,token_fingerprint)
+        values ($1::uuid,$2::uuid,$3::text)`,
+      [inboundId, submitted.candidate_id, tokenFingerprint],
+    );
+  }
+  return { candidateId: submitted.candidate_id, receiver: bankReceiver };
+}
+
 export function registerCbeBankLocalSqlTests(
   getClient: () => Client,
   getOwnerAdminId: () => string,
@@ -5621,6 +5692,617 @@ export function registerCbeBankLocalSqlTests(
         );
         expect(stillTerminal.rows).toEqual([
           { status: 'held_review', last_reason: 'payment_not_found_twice' },
+        ]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+  });
+}
+
+export function registerCbeBankSettlementFailedOwnerResolutionSqlTests(
+  getClient: () => Client,
+  getOwnerAdminId: () => string,
+  getOwnerAuthUserId: () => string,
+  getMigrationsDirectory: () => string,
+) {
+  describe('CBE Bank verified settlement failure Owner resolution', () => {
+    beforeAll(async () => {
+      const name = '20261230234000_cbe_bank_verified_failed_owner_resolution.sql';
+      await getClient().query(await readFile(join(getMigrationsDirectory(), name), 'utf8'));
+      await getClient().query(
+        'insert into sql_integration.applied_migrations(filename) values($1)',
+        [name],
+      );
+    });
+
+    it('exposes only the bounded Owner eligibility and six-argument resolution capabilities', async () => {
+      const roles = await getClient().query<{
+        role_name: string;
+        can_check: boolean;
+        can_resolve: boolean;
+        can_resolve_directly: boolean;
+      }>(`select role_name,
+        has_function_privilege(role_name,
+          'app.owner_can_resolve_cbe_bank_settlement_failed_payment(uuid,uuid)',
+          'EXECUTE') as can_check,
+        has_function_privilege(role_name,
+          'app.resolve_owner_cbe_bank_submitted_payment(uuid,uuid,uuid,text,boolean,boolean)',
+          'EXECUTE') as can_resolve,
+        has_function_privilege(role_name,
+          'app.resolve_owner_cbe_bank_settlement_failed_payment(uuid,uuid,uuid,text,boolean,boolean)',
+          'EXECUTE') as can_resolve_directly
+        from (values ('public'),('anon'),('authenticated'),('service_role'),
+          ('fetanagent_owner_control_runtime')) as roles(role_name)
+        order by role_name`);
+      expect(roles.rows).toEqual([
+        { role_name: 'anon', can_check: false, can_resolve: false, can_resolve_directly: false },
+        {
+          role_name: 'authenticated',
+          can_check: false,
+          can_resolve: false,
+          can_resolve_directly: false,
+        },
+        {
+          role_name: 'fetanagent_owner_control_runtime',
+          can_check: true,
+          can_resolve: true,
+          can_resolve_directly: false,
+        },
+        { role_name: 'public', can_check: false, can_resolve: false, can_resolve_directly: false },
+        {
+          role_name: 'service_role',
+          can_check: false,
+          can_resolve: false,
+          can_resolve_directly: false,
+        },
+      ]);
+    });
+
+    it.each(['manually_credited', 'reject'] as const)(
+      'reserves an unclaimed verified FT after Owner %s, without an execution job',
+      async (decision) => {
+        const client = getClient();
+        await client.query('begin');
+        try {
+          const { candidateId } = await fixtureVerifiedBankSettlementFailure(
+            client,
+            getOwnerAdminId(),
+            getOwnerAuthUserId(),
+          );
+          const eligible = await client.query<{ allowed: boolean }>(
+            `select app.owner_can_resolve_cbe_bank_settlement_failed_payment(
+              $1::uuid,$2::uuid) as allowed`,
+            [getOwnerAuthUserId(), candidateId],
+          );
+          expect(eligible.rows[0]?.allowed).toBe(true);
+          await client.query('set session authorization fetanagent_owner_control_runtime');
+          const visible = await client.query<{ allowed: boolean }>(
+            `select case when review_reason='settlement_failed'
+              then app.owner_can_resolve_cbe_bank_settlement_failed_payment(
+                $1::uuid,candidate_id) else false end as allowed
+              from app.list_owner_cbe_bank_submitted_payments(
+                $1::uuid,'pending',25,0) where candidate_id=$2::uuid`,
+            [getOwnerAuthUserId(), candidateId],
+          );
+          expect(visible.rows).toEqual([{ allowed: true }]);
+          await client.query('reset session authorization');
+          await client.query('savepoint missing_confirmation');
+          await expect(
+            client.query(
+              `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,false)`,
+              [getOwnerAuthUserId(), candidateId, randomUUID()],
+            ),
+          ).rejects.toThrow();
+          await client.query('rollback to savepoint missing_confirmation');
+          await client.query('savepoint premature_approval');
+          await expect(
+            client.query(
+              `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,'approve',true,true)`,
+              [getOwnerAuthUserId(), candidateId, randomUUID()],
+            ),
+          ).rejects.toThrow();
+          await client.query('rollback to savepoint premature_approval');
+          const requestId = randomUUID();
+          const resolve = () =>
+            client.query<{
+              resolution: { resolutionId: string; status: string; alreadyRecorded: boolean };
+            }>(
+              `select app.resolve_owner_cbe_bank_submitted_payment(
+            $1::uuid,$2::uuid,$3::uuid,$4::text,true,$5::boolean) as resolution`,
+              [
+                getOwnerAuthUserId(),
+                candidateId,
+                requestId,
+                decision,
+                decision === 'manually_credited',
+              ],
+            );
+          const first = (await resolve()).rows[0]!.resolution;
+          expect(first).toMatchObject({ status: decision, alreadyRecorded: false });
+          expect((await resolve()).rows[0]?.resolution).toMatchObject({
+            resolutionId: first.resolutionId,
+            alreadyRecorded: true,
+          });
+          const result = await client.query<{
+            status: string;
+            duplicate_state: string;
+            origin: string;
+            outcome_code: string;
+            evidence: string;
+            claims: string;
+            openings: string;
+            jobs: string;
+            attempts: string;
+          }>(
+            `select listed.payment_status as status,
+            app.cbe_bank_duplicate_state($2::uuid) as duplicate_state,
+            resolution.resolution_origin as origin,delivery.outcome_code,
+            (select count(*)::text from app.provider_payment_evidence evidence
+              join app.cbe_bank_deposit_candidates candidate
+                on candidate.payment_provider_id=evidence.payment_provider_id
+                and candidate.reference_fingerprint=evidence.canonical_reference_fingerprint
+              where candidate.id=$2::uuid) as evidence,
+            (select count(*)::text from app.deposit_payment_claims claim
+              join app.provider_payment_evidence evidence
+                on evidence.id=claim.provider_payment_evidence_id
+              join app.cbe_bank_deposit_candidates candidate
+                on candidate.payment_provider_id=evidence.payment_provider_id
+                and candidate.reference_fingerprint=evidence.canonical_reference_fingerprint
+              where candidate.id=$2::uuid) as claims,
+            (select count(*)::text from app.cbe_bank_intent_openings
+              where candidate_id=$2::uuid) as openings,
+            (select count(*)::text from app.deposit_jobs job
+              join app.deposit_intents intent on intent.id=job.deposit_intent_id
+              join app.cbe_bank_intent_openings opening
+                on opening.id=intent.cbe_bank_opening_id
+              where opening.candidate_id=$2::uuid) as jobs,
+            (select count(*)::text from app.deposit_execution_attempts attempt
+              join app.deposit_intents intent on intent.id=attempt.deposit_intent_id
+              join app.cbe_bank_intent_openings opening
+                on opening.id=intent.cbe_bank_opening_id
+              where opening.candidate_id=$2::uuid) as attempts
+            from app.list_owner_cbe_bank_submitted_payments($1::uuid,$3::text,25,0) listed
+            join app.owner_cbe_bank_stale_resolutions resolution
+              on resolution.candidate_id=listed.candidate_id
+            join app.telegram_deposit_outcome_deliveries delivery
+              on delivery.bank_candidate_id=listed.candidate_id
+              and delivery.notification_stage='final'
+            where listed.candidate_id=$2::uuid`,
+            [getOwnerAuthUserId(), candidateId, decision === 'reject' ? 'rejected' : 'approved'],
+          );
+          expect(result.rows).toEqual([
+            {
+              status: decision === 'reject' ? 'rejected' : 'approved',
+              duplicate_state: decision === 'reject' ? 'closed' : 'credited',
+              origin: 'settlement_failed',
+              outcome_code: decision === 'reject' ? 'rejected' : 'credited',
+              evidence: '0',
+              claims: '0',
+              openings: '0',
+              jobs: '0',
+              attempts: '0',
+            },
+          ]);
+          expect(
+            (
+              await client.query<{ allowed: boolean }>(
+                `select app.owner_can_resolve_cbe_bank_settlement_failed_payment(
+              $1::uuid,$2::uuid) as allowed`,
+                [getOwnerAuthUserId(), candidateId],
+              )
+            ).rows[0]?.allowed,
+          ).toBe(false);
+          await client.query('savepoint changed_decision');
+          await expect(
+            client.query(
+              `select app.resolve_owner_cbe_bank_submitted_payment(
+            $1::uuid,$2::uuid,$3::uuid,'reject',true,false)`,
+              [getOwnerAuthUserId(), candidateId, randomUUID()],
+            ),
+          ).rejects.toThrow();
+          await client.query('rollback to savepoint changed_decision');
+        } finally {
+          await client.query('reset session authorization').catch(() => undefined);
+          await client.query('rollback');
+        }
+      },
+    );
+
+    it('hides Owner actions if a claim path or Owner decision exists', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const { candidateId } = await fixtureVerifiedBankSettlementFailure(
+          client,
+          getOwnerAdminId(),
+          getOwnerAuthUserId(),
+        );
+        const eligible = async () =>
+          (
+            await client.query<{ allowed: boolean }>(
+              `select app.owner_can_resolve_cbe_bank_settlement_failed_payment(
+            $1::uuid,$2::uuid) as allowed`,
+              [getOwnerAuthUserId(), candidateId],
+            )
+          ).rows[0]?.allowed;
+        expect(await eligible()).toBe(true);
+        await client.query('savepoint opening_block');
+        const authority = await persistentPolicyFixture(client, getOwnerAuthUserId());
+        const opening = await client.query(
+          `insert into app.cbe_bank_intent_openings
+          (candidate_id,observation_id,deposit_intent_id,authorization_id)
+          select candidate.id,observation.id,gen_random_uuid(),$2::uuid
+          from app.cbe_bank_deposit_candidates candidate
+          join app.cbe_bank_receipt_observations observation
+            on observation.candidate_id=candidate.id
+          where candidate.id=$1::uuid`,
+          [candidateId, authority.authorityId],
+        );
+        expect(opening.rowCount).toBe(1);
+        expect(await eligible()).toBe(false);
+        await client.query('rollback to savepoint opening_block');
+        expect(await eligible()).toBe(true);
+        await client.query('savepoint evidence_block');
+        await client.query(
+          `insert into app.owner_cbe_bank_stale_resolutions
+          (request_id,candidate_id,payment_provider_id,reference_fingerprint,
+            decision,amount_minor,decided_by_admin_id)
+          select gen_random_uuid(),candidate.id,candidate.payment_provider_id,
+            candidate.reference_fingerprint,'reject',3000,$2::uuid
+          from app.cbe_bank_deposit_candidates candidate
+          where candidate.id=$1::uuid`,
+          [candidateId, getOwnerAdminId()],
+        );
+        expect(await eligible()).toBe(false);
+        await client.query('rollback to savepoint evidence_block');
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('fails closed through both Owner dispatchers if a failed hold loses eligibility', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const { candidateId } = await fixtureVerifiedBankSettlementFailure(
+          client,
+          getOwnerAdminId(),
+          getOwnerAuthUserId(),
+        );
+        await client.query(
+          `update app.customer_platform_players player
+            set status='inactive'
+            from app.cbe_bank_deposit_candidates candidate
+            where candidate.id=$1::uuid and player.id=candidate.player_account_id`,
+          [candidateId],
+        );
+        const eligible = await client.query<{ allowed: boolean }>(
+          `select app.owner_can_resolve_cbe_bank_settlement_failed_payment(
+            $1::uuid,$2::uuid) as allowed`,
+          [getOwnerAuthUserId(), candidateId],
+        );
+        expect(eligible.rows).toEqual([{ allowed: false }]);
+        await client.query('savepoint old_dispatcher');
+        await expect(
+          client.query(
+            `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,'approve',true)`,
+            [getOwnerAuthUserId(), candidateId, randomUUID()],
+          ),
+        ).rejects.toThrow('A prior-credit confirmation is required');
+        await client.query('rollback to savepoint old_dispatcher');
+        await client.query('savepoint new_dispatcher');
+        await expect(
+          client.query(
+            `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,true)`,
+            [getOwnerAuthUserId(), candidateId, randomUUID()],
+          ),
+        ).rejects.toThrow('The verified payment is not ready for Owner resolution');
+        await client.query('rollback to savepoint new_dispatcher');
+        const resolutions = await client.query<{ count: string }>(
+          `select count(*)::text from app.owner_cbe_bank_stale_resolutions
+            where candidate_id=$1::uuid`,
+          [candidateId],
+        );
+        expect(resolutions.rows).toEqual([{ count: '0' }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('shows a verified v2 failure after a source hold and old negative reply, then corrects it', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const { candidateId } = await fixtureVerifiedBankSettlementFailure(
+          client,
+          getOwnerAdminId(),
+          getOwnerAuthUserId(),
+          true,
+        );
+        await client.query(
+          `insert into app.telegram_deposit_outcome_deliveries
+            (bank_candidate_id,notification_stage,private_chat_id,reference_masked,
+              outcome_code,status,lease_token,telegram_message_id,sent_at)
+            select candidate.id,'final',telegram.private_chat_id,
+              candidate.reference_masked,'not_verified','sent',
+              gen_random_uuid(),42,clock_timestamp()
+            from app.cbe_bank_deposit_candidates candidate
+            join app.telegram_identities telegram
+              on telegram.customer_identity_id=candidate.origin_identity_id
+            where candidate.id=$1::uuid`,
+          [candidateId],
+        );
+        const state = await client.query<{
+          hold_reason: string;
+          last_reason: string;
+          eligible: boolean;
+          notice_eligible: boolean;
+          global_notice_eligible: boolean;
+        }>(
+          `select hold.reason_code as hold_reason,lookup.last_reason,
+            app.owner_can_resolve_cbe_bank_settlement_failed_payment(
+              $2::uuid,$1::uuid) as eligible,
+            app.telegram_cbe_bank_verified_hold_notice_eligible($1::uuid)
+              as notice_eligible,
+            exists(select 1 from app.telegram_deposit_review_notice_eligible() notice
+              where notice.bank_candidate_id=$1::uuid) as global_notice_eligible
+            from app.cbe_bank_review_holds hold
+            join app.cbe_bank_lookup_jobs lookup
+              on lookup.candidate_id=hold.candidate_id
+            where hold.candidate_id=$1::uuid`,
+          [candidateId, getOwnerAuthUserId()],
+        );
+        expect(state.rows).toEqual([
+          {
+            hold_reason: 'source_unavailable',
+            last_reason: 'settlement_failed',
+            eligible: true,
+            notice_eligible: true,
+            global_notice_eligible: true,
+          },
+        ]);
+        const pending = await client.query<{
+          candidate_id: string;
+          payment_status: string;
+          review_reason: string;
+        }>(
+          `select candidate_id,payment_status,review_reason
+            from app.list_owner_cbe_bank_submitted_payments($1::uuid,'pending',25,0)
+            where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), candidateId],
+        );
+        expect(pending.rows).toEqual([
+          {
+            candidate_id: candidateId,
+            payment_status: 'pending',
+            review_reason: 'settlement_failed',
+          },
+        ]);
+        const rejected = await client.query<{ candidate_id: string }>(
+          `select candidate_id from app.list_owner_cbe_bank_submitted_payments(
+            $1::uuid,'rejected',25,0) where candidate_id=$2::uuid`,
+          [getOwnerAuthUserId(), candidateId],
+        );
+        expect(rejected.rows).toEqual([]);
+        await client.query('select app.materialize_telegram_deposit_review_notices()');
+        const notices = await client.query<{
+          notification_stage: string;
+          outcome_code: string;
+          status: string;
+        }>(
+          `select notification_stage,outcome_code,status
+            from app.telegram_deposit_outcome_deliveries
+            where bank_candidate_id=$1::uuid
+              and notification_stage in ('review_notice','review_correction')`,
+          [candidateId],
+        );
+        expect(notices.rows).toEqual([
+          {
+            notification_stage: 'review_correction',
+            outcome_code: 'review_correction',
+            status: 'pending',
+          },
+        ]);
+        const resolved = await client.query<{ resolution: { status: string } }>(
+          `select app.resolve_owner_cbe_bank_submitted_payment(
+            $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,true) as resolution`,
+          [getOwnerAuthUserId(), candidateId, randomUUID()],
+        );
+        expect(resolved.rows[0]?.resolution.status).toBe('manually_credited');
+        const correction = await client.query<{
+          notification_stage: string;
+          outcome_code: string;
+          status: string;
+        }>(
+          `select notification_stage,outcome_code,status
+            from app.telegram_deposit_outcome_deliveries
+            where bank_candidate_id=$1::uuid
+              and notification_stage='manual_correction'`,
+          [candidateId],
+        );
+        expect(correction.rows).toEqual([
+          {
+            notification_stage: 'manual_correction',
+            outcome_code: 'credited',
+            status: 'pending',
+          },
+        ]);
+        await client.query('select app.claim_telegram_deposit_outcome_notification()');
+        const staleReview = await client.query<{ status: string }>(
+          `select status from app.telegram_deposit_outcome_deliveries
+            where bank_candidate_id=$1::uuid
+              and notification_stage='review_correction'`,
+          [candidateId],
+        );
+        expect(staleReview.rows).toEqual([{ status: 'unavailable' }]);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('cancels a queued 70-minute false negative when an official v2 failure needs review', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const { candidateId } = await fixtureVerifiedBankSettlementFailure(
+          client,
+          getOwnerAdminId(),
+          getOwnerAuthUserId(),
+          true,
+        );
+        await client.query(
+          `insert into app.telegram_deposit_outcome_deliveries
+            (bank_candidate_id,notification_stage,private_chat_id,reference_masked,
+              outcome_code,next_attempt_at,created_at)
+            select candidate.id,'final',telegram.private_chat_id,
+              candidate.reference_masked,'not_verified',
+              clock_timestamp()-interval '71 minutes',
+              clock_timestamp()-interval '71 minutes'
+            from app.cbe_bank_deposit_candidates candidate
+            join app.telegram_identities telegram
+              on telegram.customer_identity_id=candidate.origin_identity_id
+            where candidate.id=$1::uuid`,
+          [candidateId],
+        );
+        await client.query('select app.claim_telegram_deposit_outcome_notification()');
+        const outcome = await client.query<{
+          notification_stage: string;
+          outcome_code: string;
+          status: string;
+        }>(
+          `select notification_stage,outcome_code,status
+            from app.telegram_deposit_outcome_deliveries
+            where bank_candidate_id=$1::uuid
+              and notification_stage in ('final','review_notice')
+            order by notification_stage`,
+          [candidateId],
+        );
+        expect(outcome.rows).toContainEqual({
+          notification_stage: 'final',
+          outcome_code: 'not_verified',
+          status: 'unavailable',
+        });
+        expect(outcome.rows.some((row) => row.notification_stage === 'review_notice')).toBe(true);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('rejects a later same-FT submission from another Telegram and Player', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const { candidateId } = await fixtureVerifiedBankSettlementFailure(
+          client,
+          getOwnerAdminId(),
+          getOwnerAuthUserId(),
+        );
+        const reference = await client.query<{ reference_fingerprint: string }>(
+          `select reference_fingerprint from app.cbe_bank_deposit_candidates
+            where id=$1::uuid`,
+          [candidateId],
+        );
+        const later = await candidate(
+          client,
+          getOwnerAdminId(),
+          reference.rows[0]!.reference_fingerprint,
+        );
+        expect(later.candidate_id).not.toBe(candidateId);
+        const laterState = await client.query<{ allowed: boolean }>(
+          `select app.owner_can_resolve_cbe_bank_settlement_failed_payment(
+            $1::uuid,$2::uuid) as allowed`,
+          [getOwnerAuthUserId(), later.candidate_id],
+        );
+        expect(laterState.rows).toEqual([{ allowed: false }]);
+        await client.query('savepoint later_decision');
+        await expect(
+          client.query(
+            `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,true)`,
+            [getOwnerAuthUserId(), later.candidate_id, randomUUID()],
+          ),
+        ).rejects.toThrow();
+        await client.query('rollback to savepoint later_decision');
+        expect(
+          (
+            await client.query<{ allowed: boolean }>(
+              `select app.owner_can_resolve_cbe_bank_settlement_failed_payment(
+                $1::uuid,$2::uuid) as allowed`,
+              [getOwnerAuthUserId(), candidateId],
+            )
+          ).rows[0]?.allowed,
+        ).toBe(true);
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('waits for a leased review notice and cancels an unsent one after resolution', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const { candidateId } = await fixtureVerifiedBankSettlementFailure(
+          client,
+          getOwnerAdminId(),
+          getOwnerAuthUserId(),
+        );
+        await client.query('select app.materialize_telegram_deposit_review_notices()');
+        const notice = await client.query<{ status: string }>(
+          `select status from app.telegram_deposit_outcome_deliveries
+            where bank_candidate_id=$1::uuid and notification_stage='review_notice'`,
+          [candidateId],
+        );
+        expect(notice.rows).toEqual([{ status: 'pending' }]);
+        await client.query(
+          `update app.telegram_deposit_outcome_deliveries
+          set status='leased',lease_token=gen_random_uuid(),
+            lease_expires_at=clock_timestamp()+interval '1 minute'
+          where bank_candidate_id=$1::uuid and notification_stage='review_notice'`,
+          [candidateId],
+        );
+        expect(
+          (
+            await client.query<{ allowed: boolean }>(
+              `select app.owner_can_resolve_cbe_bank_settlement_failed_payment(
+                $1::uuid,$2::uuid) as allowed`,
+              [getOwnerAuthUserId(), candidateId],
+            )
+          ).rows[0]?.allowed,
+        ).toBe(false);
+        await client.query('savepoint leased_notice');
+        await expect(
+          client.query(
+            `select app.resolve_owner_cbe_bank_submitted_payment(
+              $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,true)`,
+            [getOwnerAuthUserId(), candidateId, randomUUID()],
+          ),
+        ).rejects.toThrow();
+        await client.query('rollback to savepoint leased_notice');
+        await client.query(
+          `update app.telegram_deposit_outcome_deliveries
+          set status='pending',lease_token=null,lease_expires_at=null
+          where bank_candidate_id=$1::uuid and notification_stage='review_notice'`,
+          [candidateId],
+        );
+        const resolved = await client.query<{ resolution: { status: string } }>(
+          `select app.resolve_owner_cbe_bank_submitted_payment(
+            $1::uuid,$2::uuid,$3::uuid,'manually_credited',true,true) as resolution`,
+          [getOwnerAuthUserId(), candidateId, randomUUID()],
+        );
+        expect(resolved.rows[0]?.resolution.status).toBe('manually_credited');
+        await client.query('select app.claim_telegram_deposit_outcome_notification()');
+        const after = await client.query<{ notification_stage: string; status: string }>(
+          `select notification_stage,status from app.telegram_deposit_outcome_deliveries
+            where bank_candidate_id=$1::uuid and notification_stage='review_notice'`,
+          [candidateId],
+        );
+        expect(after.rows).toEqual([
+          { notification_stage: 'review_notice', status: 'unavailable' },
         ]);
       } finally {
         await client.query('rollback');

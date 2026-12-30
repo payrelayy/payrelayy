@@ -166,9 +166,10 @@ describe('Owner manual payment boundary', () => {
                       : status === 'rejected'
                         ? 'Payment not credited'
                         : 'Receipt lookup retrying',
-                  review_reason: null,
+                  review_reason: status === 'pending' ? 'settlement_failed' : null,
 
                   pause_review: false,
+                  can_resolve_settlement_failed: status === 'pending',
                   completed_at: status === 'pending' ? null : new Date('2026-12-23T10:01:00Z'),
                 },
               ],
@@ -196,8 +197,9 @@ describe('Owner manual payment boundary', () => {
               : status === 'rejected'
                 ? 'Payment not credited'
                 : 'Receipt lookup retrying',
-          reviewReason: null,
+          reviewReason: status === 'pending' ? 'settlement_failed' : null,
           pauseReview: false,
+          canResolveSettlementFailed: status === 'pending',
           completedAt: status === 'pending' ? null : '2026-12-23T10:01:00.000Z',
         },
       ]);
@@ -211,7 +213,7 @@ describe('Owner manual payment boundary', () => {
       const service = new PostgresOwnerManualPayments({
         query: async (sql, values) => {
           expect(sql).toContain('app.resolve_owner_cbe_bank_submitted_payment');
-          expect(values).toEqual([actor, candidate, requestId, decision, true]);
+          expect(values).toEqual([actor, candidate, requestId, decision, true, false]);
           expect(JSON.stringify(values)).not.toContain('FT26001ABCDE');
           return { rows: [{ resolution: { resolutionId: ownerCase, status: decision } }] };
         },
@@ -224,6 +226,22 @@ describe('Owner manual payment boundary', () => {
       ).rejects.toBeInstanceOf(OwnerManualPaymentRejectedError);
     },
   );
+
+  it('passes a prior-credit assertion only for the explicitly confirmed bank resolution', async () => {
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    const service = new PostgresOwnerManualPayments({
+      query: async (sql, values) => {
+        expect(sql).toContain('$6::boolean');
+        expect(values).toEqual([actor, candidate, requestId, 'manually_credited', true, true]);
+        return {
+          rows: [{ resolution: { resolutionId: ownerCase, status: 'manually_credited' } }],
+        };
+      },
+    });
+    await expect(
+      service.resolveCbeBankStoppedPayment(actor, candidate, requestId, 'manually_credited', true),
+    ).resolves.toEqual({ resolutionId: ownerCase, status: 'manually_credited' });
+  });
 
   it('passes a bank-history-confirmed amount to the terminal unavailable resolution only', async () => {
     const requestId = '77777777-7777-4777-8777-777777777777';

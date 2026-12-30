@@ -3432,6 +3432,7 @@ export function buildOwnerControlApp(
           request.params.candidateId,
           body.requestId,
           body.decision as 'approve' | 'manually_credited' | 'reject',
+          body.playerAlreadyCredited === true,
         );
         return reply.header('Cache-Control', 'no-store').code(200).send({ resolution });
       } catch (error) {

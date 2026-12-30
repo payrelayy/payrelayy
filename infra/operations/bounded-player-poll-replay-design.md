@@ -94,9 +94,9 @@ pending request age during the canary.
    use `-EnablePlayerIdFind`; the new `-EnablePlayerIdleProbeV2` switch is
    valid only alongside it and forwards the default-off child flag. Verify
    the installed release has the new switch before considering any restart.
-   Read-only process inspection on 2026-12-30 found one active automatic
-   launcher with `EnablePlayerIdFind`; it did not establish a safe restart
-   window or install this draft package.
+   Read-only process inspection on 2026-12-30 did not confirm a live
+   automatic-deposit launcher or `EnablePlayerIdFind`; confirming the actual
+   production process and its installed release is an activation gate.
    Do not touch the live routine process or financial switches during this
    review draft. When the release gates pass, enable the flag on one device
    only. Compare idle

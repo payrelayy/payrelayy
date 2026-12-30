@@ -402,6 +402,7 @@ const playerActionConnectionHeadroomMigrationName =
   '20261229233000_player_action_connection_headroom.sql';
 const keepAuditedTelebirrProofsDuringRetentionMigrationName =
   '20261229234500_keep_audited_telebirr_proofs_during_retention.sql';
+const preparePlayerIdleProbeV2MigrationName = '20261230131410_prepare_player_idle_probe_v2.sql';
 const compactReplayKeyMirrorsMigrationName = '20261230010000_compact_replay_key_mirrors.sql';
 const compactReplayFingerprintsMigrationName = '20261230020000_compact_replay_fingerprints.sql';
 const atomicReplayPayloadRetentionMigrationName =
@@ -948,6 +949,7 @@ describe('disposable SQL migration baseline', () => {
         name !== boundTelegramReviewNoticeScanMigrationName &&
         name !== playerActionConnectionHeadroomMigrationName &&
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
+        name !== preparePlayerIdleProbeV2MigrationName &&
         name !== compactReplayKeyMirrorsMigrationName &&
         name !== compactReplayFingerprintsMigrationName &&
         name !== atomicReplayPayloadRetentionMigrationName &&
@@ -11738,6 +11740,7 @@ describe('production deposit policy cutovers', () => {
         name !== telegramDepositReviewNoticeMigrationName &&
         name !== boundTelegramReviewNoticeScanMigrationName &&
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
+        name !== preparePlayerIdleProbeV2MigrationName &&
         name !== compactReplayKeyMirrorsMigrationName &&
         name !== compactReplayFingerprintsMigrationName &&
         name !== atomicReplayPayloadRetentionMigrationName &&

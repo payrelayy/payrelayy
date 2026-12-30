@@ -38,7 +38,7 @@ const actionConfig = loadApiConfig({
   INTERNAL_TELEGRAM_ACTION_CHANNEL_ENABLED: 'true',
   INTERNAL_TELEGRAM_ACTION_CAPABILITY_CONTRACT_ENABLED: 'true',
   INTERNAL_TELEGRAM_PLAYER_ACTION_RUNTIME_ENABLED: 'true',
-  PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
+  PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
   BOT_TO_API_ACTION_HMAC_SECRET: 'a'.repeat(64),
   API_TELEGRAM_CAPABILITY_HMAC_SECRET: 'b'.repeat(64),
   API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET: 'c'.repeat(64),
@@ -50,7 +50,7 @@ const actionConfig = loadApiConfig({
   DEPOSIT_PROOF_REFERENCE_FINGERPRINT_MASTER_SECRET: '2'.repeat(64),
   DEPOSIT_PROOF_REFERENCE_PROFILE: proofReferenceProfile,
   PLAYER_ACTION_DATABASE_URL:
-    'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+    'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
 });
 if (!actionConfig.telegramPlayerActionRuntime.enabled) {
   throw new Error('The Player-action test runtime must be enabled.');
@@ -898,7 +898,7 @@ describe('CBE Birr instruction-bound no-money intake', () => {
     },
   };
 
-  it.each([instruction, proof])('rejects %s while the staging gate is off', async (action) => {
+  it.each([instruction, proof])('rejects %s while the production gate is off', async (action) => {
     const calls: string[] = [];
     const database: TelegramPlayerActionDatabase = {
       async query(query) {
@@ -916,87 +916,72 @@ describe('CBE Birr instruction-bound no-money intake', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it.each(['staging', 'production'] as const)(
-    'issues an opaque instruction and records only a bound synthetic proof in %s',
-    async (target) => {
-      const calls: Array<{ query: string; values: readonly unknown[] }> = [];
-      const database: TelegramPlayerActionDatabase = {
-        async query(query, values) {
-          calls.push({ query, values });
-          if (query.includes('record_public_telegram_action_inbound_event')) {
-            return {
-              rows: [
-                {
-                  inbound_event_id: inboundEventId,
-                  received_at: new Date('2026-10-18T00:00:00.000Z'),
-                  inbound_event_already_recorded: false,
-                },
-              ],
-            };
-          }
-          if (query.includes('issue_telegram_cbe_birr_dry_run_instruction')) {
-            return {
-              rows: [
-                {
-                  instruction_id: instructionId,
-                  issued_at: new Date('2026-10-18T00:00:00.000Z'),
-                  expires_at: new Date('2026-10-18T01:00:00.000Z'),
-                  request_replayed: false,
-                },
-              ],
-            };
-          }
-          if (query.includes('capture_telegram_cbe_birr_bound_dry_run_proof')) {
-            return {
-              rows: [
-                {
-                  deposit_proof_request_id: depositProofRequestId,
-                  provider_code: 'cbe_birr',
-                  proof_status: 'proof_received',
-                  submitted_at: new Date('2026-10-18T00:01:00.000Z'),
-                  request_replayed: false,
-                },
-              ],
-            };
-          }
-          throw new Error('unexpected statement');
-        },
-        async end() {},
-      };
-      const stagingConfig = {
-        ...actionConfig,
-        telegramPlayerActionRuntime: {
-          ...enabledActionRuntime,
-          cbeBirrBoundDryRunStagingEnabled: true,
-        },
-      };
-      const runtime = createPostgresTelegramPlayerActionRuntime(
-        target === 'staging' ? stagingConfig : productionNoMoneyConfig,
-        database,
-      );
-      await expect(
-        runtime.handle(instruction, Buffer.from(JSON.stringify(instruction))),
-      ).resolves.toEqual({
-        version: 1,
-        outcome: 'cbe_birr_dry_run_instruction_preview',
-        instructionToken: encodeTelegramCapabilityId(instructionId),
-        expiresAt: '2026-10-18T01:00:00.000Z',
-        acceptsPayments: false,
-      });
-      await expect(
-        runtime.handle(proof, Buffer.from(JSON.stringify(proof))),
-      ).resolves.toMatchObject({
-        version: 1,
-        outcome: 'deposit_proof_received',
-        providerCode: 'cbe_birr',
-        financialMode: 'dry_run',
-      });
-      expect(
-        calls.map(({ query }) => query).filter((query) => query.includes('cbe_birr')),
-      ).toHaveLength(2);
-      expect(JSON.stringify(calls)).not.toContain(reference);
-    },
-  );
+  it('issues an opaque instruction and records only a bound synthetic proof in production', async () => {
+    const calls: Array<{ query: string; values: readonly unknown[] }> = [];
+    const database: TelegramPlayerActionDatabase = {
+      async query(query, values) {
+        calls.push({ query, values });
+        if (query.includes('record_public_telegram_action_inbound_event')) {
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date('2026-10-18T00:00:00.000Z'),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        }
+        if (query.includes('issue_telegram_cbe_birr_dry_run_instruction')) {
+          return {
+            rows: [
+              {
+                instruction_id: instructionId,
+                issued_at: new Date('2026-10-18T00:00:00.000Z'),
+                expires_at: new Date('2026-10-18T01:00:00.000Z'),
+                request_replayed: false,
+              },
+            ],
+          };
+        }
+        if (query.includes('capture_telegram_cbe_birr_bound_dry_run_proof')) {
+          return {
+            rows: [
+              {
+                deposit_proof_request_id: depositProofRequestId,
+                provider_code: 'cbe_birr',
+                proof_status: 'proof_received',
+                submitted_at: new Date('2026-10-18T00:01:00.000Z'),
+                request_replayed: false,
+              },
+            ],
+          };
+        }
+        throw new Error('unexpected statement');
+      },
+      async end() {},
+    };
+    const runtime = createPostgresTelegramPlayerActionRuntime(productionNoMoneyConfig, database);
+    await expect(
+      runtime.handle(instruction, Buffer.from(JSON.stringify(instruction))),
+    ).resolves.toEqual({
+      version: 1,
+      outcome: 'cbe_birr_dry_run_instruction_preview',
+      instructionToken: encodeTelegramCapabilityId(instructionId),
+      expiresAt: '2026-10-18T01:00:00.000Z',
+      acceptsPayments: false,
+    });
+    await expect(runtime.handle(proof, Buffer.from(JSON.stringify(proof)))).resolves.toMatchObject({
+      version: 1,
+      outcome: 'deposit_proof_received',
+      providerCode: 'cbe_birr',
+      financialMode: 'dry_run',
+    });
+    expect(
+      calls.map(({ query }) => query).filter((query) => query.includes('cbe_birr')),
+    ).toHaveLength(2);
+    expect(JSON.stringify(calls)).not.toContain(reference);
+  });
 
   it('rejects a real reference before recording an inbound event in production no-money mode', async () => {
     const calls: string[] = [];
@@ -2939,74 +2924,6 @@ describe('Postgres Telegram Player-ID action runtime', () => {
     expect(JSON.stringify(calls)).not.toContain(transactionReference);
   });
 
-  it('routes only synthetic staging TeleBirr input to the separate no-money candidate RPC', async () => {
-    const transactionReference = 'FETANTESTREF7890';
-    const calls: { query: string; values: readonly unknown[] }[] = [];
-    const database: TelegramPlayerActionDatabase = {
-      async query(query, values) {
-        calls.push({ query, values });
-        if (query.includes('record_public_telegram_action_inbound_event')) {
-          return {
-            rows: [
-              {
-                inbound_event_id: inboundEventId,
-                received_at: new Date('2026-10-05T19:00:00.000Z'),
-                inbound_event_already_recorded: false,
-              },
-            ],
-          };
-        }
-        if (query.includes('capture_telegram_routine_telebirr_untrusted_proof')) {
-          return {
-            rows: [
-              {
-                proof_request_id: depositProofRequestId,
-                provider_code: 'telebirr',
-                proof_status: 'untrusted_received',
-                submitted_at: new Date('2026-10-05T19:00:00.000Z'),
-                request_replayed: false,
-              },
-            ],
-          };
-        }
-        throw new Error('unexpected statement');
-      },
-      async end() {},
-    };
-    const action: TelegramPrivateActionEnvelope = {
-      ...rootAction,
-      kind: 'deposit_proof_command',
-      providerCode: 'telebirr',
-      playerId: 'PLAYER-DEMO-42',
-      transactionReference,
-    };
-    const stagingCandidateConfig = {
-      ...actionConfig,
-      telegramPlayerActionRuntime: {
-        ...enabledActionRuntime,
-        routineTelebirrCandidateStagingEnabled: true,
-      },
-    };
-
-    await expect(
-      createPostgresTelegramPlayerActionRuntime(stagingCandidateConfig, database).handle(
-        action,
-        Buffer.from(JSON.stringify(action), 'utf8'),
-      ),
-    ).resolves.toEqual({
-      version: 1,
-      outcome: 'telebirr_routine_candidate_recorded_no_money',
-      providerCode: 'telebirr',
-      providerName: 'TeleBirr',
-      proofStatus: 'untrusted_received',
-      verificationMode: 'not_started_no_money',
-    });
-    expect(calls).toHaveLength(2);
-    expect(calls[1]!.query).toContain('capture_telegram_routine_telebirr_untrusted_proof');
-    expect(calls[1]!.query).not.toContain('shadow_proof');
-    expect(JSON.stringify(calls)).not.toContain(transactionReference);
-  });
-
   it('routes a production real-format reference to the paid-pending candidate RPC before the retired pilot path', async () => {
     const transactionReference = 'AB12CD34EF';
     const calls: { query: string; values: readonly unknown[] }[] = [];
@@ -3128,7 +3045,7 @@ describe('Postgres Telegram Player-ID action runtime', () => {
     expect(queries[1]).toContain('select count(*) = 36');
   });
 
-  it('does not fall back to shadow intake for a non-synthetic routine candidate', async () => {
+  it('does not fall back to shadow intake for a synthetic production candidate', async () => {
     const calls: string[] = [];
     const database: TelegramPlayerActionDatabase = {
       async query(query) {
@@ -3153,18 +3070,18 @@ describe('Postgres Telegram Player-ID action runtime', () => {
       kind: 'deposit_proof_command',
       providerCode: 'telebirr',
       playerId: 'PLAYER-DEMO-42',
-      transactionReference: 'REALLOOKINGREF7890',
+      transactionReference: 'FETANTESTREF7890',
     };
-    const stagingCandidateConfig = {
+    const productionCandidateConfig = {
       ...actionConfig,
       telegramPlayerActionRuntime: {
         ...enabledActionRuntime,
-        routineTelebirrCandidateStagingEnabled: true,
+        routineTelebirrCandidateProductionEnabled: true,
       },
     };
 
     await expect(
-      createPostgresTelegramPlayerActionRuntime(stagingCandidateConfig, database).handle(
+      createPostgresTelegramPlayerActionRuntime(productionCandidateConfig, database).handle(
         action,
         Buffer.from(JSON.stringify(action), 'utf8'),
       ),
@@ -3172,37 +3089,6 @@ describe('Postgres Telegram Player-ID action runtime', () => {
     expect(calls).toHaveLength(1);
     expect(calls.join('\n')).not.toContain('capture_telegram_telebirr_shadow_proof');
     expect(calls.join('\n')).not.toContain('capture_telegram_routine_telebirr_untrusted_proof');
-  });
-
-  it('requires the candidate-specific catalog preflight before a staging route is ready', async () => {
-    const queries: string[] = [];
-    const database: TelegramPlayerActionDatabase = {
-      async query(query) {
-        queries.push(query);
-        return { rows: [] };
-      },
-      async end() {},
-    };
-    const stagingCandidateConfig = {
-      ...actionConfig,
-      telegramPlayerActionRuntime: {
-        ...enabledActionRuntime,
-        routineTelebirrCandidateStagingEnabled: true,
-      },
-    };
-
-    await expect(
-      createPostgresTelegramPlayerActionRuntime(stagingCandidateConfig, database).ready(),
-    ).resolves.toBe(false);
-    expect(queries).toHaveLength(8);
-    expect(queries[0]).toContain('app.capture_telegram_routine_telebirr_untrusted_proof');
-    expect(queries[0]).toContain('select count(*) = 36');
-    expect(queries[1]).toContain('app.capture_telegram_cbe_birr_bound_dry_run_proof');
-    expect(queries[1]).toContain('select count(*) = 38');
-    expect(queries[2]).toContain('app.capture_telegram_receiver_sms_candidate');
-    expect(queries[3]).toContain('app.capture_telegram_receiver_sms_candidate');
-    expect(queries[4]).toContain('app.capture_telegram_cbe_bank_candidate');
-    expect(queries[4]).toContain('app.prepare_telegram_cbe_bank_destination');
   });
 
   it('disables payment-proof submission while receiver review is enabled', async () => {

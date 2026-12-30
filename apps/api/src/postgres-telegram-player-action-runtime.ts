@@ -1991,15 +1991,6 @@ async function handleDepositProof(
       return captureTelegramLiveTelebirrProof(database, originInboundEventId, action, config);
     }
     if (config.financialActionsMode === 'dry_run') {
-      if (config.telegramPlayerActionRuntime.routineTelebirrCandidateStagingEnabled) {
-        // The adapter accepts only synthetic staging references. Never fall back to shadow/live.
-        return captureTelegramRoutineTelebirrCandidate(
-          database,
-          originInboundEventId,
-          action,
-          config,
-        );
-      }
       return captureTelegramTelebirrShadowProof(database, originInboundEventId, action, config);
     }
     return { version: 1, outcome: 'deposit_unavailable' };
@@ -2070,12 +2061,9 @@ async function handleDepositProof(
 
 function cbeBirrNoMoneyRouteEnabled(config: EnabledPlayerActionConfig): boolean {
   return (
-    (config.telegramPlayerActionRuntime.deploymentTarget === 'staging' &&
-      config.financialActionsMode === 'dry_run' &&
-      config.telegramPlayerActionRuntime.cbeBirrBoundDryRunStagingEnabled) ||
-    (config.telegramPlayerActionRuntime.deploymentTarget === 'production' &&
-      config.financialActionsMode === 'live' &&
-      config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled)
+    config.telegramPlayerActionRuntime.deploymentTarget === 'production' &&
+    config.financialActionsMode === 'live' &&
+    config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled
   );
 }
 
@@ -2436,12 +2424,10 @@ export function createPostgresTelegramPlayerActionRuntime(
       try {
         const catalogReady = await playerActionCatalogPreflightPassed(
           pool,
-          config.telegramPlayerActionRuntime.routineTelebirrCandidateStagingEnabled ||
-            config.telegramPlayerActionRuntime.routineTelebirrCandidateProductionEnabled,
+          config.telegramPlayerActionRuntime.routineTelebirrCandidateProductionEnabled,
           // Permit only the exact candidate grant during the gate-off handoff.
           true,
-          config.telegramPlayerActionRuntime.cbeBirrBoundDryRunStagingEnabled ||
-            config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled,
+          config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled,
           config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled,
           true,
           Boolean(config.telegramPlayerActionRuntime.cbeBankCandidateEnabled),

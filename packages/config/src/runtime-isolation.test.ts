@@ -80,7 +80,7 @@ describe('runtime configuration isolation', () => {
     INTERNAL_TELEGRAM_ACTION_CHANNEL_ENABLED: 'true',
     INTERNAL_TELEGRAM_ACTION_CAPABILITY_CONTRACT_ENABLED: 'true',
     INTERNAL_TELEGRAM_PLAYER_ACTION_RUNTIME_ENABLED: 'true',
-    PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
+    PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
     BOT_TO_API_ACTION_HMAC_SECRET: 'a'.repeat(64),
     API_TELEGRAM_CAPABILITY_HMAC_SECRET: 'b'.repeat(64),
     API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET: 'c'.repeat(64),
@@ -107,21 +107,19 @@ describe('runtime configuration isolation', () => {
     const config = loadApiConfig({
       ...playerActionEnvironment,
       PLAYER_ACTION_DATABASE_URL:
-        'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+        'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
     });
     expect(config.telegramPlayerActionRuntime).toMatchObject({
       enabled: true,
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       depositReferenceKeyProfileVersion: 1,
       depositProofReferenceProfileVersion: 2,
       tlsMode: 'verify-full',
       connection: {
-        host: 'db.spzpiyxheappsfyswewl.supabase.co',
+        host: 'db.xzztugbgtulptnbpoelr.supabase.co',
         user: 'fetanagent_player_actions_runtime',
       },
       telebirrReceiverReviewEnabled: false,
-      routineTelebirrCandidateStagingEnabled: false,
-      cbeBirrBoundDryRunStagingEnabled: false,
     });
     const redacted = JSON.stringify(redactedApiConfigForLog(config));
     expect(redacted).not.toContain('password');
@@ -151,19 +149,6 @@ describe('runtime configuration isolation', () => {
   });
 
   it('accepts only the exact target-bound Player-ID action session-pooler login', () => {
-    const staging = loadApiConfig({
-      ...playerActionEnvironment,
-      PLAYER_ACTION_DATABASE_URL:
-        'postgres://fetanagent_player_actions_runtime.spzpiyxheappsfyswewl:password@aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full',
-    });
-    expect(staging.telegramPlayerActionRuntime).toMatchObject({
-      deploymentTarget: 'staging',
-      connection: {
-        host: 'aws-1-eu-west-1.pooler.supabase.com',
-        user: 'fetanagent_player_actions_runtime.spzpiyxheappsfyswewl',
-      },
-    });
-
     const production = loadApiConfig({
       ...playerActionEnvironment,
       PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
@@ -198,44 +183,23 @@ describe('runtime configuration isolation', () => {
     expect(() =>
       loadApiConfig({
         ...playerActionEnvironment,
+        PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
         TELEGRAM_TELEBIRR_RECEIVER_REVIEW_ENABLED: 'true',
-        PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
-      }),
-    ).toThrow('restricted to the production Player-action target');
-  });
-
-  it('keeps synthetic routine candidate routing default-off and staging-only', () => {
-    const staging = loadApiConfig({
-      ...playerActionEnvironment,
-      TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED: 'true',
-      PLAYER_ACTION_DATABASE_URL:
-        'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
-    });
-    expect(staging.telegramPlayerActionRuntime).toMatchObject({
-      deploymentTarget: 'staging',
-      routineTelebirrCandidateStagingEnabled: true,
-    });
-    expect(
-      redactedApiConfigForLog(staging).telegramPlayerActionRuntime
-        .routineTelebirrCandidateStagingEnabled,
-    ).toBe(true);
-
-    expect(() =>
-      loadApiConfig({
-        NODE_ENV: 'test',
-        TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED: 'true',
-      }),
-    ).toThrow('requires the Player-action runtime');
-    expect(() =>
-      loadApiConfig({
-        ...playerActionEnvironment,
-        TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED: 'true',
-        PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
         PLAYER_ACTION_DATABASE_URL:
           'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       }),
-    ).toThrow('restricted to the staging Player-action target');
+    ).toThrow('must be explicitly set to production');
+  });
+
+  it('rejects a retired synthetic routine candidate flag even when false', () => {
+    for (const value of ['false', 'true']) {
+      expect(() =>
+        loadApiConfig({
+          ...playerActionEnvironment,
+          TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED: value,
+        }),
+      ).toThrow('Retired Telegram staging candidate flags are unsupported');
+    }
   });
 
   it('keeps real-reference routine candidate routing default-off and production-only', () => {
@@ -243,7 +207,7 @@ describe('runtime configuration isolation', () => {
       loadApiConfig({
         ...playerActionEnvironment,
         PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+          'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       }).telegramPlayerActionRuntime,
     ).toMatchObject({ routineTelebirrCandidateProductionEnabled: false });
     const production = loadApiConfig({
@@ -255,7 +219,6 @@ describe('runtime configuration isolation', () => {
     });
     expect(production.telegramPlayerActionRuntime).toMatchObject({
       deploymentTarget: 'production',
-      routineTelebirrCandidateStagingEnabled: false,
       routineTelebirrCandidateProductionEnabled: true,
     });
     expect(
@@ -272,37 +235,21 @@ describe('runtime configuration isolation', () => {
     expect(() =>
       loadApiConfig({
         ...playerActionEnvironment,
+        PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
         TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_PRODUCTION_ENABLED: 'true',
       }),
-    ).toThrow('restricted to the production Player-action target');
+    ).toThrow('must be explicitly set to production');
   });
 
-  it('keeps the bound CBE Birr test route default-off and staging-only', () => {
-    const staging = loadApiConfig({
-      ...playerActionEnvironment,
-      TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED: 'true',
-      PLAYER_ACTION_DATABASE_URL:
-        'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
-    });
-    expect(staging.telegramPlayerActionRuntime).toMatchObject({
-      deploymentTarget: 'staging',
-      cbeBirrBoundDryRunStagingEnabled: true,
-    });
-    expect(
-      redactedApiConfigForLog(staging).telegramPlayerActionRuntime.cbeBirrBoundDryRunStagingEnabled,
-    ).toBe(true);
-    expect(() =>
-      loadApiConfig({ NODE_ENV: 'test', TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED: 'true' }),
-    ).toThrow('requires the Player-action runtime');
-    expect(() =>
-      loadApiConfig({
-        ...playerActionEnvironment,
-        PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
-        TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED: 'true',
-        PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
-      }),
-    ).toThrow('restricted to the staging Player-action target');
+  it('rejects a retired bound CBE Birr test flag even when false', () => {
+    for (const value of ['false', 'true']) {
+      expect(() =>
+        loadApiConfig({
+          ...playerActionEnvironment,
+          TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED: value,
+        }),
+      ).toThrow('Retired Telegram staging candidate flags are unsupported');
+    }
   });
 
   it('keeps production CBE no-money intake default-off and rejects wrong runtime shapes', () => {
@@ -325,11 +272,12 @@ describe('runtime configuration isolation', () => {
     expect(() =>
       loadApiConfig({
         ...playerActionEnvironment,
+        PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
         TELEGRAM_CBE_BIRR_BOUND_NO_MONEY_PRODUCTION_ENABLED: 'true',
         PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+          'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       }),
-    ).toThrow('restricted to the production Player-action target');
+    ).toThrow('must be explicitly set to production');
     expect(() =>
       loadApiConfig({
         NODE_ENV: 'test',
@@ -341,16 +289,17 @@ describe('runtime configuration isolation', () => {
     expect(() =>
       loadApiConfig({
         ...playerActionEnvironment,
+        PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
         PLAYER_ACTION_DATABASE_URL:
           'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       }),
-    ).toThrow('match the explicit deployment target');
+    ).toThrow('must be explicitly set to production');
     expect(() =>
       loadApiConfig({
         ...playerActionEnvironment,
         PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
         PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+          'postgres://fetanagent_player_actions_runtime:password@db.aaaaaaaaaaaaaaaaaaaa.supabase.co:5432/postgres?sslmode=verify-full',
       }),
     ).toThrow('match the explicit deployment target');
     expect(() =>
@@ -360,12 +309,12 @@ describe('runtime configuration isolation', () => {
         PLAYER_ACTION_DATABASE_URL:
           'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       }),
-    ).toThrow('must be explicitly set to staging or production');
+    ).toThrow('must be explicitly set to production');
     expect(() =>
       loadApiConfig({
         ...playerActionEnvironment,
         PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_api_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+          'postgres://fetanagent_api_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       }),
     ).toThrow('match the explicit deployment target');
     expect(() =>
@@ -379,14 +328,14 @@ describe('runtime configuration isolation', () => {
       loadApiConfig({
         ...playerActionEnvironment,
         PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime.spzpiyxheappsfyswewl:password@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full',
+          'postgres://fetanagent_player_actions_runtime.aaaaaaaaaaaaaaaaaaaa:password@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full',
       }),
     ).toThrow('match the explicit deployment target');
     expect(() =>
       loadApiConfig({
         ...playerActionEnvironment,
         PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime.spzpiyxheappsfyswewl:password@aws-1-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full',
+          'postgres://fetanagent_player_actions_runtime.xzztugbgtulptnbpoelr:password@aws-1-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full',
       }),
     ).toThrow('complete port-5432 PostgreSQL URL');
     expect(() =>
@@ -394,7 +343,7 @@ describe('runtime configuration isolation', () => {
         ...playerActionEnvironment,
         API_TELEGRAM_PLAYER_ACTION_PAYLOAD_HMAC_SECRET: 'a'.repeat(64),
         PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+          'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       }),
     ).toThrow('must be distinct');
     expect(() =>
@@ -403,7 +352,7 @@ describe('runtime configuration isolation', () => {
         DEPOSIT_PROOF_REFERENCE_ENCRYPTION_MASTER_SECRET: 'c'.repeat(64),
         DEPOSIT_PROOF_REFERENCE_PROFILE: proofReferenceProfile('c'.repeat(64), '2'.repeat(64)),
         PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+          'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       }),
     ).toThrow('must be distinct');
     expect(() =>
@@ -420,7 +369,7 @@ describe('runtime configuration isolation', () => {
           version: 1,
         }),
         PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+          'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       }),
     ).toThrow('must be distinct');
   });
@@ -431,7 +380,7 @@ describe('runtime configuration isolation', () => {
         ...playerActionEnvironment,
         NODE_ENV: 'production',
         PLAYER_ACTION_DATABASE_URL:
-          'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+          'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       }),
     ).toThrow('fixed versioned files in production');
   });

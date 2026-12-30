@@ -33,7 +33,7 @@ const baseConfig = loadApiConfig({
   INTERNAL_TELEGRAM_ACTION_CHANNEL_ENABLED: 'true',
   INTERNAL_TELEGRAM_ACTION_CAPABILITY_CONTRACT_ENABLED: 'true',
   INTERNAL_TELEGRAM_PLAYER_ACTION_RUNTIME_ENABLED: 'true',
-  PLAYER_ACTION_DEPLOYMENT_TARGET: 'staging',
+  PLAYER_ACTION_DEPLOYMENT_TARGET: 'production',
   BOT_TO_API_ACTION_HMAC_SECRET: 'a'.repeat(64),
   API_TELEGRAM_CAPABILITY_HMAC_SECRET: 'b'.repeat(64),
   API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET: semanticHmacSecret,
@@ -53,7 +53,7 @@ const baseConfig = loadApiConfig({
   DEPOSIT_PROOF_REFERENCE_FINGERPRINT_MASTER_SECRET: '2'.repeat(64),
   DEPOSIT_PROOF_REFERENCE_PROFILE: referenceProfile,
   PLAYER_ACTION_DATABASE_URL:
-    'postgres://fetanagent_player_actions_runtime:password@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full',
+    'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
 });
 if (!baseConfig.telegramPlayerActionRuntime.enabled) {
   throw new Error('Expected the Telegram Player-action runtime test fixture to be enabled.');

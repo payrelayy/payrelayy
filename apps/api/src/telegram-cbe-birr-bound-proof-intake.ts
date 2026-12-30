@@ -50,18 +50,11 @@ async function captureInternal(
   config: ApiConfig,
 ): Promise<TelegramPrivateActionResult> {
   if (
-    !(
-      (config.financialActionsMode === 'dry_run' &&
-        config.telegramPlayerActionRuntime.enabled &&
-        config.telegramPlayerActionRuntime.deploymentTarget === 'staging' &&
-        config.telegramPlayerActionRuntime.cbeBirrBoundDryRunStagingEnabled) ||
-      (config.financialActionsMode === 'live' &&
-        config.telegramPlayerActionRuntime.enabled &&
-        config.telegramPlayerActionRuntime.deploymentTarget === 'production' &&
-        config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled)
-    ) ||
-    !config.telegramActionCapability.enabled ||
+    config.financialActionsMode !== 'live' ||
     !config.telegramPlayerActionRuntime.enabled ||
+    config.telegramPlayerActionRuntime.deploymentTarget !== 'production' ||
+    !config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled ||
+    !config.telegramActionCapability.enabled ||
     action.kind !== 'deposit_proof_command' ||
     action.providerCode !== 'cbe_birr'
   ) {

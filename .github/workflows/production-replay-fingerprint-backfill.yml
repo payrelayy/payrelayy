@@ -1,0 +1,261 @@
+name: Production replay-fingerprint backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production_project_ref:
+        description: Exact production Supabase project ref
+        required: true
+        type: string
+      confirm_main_commit_sha:
+        description: Exact reviewed main commit SHA
+        required: true
+        type: string
+      mode:
+        description: Read-only preflight or a bounded advance
+        required: true
+        default: preflight_only
+        type: choice
+        options:
+          - preflight_only
+          - advance
+      source:
+        description: Replay source to inspect or advance
+        required: true
+        type: choice
+        options:
+          - broker
+          - player_validation
+      maximum_batches:
+        description: At most 50 batches of 250 rows; first run should use 10
+        required: true
+        default: '10'
+        type: string
+      confirm_operation:
+        description: For advance only, type ADVANCE PRODUCTION REPLAY FINGERPRINTS
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-production-release
+  cancel-in-progress: false
+
+env:
+  PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr
+  PRODUCTION_DATABASE_POOLER_HOST: aws-0-eu-west-1.pooler.supabase.com
+  MAX_DATABASE_BYTES: '11811160064' # 11 GiB; deliberately stops before projected full sweep.
+  MAX_RUN_WAL_BYTES: '33554432' # 32 MiB of cluster-wide LSN growth.
+  PREFLIGHT_MIN_FREE_BYTES: '6442450944' # 6 GiB of filesystem headroom.
+  IN_RUN_MIN_FREE_BYTES: '5368709120' # Stop if filesystem headroom falls below 5 GiB.
+  BATCH_ROWS: '250'
+
+jobs:
+  validate:
+    name: Require reviewed main and bounded operator request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CONFIRMED_PROJECT: ${{ inputs.confirm_production_project_ref }}
+      CONFIRMED_COMMIT: ${{ inputs.confirm_main_commit_sha }}
+      CONFIRMED_MODE: ${{ inputs.mode }}
+      CONFIRMED_SOURCE: ${{ inputs.source }}
+      CONFIRMED_BATCHES: ${{ inputs.maximum_batches }}
+      CONFIRMED_OPERATION: ${{ inputs.confirm_operation }}
+    steps:
+      - name: Validate exact production target and workload bounds
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == 'refs/heads/main' ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$CONFIRMED_COMMIT" == "$GITHUB_SHA" ]]
+          [[ "$CONFIRMED_PROJECT" == "$PRODUCTION_PROJECT_REF" ]]
+          [[ "$CONFIRMED_MODE" == 'preflight_only' || "$CONFIRMED_MODE" == 'advance' ]]
+          [[ "$CONFIRMED_SOURCE" == 'broker' || "$CONFIRMED_SOURCE" == 'player_validation' ]]
+          [[ "$CONFIRMED_BATCHES" =~ ^[1-9][0-9]?$ && "$CONFIRMED_BATCHES" -le 50 ]]
+          if [[ "$CONFIRMED_MODE" == 'advance' ]]; then
+            [[ "$CONFIRMED_OPERATION" == 'ADVANCE PRODUCTION REPLAY FINGERPRINTS' ]]
+          else
+            [[ -z "$CONFIRMED_OPERATION" ]]
+          fi
+
+  backfill:
+    name: Preflight or advance one compact source
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CONFIRMED_MODE: ${{ inputs.mode }}
+      CONFIRMED_SOURCE: ${{ inputs.source }}
+      CONFIRMED_BATCHES: ${{ inputs.maximum_batches }}
+    steps:
+      - name: Check out reviewed main without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Require passing exact-main production CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node infra/operations/require-production-ci.mjs
+
+      - name: Check live disk and optionally advance the chosen cursor
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_CA_CERTIFICATE_PEM: ${{ secrets.SUPABASE_CA_CERTIFICATE_PEM }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: '5432'
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_replay_fingerprint_backfill
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+          PGOPTIONS: ''
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$PGPASSWORD" && -n "$SUPABASE_CA_CERTIFICATE_PEM" &&
+             -n "$SUPABASE_ACCESS_TOKEN" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          protected="$(mktemp -d "$RUNNER_TEMP/replay-fingerprint-backfill.XXXXXX")"
+          cleanup() {
+            local status=$?
+            trap - EXIT INT TERM
+            if [[ -d "$protected" && ! -L "$protected" &&
+                  "$(realpath -- "$protected")" == "$protected" ]]; then
+              rm -f -- "$protected/ca.crt"
+              rmdir -- "$protected" || status=1
+            else
+              status=1
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          printf '%s\n' "$SUPABASE_CA_CERTIFICATE_PEM" >"$protected/ca.crt"
+          chmod 0600 "$protected/ca.crt"
+          openssl x509 -in "$protected/ca.crt" -noout -checkend 0 >/dev/null
+          export PGSSLROOTCERT="$protected/ca.crt"
+
+          psql_scalar() {
+            timeout --signal=TERM --kill-after=5s 35s \
+              psql -X --quiet --tuples-only --no-align --field-separator='|' \
+                --set=ON_ERROR_STOP=1 --command "$1"
+          }
+          ready="$(psql_scalar "select
+            (select count(*) = 1 from supabase_migrations.schema_migrations
+              where version = '20261230030000')
+            and to_regprocedure('app.backfill_routine_telebirr_replay_fingerprints_batch(integer)')
+              is not null
+            and to_regprocedure('app.backfill_telegram_player_validation_replay_fingerprints_batch(integer)')
+              is not null
+            and (select count(*) = 2 from pg_trigger
+              where (tgrelid, tgname) in (
+                ('app.routine_telebirr_broker_requests'::regclass,
+                  'routine_telebirr_broker_requests_mirror_replay_fingerprint'),
+                ('app.telegram_player_validation_http_replays'::regclass,
+                  'telegram_player_validation_http_replays_mirror_fingerprint'))
+                and tgenabled in ('O', 'A')")"
+          [[ "$ready" == 't' ]] || {
+            echo '::error::The exact backfill migration and live mirrors are required.' >&2
+            exit 1
+          }
+
+          export REPLAY_MIN_FREE_BYTES="$PREFLIGHT_MIN_FREE_BYTES"
+          disk="$(node infra/operations/check-replay-fingerprint-disk.mjs)"
+          IFS='|' read -r available_bytes provisioned_bytes <<<"$disk"
+          [[ "$available_bytes" =~ ^[0-9]+$ && "$provisioned_bytes" =~ ^[0-9]+$ ]]
+
+          metrics_sql="select pg_database_size(current_database()),
+            pg_current_wal_insert_lsn()::text,
+            (select count(*) from pg_stat_activity where wait_event_type = 'Lock')"
+          metrics="$(psql_scalar "$metrics_sql")"
+          IFS='|' read -r database_bytes initial_lsn waiting_locks <<<"$metrics"
+          [[ "$database_bytes" =~ ^[0-9]+$ && "$initial_lsn" =~ ^[0-9A-F]+/[0-9A-F]+$ &&
+             "$waiting_locks" =~ ^[0-9]+$ ]]
+          [[ "$database_bytes" -lt "$MAX_DATABASE_BYTES" &&
+             "$waiting_locks" -eq 0 ]] || {
+            echo '::error::Database-size or lock preflight stopped the backfill.' >&2
+            exit 1
+          }
+          printf 'Mode: %s\nSource: %s\nDatabase bytes: %s\nFilesystem available bytes: %s\n' \
+            "$CONFIRMED_MODE" "$CONFIRMED_SOURCE" "$database_bytes" "$available_bytes" \
+            >>"$GITHUB_STEP_SUMMARY"
+          [[ "$CONFIRMED_MODE" == 'advance' ]] || exit 0
+
+          case "$CONFIRMED_SOURCE" in
+            broker)
+              batch_sql="select scanned, inserted, complete
+                from app.backfill_routine_telebirr_replay_fingerprints_batch($BATCH_ROWS)" ;;
+            player_validation)
+              batch_sql="select scanned, inserted, complete
+                from app.backfill_telegram_player_validation_replay_fingerprints_batch($BATCH_ROWS)" ;;
+          esac
+          scanned_total=0
+          inserted_total=0
+          completed='f'
+          for ((batch=1; batch<=CONFIRMED_BATCHES; batch++)); do
+            guard_sql="select pg_database_size(current_database()),
+              pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '$initial_lsn'::pg_lsn)::bigint,
+              (select count(*) from pg_stat_activity where wait_event_type = 'Lock')"
+            metrics="$(psql_scalar "$guard_sql")"
+            IFS='|' read -r database_bytes wal_bytes waiting_locks <<<"$metrics"
+            [[ "$database_bytes" =~ ^[0-9]+$ && "$wal_bytes" =~ ^[0-9]+$ &&
+               "$waiting_locks" =~ ^[0-9]+$ &&
+               "$database_bytes" -lt "$MAX_DATABASE_BYTES" &&
+               "$wal_bytes" -lt "$MAX_RUN_WAL_BYTES" &&
+               "$waiting_locks" -eq 0 ]] || {
+              echo '::error::Database size, WAL growth, or lock state stopped the backfill.' >&2
+              exit 1
+            }
+            if (( batch == 1 || batch % 10 == 0 )); then
+              export REPLAY_MIN_FREE_BYTES="$IN_RUN_MIN_FREE_BYTES"
+              disk="$(node infra/operations/check-replay-fingerprint-disk.mjs)"
+              IFS='|' read -r available_bytes provisioned_bytes <<<"$disk"
+              [[ "$available_bytes" =~ ^[0-9]+$ ]]
+            fi
+            result="$(psql_scalar "$batch_sql")"
+            IFS='|' read -r scanned inserted completed <<<"$result"
+            [[ "$scanned" =~ ^[0-9]+$ && "$inserted" =~ ^[0-9]+$ &&
+               "$scanned" -le "$BATCH_ROWS" && "$inserted" -le "$scanned" &&
+               ( "$completed" == 't' || "$completed" == 'f' ) ]] || {
+              echo '::error::The backfill returned an unexpected batch result.' >&2
+              exit 1
+            }
+            scanned_total=$((scanned_total + scanned))
+            inserted_total=$((inserted_total + inserted))
+            [[ "$completed" == 't' ]] && break
+            sleep 1
+          done
+          metrics="$(psql_scalar "$guard_sql")"
+          IFS='|' read -r database_bytes wal_bytes waiting_locks <<<"$metrics"
+          [[ "$database_bytes" =~ ^[0-9]+$ && "$wal_bytes" =~ ^[0-9]+$ &&
+             "$waiting_locks" =~ ^[0-9]+$ &&
+             "$database_bytes" -lt "$MAX_DATABASE_BYTES" &&
+             "$wal_bytes" -lt "$MAX_RUN_WAL_BYTES" &&
+             "$waiting_locks" -eq 0 ]] || {
+            echo '::error::Final capacity guard stopped the backfill.' >&2
+            exit 1
+          }
+          export REPLAY_MIN_FREE_BYTES="$IN_RUN_MIN_FREE_BYTES"
+          disk="$(node infra/operations/check-replay-fingerprint-disk.mjs)"
+          IFS='|' read -r available_bytes provisioned_bytes <<<"$disk"
+          printf 'Rows scanned this run: %s\nNew fingerprints: %s\nComplete: %s\nFinal WAL bytes: %s\nFinal database bytes: %s\nFinal filesystem available bytes: %s\n' \
+            "$scanned_total" "$inserted_total" "$completed" "$wal_bytes" \
+            "$database_bytes" "$available_bytes" >>"$GITHUB_STEP_SUMMARY"

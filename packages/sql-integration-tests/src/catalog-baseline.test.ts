@@ -32,6 +32,7 @@ import { registerRoutineTelebirrUntrustedProofSqlTests } from './routine-telebir
 import { registerRoutineTelebirrProofRetentionSqlTests } from './routine-telebirr-proof-retention.suite.js';
 import { registerCompactReplayKeyMirrorsSqlTests } from './compact-replay-key-mirrors.suite.js';
 import { registerCompactReplayFingerprintsSqlTests } from './compact-replay-fingerprints.suite.js';
+import { registerCompactReplayFingerprintBackfillSqlTests } from './compact-replay-fingerprint-backfill.suite.js';
 import { registerRoutineTelebirrRotatedInstructionReviewSqlTests } from './routine-telebirr-rotated-instruction-review.suite.js';
 import { registerRoutineTelebirrNoMoneyRuntimeSqlTests } from './routine-telebirr-no-money-runtime.suite.js';
 import { registerRoutineTelebirrPaidPollRuntimeSqlTests } from './routine-telebirr-paid-poll-runtime.suite.js';
@@ -398,6 +399,8 @@ const keepAuditedTelebirrProofsDuringRetentionMigrationName =
   '20261229234500_keep_audited_telebirr_proofs_during_retention.sql';
 const compactReplayKeyMirrorsMigrationName = '20261230010000_compact_replay_key_mirrors.sql';
 const compactReplayFingerprintsMigrationName = '20261230020000_compact_replay_fingerprints.sql';
+const compactReplayFingerprintBackfillMigrationName =
+  '20261230030000_replay_fingerprint_backfill_batches.sql';
 
 const payloadHmac = (hexCharacter: string): string => `hmac-sha256-v1:${hexCharacter.repeat(64)}`;
 const inviteDigest = (hexCharacter: string): string => `sha256-v1:${hexCharacter.repeat(64)}`;
@@ -938,6 +941,7 @@ describe('disposable SQL migration baseline', () => {
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
         name !== compactReplayKeyMirrorsMigrationName &&
         name !== compactReplayFingerprintsMigrationName &&
+        name !== compactReplayFingerprintBackfillMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
         name !== deferSmsDisplayGrantMigrationName &&
@@ -11717,7 +11721,8 @@ describe('production deposit policy cutovers', () => {
         name !== boundTelegramReviewNoticeScanMigrationName &&
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
         name !== compactReplayKeyMirrorsMigrationName &&
-        name !== compactReplayFingerprintsMigrationName,
+        name !== compactReplayFingerprintsMigrationName &&
+        name !== compactReplayFingerprintBackfillMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',
@@ -12325,5 +12330,11 @@ describe('production deposit policy cutovers', () => {
         ssl: false,
         user: 'fetanagent_routine_deposit_broker_runtime',
       }),
+  );
+  registerCompactReplayFingerprintBackfillSqlTests(
+    () => postCutoverClient,
+    () => postCutoverOwnerAdminId,
+    () => environment.migrationsDirectory,
+    () => createSqlIntegrationClient(environment, environment.postCutoverHost),
   );
 });

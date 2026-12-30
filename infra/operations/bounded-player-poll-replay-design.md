@@ -1,165 +1,104 @@
-# Bounded replay storage for Player validation idle probes (review draft)
+# Stateless Player validation idle probe (review draft)
 
-This branch includes a default-off client path, a distinct server route, and
-`infra/sql/draft-player-validation-idle-probe-v2.sql` for isolated review.
-The SQL file is not a migration and has no bridge grant or retention schedule.
-It must not be applied to production as written. The existing v1 route and
-all its source rows and compact fingerprints remain authoritative. The scope
-is the Companion's signed Player validation idle check; `:submit`, actual
-assignment claims, results, financial claims, execution attempts, and final
-action fences stay on their existing permanent paths.
+This branch adds a default-off Companion client path, a separate bridge route,
+and `infra/sql/draft-player-validation-idle-probe-v2.sql` for review. The SQL is
+not a migration and grants no bridge access. Do not apply or enable it in
+production as written. Existing v1 poll and submit routes, permanent replay
+fingerprints, one-use assignments, and financial fences remain authoritative.
 
-## Why the existing poll keys cannot expire
+## Why this is needed
 
-The Companion signs an HTTP body with a random UUID request ID, a random nonce
-digest, `issuedAt`, and `expiresAt`. Its HTTP request lasts at most one minute;
-the SQL handler also bounds the signed request to five minutes and its assessed
-time to 30 seconds. A device that still has its signing key can create a fresh
-signed body with an old request ID and new timestamps. The v1 SQL function
-therefore reserves three independent values for life: exact request ID, body
-digest, and replay identity. The full source row or its compact fingerprint
-must continue to cover each value. HTTP expiry alone cannot replace that
-reservation.
+The v1 Player poll records request ID, body digest, and replay identity before
+checking for work. A two-second idle loop can leave 43,200 permanent poll
+records per day per Companion. Expiring v1 fingerprints would break its
+lifetime uniqueness contract: a paired device can sign a new envelope with an
+old request ID. The seven-day source-payload sweep does not remove those
+permanent keys.
 
-Today `app.claim_telegram_player_validation_assignment` writes a permanent
-HTTP replay row _before_ it determines whether there is an assignment. Most
-polls return `none` and produce no Player result, but they still make a new
-permanent key. Deleting their fingerprints without replacing the request
-contract would silently weaken the accepted v1 uniqueness guarantee.
+The routine TeleBirr broker is another rapid source of permanent null-lease
+keys. This Player-only change does not bound total database growth until the
+broker's separate no-action path is also released and adopted.
 
-## Proposed v2 boundary
+## v2 protocol
 
-1. The additive path `/v2/companion/device/player-validations:idle-probe` is
-   signed by the paired device with the existing HTTP envelope. It returns
-   204 only when no Player work is visible. When work may be present it returns
-   a work-available hint and the Companion makes a **fresh v1 poll**. Only a
-   new Companion build with an explicit default-off
-   `INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED=true` option
-   may send the probe.
-   The v1 result submission contract is unchanged.
-2. Bind a random request ID to its issuance instant _inside the signed body_.
-   For example, use a domain-separated ID with canonical UTC milliseconds and
-   at least 128 bits of random data. The server and SQL independently require
-   that the embedded instant equals the signed `issuedAt`, that the request is
-   currently within the existing clock/expiry window, and that the certificate
-   is valid. An old ID cannot be re-signed with a fresh timestamp. The signed
-   body digest and replay identity include this ID and issuance time, so a
-   valid duplicate of any of the three keys belongs to the same bounded
-   issuance window. A new ID with a new timestamp is a new poll, not a replay.
-3. Keep a separate v2 no-work reservation table with all three unique keys,
-   certificate, issuance time, and no receipt or assignment payload. The
-   reservation and the `none` decision must commit in one transaction under
-   the existing Player lane serialization. A duplicate is rejected before
-   querying or claiming new work, including when work appeared after the
-   original no-work response. A missing table partition or capacity guard
-   fails closed. Keep an exact per-row mapping; do not use a lossy Bloom filter.
-4. A work-available probe never claims an assignment or changes a Player
-   request. The following fresh v1 poll retains its **permanent** reservation
-   and audit record whether it claims, signs, expires, or supersedes an
-   assignment. The v2 no-work table must never acquire an assignment foreign
-   key or be used as the only evidence of a Player action. The SQL idle
-   decision occurs under the existing Player advisory lock.
-5. Preserve cross-version uniqueness. Every v2 acceptance checks v1 source
-   rows and compact fingerprints as well as the v2 reservation, under a lock
-   that serializes these admissions. The v1 poll and submit SQL functions must
-   reject the reserved v2 ID namespace after the new contract exists. This
-   prevents a legacy route from accepting a key whose bounded reservation has
-   expired. Historical v1 rows/fingerprints remain permanent. The v2 path
-   must also fail closed on a digest collision or mismatched binding.
-6. Partition the no-work reservation by _signed issuance time_ and keep enough
-   partitions to cover seven complete days plus the maximum signed lifetime,
-   clock skew, replication lag, and one partition boundary. Retention must
-   verify that no partition contains work or audit references before a
-   narrowly authorized drop. A short lock timeout skips a busy drop and
-   alerts; it must not block deposit traffic. Provision future partitions
-   ahead of time and alert before the last available partition. Partition
-   deletion is operationally separate from the source-payload pilot.
+1. The paired device signs a request for
+   `/v2/companion/device/player-validations:idle-probe`. A `pv2_` ID embeds
+   canonical issuance milliseconds and 128 random bits. The bridge and SQL
+   independently require the signed `issuedAt` to match that ID and enforce
+   the short request window, active certificate, signer, and device binding.
+2. SQL checks the same actionable states that v1 considers: any `claimed` or
+   `signed` assignment or `pending` validation request means `work_possible`.
+   This check is deliberately conservative. The probe takes no assignment,
+   mutates no Player request, and writes no replay row or idle fingerprint.
+   Repeating a valid request re-evaluates work, so work arriving after an idle
+   answer is visible on the next probe.
+3. The bridge signs a five-second hint bound to the exact request ID, HTTP
+   body digest, certificate, device, and signer. It returns `idle` or
+   `work_possible` in the same read-only response shape. The Companion skips
+   v1 only for a verified, current, request-bound `idle` hint. Possible work,
+   a malformed or unsigned hint, an expired hint, an HTTP error, or a lost
+   response triggers a **fresh v1 poll**. The v1 poll owns the durable claim
+   and permanent audit, regardless of whether it ultimately finds work.
+4. A v1 insert trigger rejects all `pv2_` request IDs before a legacy poll can
+   reserve a key. This keeps version namespaces separate. Historical v1
+   request IDs and fingerprints remain permanent; v2 has no durable claim to
+   collide with or retire.
 
-Daily partitions would make the normal physical footprint bounded to roughly
-nine days of v2 no-work reservations. The draft SQL creates current and future
-partitions, but does **not** schedule retirement. Its maintenance function is
-postgres-only and must be scheduled and monitored in the activation phase.
-The exact partition count and size require measured arrivals and WAL; these
-are estimates, not a release authorization. V1 history stays fixed after all
-old Companions stop sending v1 idle polls. Its existing payload sweep can then
-finish without adding another permanent v1 key for each new no-work poll.
+A work insertion can race immediately after an `idle` snapshot. The signed
+hint only skips that single v1 poll; the next two-second probe checks again.
+This is a liveness delay, not a lost claim. A lost or forged idle response
+cannot suppress work because only the pinned server signature on the exact
+request is accepted. The existing v1 204 remains unsigned and unchanged.
+The normal extra delay is one two-second poll interval plus network and SQL
+time; there is no strict wall-clock bound during host or network stalls.
+The probe request has a 15-second client timeout before the v1 fallback.
 
-At a two-second idle interval, one Companion could generate up to 43,200
-Player probes per day; v1 would make three permanent replay keys per probe.
-The separate routine TeleBirr broker also polls rapidly (its empty delay
-defaults to 500 ms) and may generate four permanent keys per null lease.
-This Player-only change cannot bound total database growth. Broker null
-leases may change financial state and require a separate proof and rollout.
+A `pending` request that v1 repeatedly finds ineligible still yields
+`work_possible`, so v1 can continue making permanent no-work keys. This
+conservative false positive is safe for Player actions but limits the storage
+benefit until that stuck request is resolved. Monitor fallback rate and
+pending request age during the canary.
 
-## Rollout and rollback
+## Proof in this draft
 
-1. Keep v1 live. The server catalog preflight accepts the existing fourteen
-   functions and, once installed, the exact fifteenth probe function. It
-   still rejects any other grant and checks the pinned function contract.
-   Before deployment, move the draft SQL to a reviewed migration, check the
-   production migration history, and run disposable SQL and route tests.
-   The v2 function may be installed without a bridge grant while old servers
-   remain live. No v2 request bypasses certificate or signature checks.
-2. Deploy the compatible server before granting the fifteenth function, and
-   grant only after old server instances have drained. Run a local signed v2 probe through
-   a no-work response, a work-bearing response, and a lost-response replay.
-   Check that each response has exactly one reservation in the correct class.
-3. Schedule and verify postgres-owned partition maintenance with a short
-   lock timeout and an alert when partitions are missing or retirement fails.
-   Then opt in one Companion only. Measure poll latency, duplicate rejection,
-   assignments, partition growth, WAL, locks, and Player validation results.
-   Retain v1 fallback during the compatibility window. Never route a v2 poll
-   to the v1 SQL function simply to get a response; that would continue
-   permanent no-work key growth.
-4. After all Companions use v2 and v1 traffic has ceased for the chosen
-   observation window, deny new v1 Player polls. Keep every historical v1 key.
-   Activate partition retirement only after expiry and no-work invariants are
-   proven. Rollback disables new v2 admission and retirement first, then
-   restores the v1 client route while preserving all already committed keys.
+- Disposable PostgreSQL tests cover valid and duplicate idle probes, a new
+  pending Player request appearing between repeat probes, simultaneous reads,
+  issuance mismatch, no v2 table, no new v1 replay keys, v1 `pv2_` rejection,
+  and unchanged financial claim/attempt counts.
+- Bridge tests verify a signed idle or work-possible response and absence of
+  assignment claims. Contract tests reject tampered body, request binding,
+  signature, wrong key, and extended lifetime. Windows tests confirm that
+  only verified idle skips v1; possible work, unsigned/malformed/forged/stale
+  hints, and response loss all use the fresh v1 path.
+- Catalog tests execute the bridge's actual preflight SQL against a disposable
+  database. They reject a reachable rogue Security Definer while v2 is absent,
+  and admit exact v2 catalogs both before and after the narrow bridge grant.
+  The optional `to_regprocedure` is compared with a null-safe anti-join.
 
-## Activation gaps in this draft
+## Activation and rollback
 
-- The SQL remains an operator-reviewed draft, not a migration. Production
-  migration order, current catalog shape, grants, and on-host preflight must
-  be checked before it is released. The bridge has no v2 EXECUTE grant.
-- The postgres-only maintenance function is not scheduled. Daily partition
-  creation, seven-day retirement, alerting, and a safe missed-run recovery
-  procedure need a separately tested release. Without it, the retention goal
-  is not achieved.
-- Test real partition retirement, request expiry after the oldest partition
-  drops, and bridge catalog readiness in every intermediate release state.
-  Disposable tests now cover duplicate/no-work admission, issuance mismatch,
-  a concurrent duplicate, v1 namespace rejection, and unchanged financial
-  claim/attempt counts.
-- The broker null-lease protocol needs its own conservative no-action proof.
-  Until both Player and broker sources are migrated, total database growth is
-  not bounded.
+1. Review the exact production catalog, live migration history, v1 receiver
+   function, and bridge grant boundary. Turn the draft SQL into an additive
+   migration that installs the `pv2_` v1 rejection and v2 read-only function
+   first, with the v2 function still ungranted. Disposable tests and CI must
+   pass. Old bridge instances must remain compatible with that intermediate
+   catalog or be drained before applying it.
+2. Deploy the compatible bridge with the v2 route still dormant. Verify the
+   fourteen-function preflight, then the ungranted fifteenth-function
+   preflight. Grant EXECUTE on only the exact v2 function after old bridge
+   instances are drained, and verify all catalog checks with the actual
+   runtime role. A grant alone must not enable traffic.
+3. Enable the default-off Companion flag on one device only. Compare idle
+   latency, SQL reads, v1 fallback traffic, Player result completion, and
+   database key growth. Exercise idle, pending work, response loss, and
+   service rollback with a real paired device. Keep financial switches
+   unchanged. After a stable observation window, opt in other Companions.
+4. Roll back by disabling the Companion flag first; all requests return to
+   v1. The v2 route and function can stay dormant. Never delete existing v1
+   replay keys or financial records as part of rollback. Only after all
+   Companions have left the v1 idle path will new Player idle key growth stop.
 
-The `:submit` path and all money-bearing protocols need their own review.
-This design alone cannot make the whole database bounded: routine TeleBirr
-broker no-work leases also create permanent fingerprints and require a
-separate versioned treatment. Financial one-use claims remain permanent.
-
-## Required negative tests before activation
-
-- Old v2 signed body replayed before expiry after new work appears: reject,
-  without an assignment action.
-- Old v2 ID with a fresh signed `issuedAt`, expiry, and nonce: reject before
-  state change, even after the old no-work partition has been retired.
-- Old signed timestamp with a new random v2 ID: reject after expiry.
-- V1 poll or submit with a reserved v2 ID: reject; V2 with a historical v1
-  request ID, body digest, or replay identity: reject.
-- Concurrent same-ID polls and a concurrent new Player request: at most one
-  poll admission; no assignment disappears or is claimed twice.
-- Work-bearing v2 poll cannot be selected for partition deletion, including
-  when its response was lost or the assignment later expired.
-- Missing/invalid future partition, mismatch, digest-prefix collision,
-  delayed replication, and lock timeout: stop without deleting keys or
-  performing a second action.
-- A forged idle 204 over a compromised HTTPS channel could suppress work, as
-  with today's v1 unsigned no-work 204. A signed, request-bound idle response
-  would strengthen this liveness property and needs separate contract review.
-
-Only after these tests, live parity, and measured bounded partition turnover
-should any new v2 no-work replay key be allowed to expire. The existing seven-
-day source-payload sweep and permanent financial ledger remain independent.
+The SQL draft has no bridge grant or activation switch. The release still
+needs an ordered migration, actual runtime-role catalog preflights, one-device
+canary evidence, and rollback rehearsal. No production deployment or
+financial switch change is included in this PR.

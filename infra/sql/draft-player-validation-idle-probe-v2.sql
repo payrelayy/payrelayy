@@ -5,105 +5,6 @@ set local search_path = pg_catalog;
 set local lock_timeout = '1s';
 set local statement_timeout = '30s';
 
-create table app.telegram_player_validation_idle_probe_v2_replays (
-  issued_at timestamptz not null,
-  replay_identity text not null check (replay_identity ~ '^sha256:[0-9a-f]{64}$'),
-  request_body_digest text not null check (request_body_digest ~ '^sha256:[0-9a-f]{64}$'),
-  request_id text not null check (
-    request_id ~ '^pv2_[0-9]{13}_[A-Za-z0-9_-]{21}[AQgw]$'),
-  certificate_id uuid not null references
-    app.agent_platform_companion_enrollment_certificates(certificate_id) on delete restrict,
-  received_at timestamptz not null,
-  probe_state text not null default 'none' check (probe_state = 'none'),
-  primary key (issued_at, replay_identity),
-  unique (issued_at, request_body_digest),
-  unique (issued_at, request_id)
-) partition by range (issued_at);
--- These indexes make the cross-partition independent-key checks bounded by
--- the retained partition count rather than a scan of every idle row.
-create index telegram_player_validation_idle_probe_v2_request_key_idx
-  on app.telegram_player_validation_idle_probe_v2_replays (request_id);
-create index telegram_player_validation_idle_probe_v2_identity_key_idx
-  on app.telegram_player_validation_idle_probe_v2_replays (replay_identity);
-create index telegram_player_validation_idle_probe_v2_body_key_idx
-  on app.telegram_player_validation_idle_probe_v2_replays (request_body_digest);
-alter table app.telegram_player_validation_idle_probe_v2_replays owner to postgres;
-alter table app.telegram_player_validation_idle_probe_v2_replays enable row level security;
-alter table app.telegram_player_validation_idle_probe_v2_replays force row level security;
-revoke all on app.telegram_player_validation_idle_probe_v2_replays from public, anon,
-  authenticated, service_role, fetanagent_companion_device_bridge,
-  fetanagent_companion_device_bridge_runtime;
-create trigger telegram_player_validation_idle_probe_v2_immutable
-  before update or delete on app.telegram_player_validation_idle_probe_v2_replays
-  for each row execute function app.reject_telegram_player_validation_evidence_mutation();
-create trigger telegram_player_validation_idle_probe_v2_no_truncate
-  before truncate on app.telegram_player_validation_idle_probe_v2_replays
-  for each statement execute function app.reject_telegram_player_validation_evidence_mutation();
-
-create function app.maintain_telegram_player_validation_idle_probe_v2_partitions()
-returns integer language plpgsql security definer
-set search_path = pg_catalog set lock_timeout = '1s'
-as $$
-declare
-  v_today date := (pg_catalog.clock_timestamp() at time zone 'UTC')::date;
-  v_day date;
-  v_name text;
-  v_partition record;
-  v_created integer := 0;
-begin
-  -- The partition lifecycle is postgres-only. A missing future partition makes
-  -- new probes fail closed; it never silently falls back to permanent v1 keys.
-  if session_user <> 'postgres' then
-    raise exception 'The Player idle-probe partition lifecycle is operator-only.';
-  end if;
-  for v_offset in -8..3 loop
-    v_day := v_today + v_offset;
-    v_name := 'telegram_player_validation_idle_probe_v2_' ||
-      pg_catalog.to_char(v_day, 'YYYYMMDD');
-    if pg_catalog.to_regclass('app.' || v_name) is null then
-      execute pg_catalog.format(
-        'create table app.%I partition of app.telegram_player_validation_idle_probe_v2_replays for values from (%L) to (%L)',
-        v_name, v_day::timestamp at time zone 'UTC', (v_day + 1)::timestamp at time zone 'UTC');
-      v_created := v_created + 1;
-    elsif not exists (
-      select 1 from pg_catalog.pg_inherits inheritance
-       where inheritance.inhparent =
-         'app.telegram_player_validation_idle_probe_v2_replays'::pg_catalog.regclass
-         and inheritance.inhrelid = pg_catalog.to_regclass('app.' || v_name)
-    ) then
-      raise exception 'Player idle-probe partition name is occupied: %', v_name;
-    end if;
-  end loop;
-  for v_partition in
-    select relation.oid, relation.relname,
-      pg_catalog.to_date(pg_catalog.right(relation.relname, 8), 'YYYYMMDD') as partition_day
-      from pg_catalog.pg_inherits inheritance
-      join pg_catalog.pg_class relation on relation.oid = inheritance.inhrelid
-     where inheritance.inhparent =
-       'app.telegram_player_validation_idle_probe_v2_replays'::pg_catalog.regclass
-       and relation.relname ~ '^telegram_player_validation_idle_probe_v2_[0-9]{8}$'
-  loop
-    if v_partition.partition_day < v_today - 8 then
-      if exists (
-        select 1 from pg_catalog.pg_constraint constraint_row
-         where constraint_row.confrelid = v_partition.oid
-           and constraint_row.contype = 'f'
-      ) then
-        raise exception 'A Player idle-probe partition has a dependent reference.';
-      end if;
-      execute pg_catalog.format('drop table app.%I', v_partition.relname);
-    end if;
-  end loop;
-  return v_created;
-end;
-$$;
-alter function app.maintain_telegram_player_validation_idle_probe_v2_partitions()
-  owner to postgres;
-revoke all on function app.maintain_telegram_player_validation_idle_probe_v2_partitions()
-  from public, anon, authenticated, service_role,
-    fetanagent_companion_device_bridge, fetanagent_companion_device_bridge_runtime;
-select app.maintain_telegram_player_validation_idle_probe_v2_partitions();
-
 create function app.reject_legacy_player_validation_v2_request_id()
 returns trigger language plpgsql security definer set search_path = pg_catalog
 as $$
@@ -191,33 +92,8 @@ begin
      and signer_revocation.server_signer_id is null;
   if v_certificate.certificate_id is null then return; end if;
 
-  -- Same advisory lane as the v1 assignment claim. No assignment is changed here.
-  perform pg_catalog.pg_advisory_xact_lock(193747, 1);
-  if exists (
-    select 1 from app.telegram_player_validation_http_replays source
-    where source.request_id = p_http_request_id
-      or source.replay_identity = p_http_replay_identity
-      or source.request_body_digest = p_http_body_digest
-  ) or exists (
-    select 1 from app.telegram_player_validation_http_replay_keys key
-    where key.request_id = p_http_request_id
-      or key.replay_identity = pg_catalog.decode(pg_catalog.substr(p_http_replay_identity, 8), 'hex')
-      or key.request_body_digest = pg_catalog.decode(pg_catalog.substr(p_http_body_digest, 8), 'hex')
-  ) or exists (
-    select 1 from app.telegram_player_validation_http_replay_fingerprints key
-    where key.request_id = p_http_request_id
-      or key.replay_identity = pg_catalog.substr(p_http_replay_identity, 8, 32)::uuid
-      or key.request_body_digest = pg_catalog.substr(p_http_body_digest, 8, 32)::uuid
-  ) or exists (
-    select 1 from app.telegram_player_validation_idle_probe_v2_replays probe
-    where probe.request_id = p_http_request_id
-      or probe.replay_identity = p_http_replay_identity
-      or probe.request_body_digest = p_http_body_digest
-  ) then
-    return;
-  end if;
-
-  -- A work-bearing probe remains unreserved. The client must send a fresh v1
+  -- Stateless read-only hint: repeated probes re-evaluate current work.
+  -- Any possible work remains unreserved. The client must send a fresh v1
   -- poll, whose permanent audit and one-use assignment path are unchanged.
   if exists (
     select 1 from app.telegram_player_validation_assignments assignment
@@ -226,16 +102,9 @@ begin
     select 1 from app.telegram_player_validation_requests request
     where request.status = 'pending'
   ) then
-    return query select 'work_available'::text;
+    return query select 'work_possible'::text;
     return;
   end if;
-  insert into app.telegram_player_validation_idle_probe_v2_replays (
-    issued_at, replay_identity, request_body_digest, request_id,
-    certificate_id, received_at
-  ) values (
-    p_request_issued_at, p_http_replay_identity, p_http_body_digest,
-    p_http_request_id, v_certificate_id, p_assessed_at
-  );
   return query select 'none'::text;
 end;
 $$;
@@ -248,5 +117,5 @@ revoke all on function app.probe_telegram_player_validation_idle_v2(
   fetanagent_companion_device_bridge, fetanagent_companion_device_bridge_runtime;
 
 -- No bridge grant or pg_cron schedule is included in this draft. Add them only
--- with a catalog-preflight-compatible rollout and validated seven-day cycle.
+-- with a catalog-preflight-compatible rollout; no idle replay storage is needed.
 commit;

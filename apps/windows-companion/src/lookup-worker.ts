@@ -90,7 +90,7 @@ export interface CompanionPlayerValidationWorkerOptions {
   readonly fetch?: typeof fetch;
   readonly now?: () => Date;
   readonly pollIntervalMs?: number;
-  /** Dormant until the server SQL probe and bounded retention are proven. */
+  /** Dormant until the signed stateless server probe is released. */
   readonly boundedIdleProbe?: boolean;
   readonly protector?: WindowsCurrentUserDataProtector;
 }
@@ -612,21 +612,24 @@ async function pollPlayerValidationAssignment(
       contentDigest,
       now,
     );
-    const probeResponse = await post(
-      device.playerValidationIdleProbeEndpoint,
-      { certificate: device.certificate, httpRequest: probeRequest },
-      fetchImplementation,
-      signal,
-    );
-    if (probeResponse.status === 204) {
-      if (probeResponse.body !== null || probeResponse.headers.get('content-type') !== null)
-        unavailable();
-      return undefined;
+    try {
+      const probeResponse = await post(
+        device.playerValidationIdleProbeEndpoint,
+        { certificate: device.certificate, httpRequest: probeRequest },
+        fetchImplementation,
+        signal,
+      );
+      if (probeResponse.status === 200) {
+        const parsedProbe = await parsedResponse(probeResponse);
+        if (exactKeys(parsedProbe, ['hint'])) {
+          const hint = device.verifyPlayerIdleHint(parsedProbe.hint, probeRequest, nowProvider());
+          if (hint?.body.state === 'idle') return undefined;
+        }
+      }
+    } catch {
+      // Response loss or an untrusted hint cannot suppress the durable v1 poll.
+      if (signal.aborted) unavailable();
     }
-    if (probeResponse.status !== 200) unavailable();
-    const parsedProbe = await parsedResponse(probeResponse);
-    if (!exactKeys(parsedProbe, ['workAvailable']) || parsedProbe.workAvailable !== true)
-      unavailable();
   }
   const httpRequest = device.createSignedHttpRequest(
     AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,

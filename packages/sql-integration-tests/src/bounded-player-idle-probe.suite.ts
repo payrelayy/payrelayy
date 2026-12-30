@@ -107,8 +107,13 @@ export function registerBoundedPlayerIdleProbeSqlTests(
       }
     });
 
-    it('keeps the v2 SQL ungranted and admits only an idle issuance-bound key', async () => {
+    it('keeps v2 ungranted and re-evaluates an idle signed probe without a write', async () => {
       const client = getClient();
+      const replayRowsBefore = (await client.query(
+        `select (select count(*)::text from app.telegram_player_validation_http_replays) as source,
+          (select count(*)::text from app.telegram_player_validation_http_replay_keys) as compact,
+          (select count(*)::text from app.telegram_player_validation_http_replay_fingerprints) as fingerprints`,
+      )).rows;
       const financialBefore = (
         await client.query(
           `select (select count(*)::text from app.deposit_payment_claims) as claims,
@@ -137,7 +142,7 @@ export function registerBoundedPlayerIdleProbeSqlTests(
         $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,
         $7::timestamptz,$8::timestamptz,$9::timestamptz,$10::text)`;
       expect((await client.query(sql, values)).rows).toEqual([{ probe_state: 'none' }]);
-      expect((await client.query(sql, values)).rows).toEqual([]);
+      expect((await client.query(sql, values)).rows).toEqual([{ probe_state: 'none' }]);
       const freshTime = new Date(Date.parse(issuedAt) + 1000).toISOString();
       expect(
         (
@@ -155,6 +160,14 @@ export function registerBoundedPlayerIdleProbeSqlTests(
           ])
         ).rows,
       ).toEqual([]);
+      expect((await client.query(
+        `select (select count(*)::text from app.telegram_player_validation_http_replays) as source,
+          (select count(*)::text from app.telegram_player_validation_http_replay_keys) as compact,
+          (select count(*)::text from app.telegram_player_validation_http_replay_fingerprints) as fingerprints`,
+      )).rows).toEqual(replayRowsBefore);
+      expect((await client.query(
+        `select pg_catalog.to_regclass('app.telegram_player_validation_idle_probe_v2_replays') is null as absent`,
+      )).rows).toEqual([{ absent: true }]);
       expect(
         (
           await client.query(
@@ -178,7 +191,7 @@ export function registerBoundedPlayerIdleProbeSqlTests(
           'select * from app.request_telegram_player_validation($1::uuid,$2::text)',
           [inbound.rows[0]!.inbound_event_id, 'IDLE-PROBE-TEST'],
         );
-        expect((await client.query(sql, values)).rows).toEqual([]);
+        expect((await client.query(sql, values)).rows).toEqual([{ probe_state: 'work_possible' }]);
         const freshRequestId = encodeBoundedPlayerPollRequestId(issuedAt, randomBytes(16))!;
         expect(
           (
@@ -195,15 +208,7 @@ export function registerBoundedPlayerIdleProbeSqlTests(
               certificate.signerKeyId,
             ])
           ).rows,
-        ).toEqual([{ probe_state: 'work_available' }]);
-        expect(
-          (
-            await client.query(
-              'select count(*)::int as count from app.telegram_player_validation_idle_probe_v2_replays where request_id=$1',
-              [freshRequestId],
-            )
-          ).rows,
-        ).toEqual([{ count: 0 }]);
+        ).toEqual([{ probe_state: 'work_possible' }]);
       } finally {
         await client.query('rollback');
       }
@@ -236,7 +241,7 @@ export function registerBoundedPlayerIdleProbeSqlTests(
       ).toEqual(financialBefore);
     });
 
-    it('serializes two identical probes to one no-work reservation', async () => {
+    it('answers duplicate concurrent probes without reserving an idle key', async () => {
       const primary = getClient();
       const secondary = createSecondClient();
       await secondary.connect();
@@ -263,15 +268,10 @@ export function registerBoundedPlayerIdleProbeSqlTests(
           primary.query(sql, values),
           secondary.query(sql, values),
         ]);
-        expect(outcomes.flatMap(({ rows }) => rows)).toEqual([{ probe_state: 'none' }]);
-        expect(
-          (
-            await primary.query(
-              'select count(*)::int as count from app.telegram_player_validation_idle_probe_v2_replays where request_id=$1',
-              [requestId],
-            )
-          ).rows,
-        ).toEqual([{ count: 1 }]);
+        expect(outcomes.flatMap(({ rows }) => rows)).toEqual([
+          { probe_state: 'none' },
+          { probe_state: 'none' },
+        ]);
       } finally {
         await secondary.end();
       }

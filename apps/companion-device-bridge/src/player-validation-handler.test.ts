@@ -17,6 +17,8 @@ import {
   canonicalCompanionHttpRequestSignatureBytes,
   canonicalKemerBetPlayerValidationResultSignatureBytes,
   decodeSignedKemerBetPlayerValidationAssignment,
+  decodeSignedCompanionPlayerIdleHint,
+  decodeSignedCompanionHttpRequest,
   deriveKemerBetPlayerValidationResultReplayIdentity,
   digestCompanionEnrollmentCertificateBody,
   digestCompanionHttpRequestBody,
@@ -27,6 +29,7 @@ import {
   digestKemerBetPlayerValidationResultBody,
   encodeBoundedPlayerPollRequestId,
   verifySignedKemerBetPlayerValidationAssignment,
+  verifySignedCompanionPlayerIdleHint,
   type CompanionEnrollmentCertificateBody,
   type CompanionHttpRequestBody,
   type CompanionNoMoneySafety,
@@ -331,25 +334,33 @@ describe('Telegram Player validation bridge handler (dormant)', () => {
     expect(parsed(response)).toEqual({ code: 'temporarily_unavailable' });
   });
 
-  it('returns 204 only for a bound signed idle probe and 200 only as a work hint', async () => {
+  it('signs a short-lived request-bound idle or work-possible hint', async () => {
     const value = fixture();
-    const probeIdle = vi.fn(async (): Promise<'none' | 'work_available'> => 'none');
+    const probeIdle = vi.fn(async (): Promise<'none' | 'work_possible'> => 'none');
     const claimAssignment = vi.fn();
     const handler = createCompanionPlayerValidationHandler(
       dependencies(value, { probeIdle, claimAssignment }),
     );
-    const idle = await handler(value.probeRequest());
-    expect(idle.statusCode).toBe(204);
-    expect(idle.body.byteLength).toBe(0);
+    const idleRequest = value.probeRequest();
+    const idle = await handler(idleRequest);
+    expect(idle.statusCode).toBe(200);
+    const idleHint = decodeSignedCompanionPlayerIdleHint(parsed(idle).hint);
+    expect(idleHint?.body.state).toBe('idle');
+    expect(idleHint?.body.requestBodyDigest).toBe(
+      decodeSignedCompanionHttpRequest(parsed(idleRequest).httpRequest)?.bodyDigest,
+    );
+    expect(verifySignedCompanionPlayerIdleHint(idleHint, value.signer.publicKeySpkiDer)).toBe(true);
     expect(claimAssignment).not.toHaveBeenCalled();
-    probeIdle.mockImplementationOnce(async () => 'work_available' as const);
+    probeIdle.mockImplementationOnce(async () => 'work_possible' as const);
     const work = await handler(
       value.probeRequest(
         encodeBoundedPlayerPollRequestId('2026-10-16T12:00:05.000Z', Buffer.alloc(16, 0x36))!,
       ),
     );
     expect(work.statusCode).toBe(200);
-    expect(parsed(work)).toEqual({ workAvailable: true });
+    const workHint = decodeSignedCompanionPlayerIdleHint(parsed(work).hint);
+    expect(workHint?.body.state).toBe('work_possible');
+    expect(verifySignedCompanionPlayerIdleHint(workHint, value.signer.publicKeySpkiDer)).toBe(true);
     expect(claimAssignment).not.toHaveBeenCalled();
   });
 

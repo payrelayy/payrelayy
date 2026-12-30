@@ -49,6 +49,7 @@ import {
   decodeSignedKemerBetExactFiveLookupResult,
   decodeSignedKemerBetPlayerValidationAssignment,
   decodeSignedKemerBetPlayerValidationResult,
+  decodeSignedCompanionPlayerIdleHint,
   digestCompanionHttpRequestBody,
   digestCompanionLookupEmptyQuery,
   digestCompanionPairingPublicPayload,
@@ -63,6 +64,7 @@ import {
   verifySignedKemerBetExactFiveLookupAssignment,
   verifySignedKemerBetExactFiveLookupResult,
   verifySignedKemerBetPlayerValidationAssignment,
+  verifySignedCompanionPlayerIdleHint,
   type CompanionNoMoneySafety,
   type CompanionPlayerLookupOutcome,
   type CompanionHttpRequestBody,
@@ -76,6 +78,7 @@ import {
   type SignedKemerBetExactFiveLookupResult,
   type SignedKemerBetPlayerValidationAssignment,
   type SignedKemerBetPlayerValidationResult,
+  type SignedCompanionPlayerIdleHint,
 } from '@fetanagent/agent-platform-companion-contracts';
 
 import {
@@ -1015,6 +1018,11 @@ export interface CompanionDeviceSigningRuntime {
     candidate: unknown,
     assessedAt?: Date,
   ): SignedKemerBetPlayerValidationAssignment | undefined;
+  verifyPlayerIdleHint(
+    candidate: unknown,
+    request: SignedCompanionHttpRequest,
+    assessedAt?: Date,
+  ): SignedCompanionPlayerIdleHint | undefined;
   createSignedPlayerValidationResult(
     assignment: SignedKemerBetPlayerValidationAssignment,
     outcome: 'found' | 'review_required',
@@ -1382,6 +1390,31 @@ export async function loadCompanionDeviceSigningRuntime(
       : undefined;
   };
 
+  const verifyPlayerIdleHint = (
+    candidate: unknown,
+    request: SignedCompanionHttpRequest,
+    assessedAt = nowProvider(),
+  ): SignedCompanionPlayerIdleHint | undefined => {
+    try {
+      const assessedAtIso = validRuntimeDate(assessedAt);
+      const hint = decodeSignedCompanionPlayerIdleHint(candidate);
+      return hint &&
+        hint.signerKeyId === certificate.signerKeyId &&
+        hint.body.requestId === request.body.requestId &&
+        hint.body.requestBodyDigest === request.bodyDigest &&
+        hint.body.certificateId === certificate.body.certificateId &&
+        hint.body.deviceId === certificate.body.deviceId &&
+        hint.body.deviceKeyId === certificate.body.deviceKeyId &&
+        Date.parse(hint.body.issuedAt) <=
+          Date.parse(assessedAtIso) + 30_000 &&
+        Date.parse(assessedAtIso) < Date.parse(hint.body.expiresAt) &&
+        verifySignedCompanionPlayerIdleHint(hint, serverPublicKey)
+        ? hint : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   const createSignedPlayerValidationResult = (
     assignment: SignedKemerBetPlayerValidationAssignment,
     outcome: 'found' | 'review_required',
@@ -1660,6 +1693,7 @@ export async function loadCompanionDeviceSigningRuntime(
     verifyLookupExchange,
     createSignedLookupResult,
     decodeAndVerifyPlayerValidationAssignment,
+    verifyPlayerIdleHint,
     createSignedPlayerValidationResult,
     verifyPlayerValidationExchange,
   });

@@ -12,23 +12,31 @@ import {
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_TRANSCRIPT_VERSION,
+  AGENT_PLATFORM_COMPANION_PLAYER_IDLE_HINT_TRANSCRIPT_VERSION,
   AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
   AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM,
   AGENT_PLATFORM_COMPANION_SIGNATURE_ENCODING,
   canonicalKemerBetPlayerValidationAssignmentSignatureBytes,
   canonicalKemerBetPlayerValidationResultSignatureBytes,
+  canonicalCompanionPlayerIdleHintSignatureBytes,
+  decodeSignedCompanionPlayerIdleHint,
   decodeSignedKemerBetPlayerValidationAssignment,
   digestCompanionPlayerId,
   digestKemerBetPlayerValidationAssignmentBody,
   digestKemerBetPlayerValidationResultBody,
+  digestCompanionPlayerIdleHintBody,
+  encodeBoundedPlayerPollRequestId,
+  verifySignedCompanionPlayerIdleHint,
   verifySignedKemerBetPlayerValidationAssignment,
   type CompanionNoMoneySafety,
+  type CompanionPlayerIdleHintBody,
   type KemerBetPlayerValidationAssignmentBody,
   type KemerBetPlayerValidationResultBody,
   type SignedCompanionEnrollmentCertificate,
   type SignedCompanionHttpRequest,
   type SignedKemerBetPlayerValidationAssignment,
   type SignedKemerBetPlayerValidationResult,
+  type SignedCompanionPlayerIdleHint,
 } from '@fetanagent/agent-platform-companion-contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -177,10 +185,49 @@ function resultFixture(
   });
 }
 
+function hintFixture(
+  request: SignedCompanionHttpRequest,
+  serverPrivateKey: KeyObject,
+  state: 'idle' | 'work_possible',
+  expiresAt = new Date(now.getTime() + 5_000).toISOString(),
+  issuedAt = now.toISOString(),
+): SignedCompanionPlayerIdleHint {
+  const body: CompanionPlayerIdleHintBody = {
+    contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
+    protocolMode: AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
+    requestId: request.body.requestId,
+    requestBodyDigest: request.bodyDigest,
+    certificateId: request.body.certificateId,
+    deviceId: request.body.deviceId,
+    deviceKeyId: request.body.deviceKeyId,
+    platformCode: 'kemerbet',
+    state,
+    issuedAt,
+    expiresAt,
+    ...safe,
+  };
+  const bodyDigest = digestCompanionPlayerIdleHintBody(body);
+  const transcript = canonicalCompanionPlayerIdleHintSignatureBytes(body, 'server-signing-key-0001');
+  if (!bodyDigest || !transcript) throw new Error('invalid idle hint fixture');
+  return {
+    contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
+    protocolMode: AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
+    transcriptVersion: AGENT_PLATFORM_COMPANION_PLAYER_IDLE_HINT_TRANSCRIPT_VERSION,
+    bodyDigestAlgorithm: AGENT_PLATFORM_COMPANION_DIGEST_ALGORITHM,
+    bodyDigest,
+    signatureAlgorithm: AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM,
+    signatureEncoding: AGENT_PLATFORM_COMPANION_SIGNATURE_ENCODING,
+    signerKeyId: 'server-signing-key-0001',
+    body,
+    signature: signature(serverPrivateKey, transcript),
+  };
+}
+
 function runtimeFixture() {
   const server = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const deviceKeys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const assignment = assignmentFixture(server.privateKey);
+  let requestCounter = 0;
   const verifyPlayerValidationExchange = vi.fn(
     (
       selected: SignedKemerBetPlayerValidationAssignment,
@@ -219,8 +266,21 @@ function runtimeFixture() {
     createSignedExecutionLaunchProof: () => {
       throw new Error();
     },
-    createSignedHttpRequest: (path, contentDigest) =>
-      ({ path, contentDigest }) as unknown as SignedCompanionHttpRequest,
+    createSignedHttpRequest: (path, contentDigest) => ({
+      body: {
+        requestId: path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH
+          ? encodeBoundedPlayerPollRequestId(
+              now.toISOString(), Buffer.alloc(16, ++requestCounter),
+            )
+          : `v1-request-${++requestCounter}`,
+        certificateId: 'device-certificate-0001',
+        deviceId: 'windows-device-0001',
+        deviceKeyId: 'windows-device-key-0001',
+        canonicalPath: path,
+        contentDigest,
+      },
+      bodyDigest: sha('d'),
+    }) as SignedCompanionHttpRequest,
     decodeAndVerifyAssignment: () => undefined,
     verifyLookupExchange: () => false,
     createSignedLookupResult: () => {
@@ -237,6 +297,20 @@ function runtimeFixture() {
         )
         ? decoded
         : undefined;
+    },
+    verifyPlayerIdleHint: (candidate, request, assessedAt = now) => {
+      const hint = decodeSignedCompanionPlayerIdleHint(candidate);
+      return hint &&
+        hint.signerKeyId === 'server-signing-key-0001' &&
+        hint.body.requestId === request.body.requestId &&
+        hint.body.requestBodyDigest === request.bodyDigest &&
+        hint.body.certificateId === request.body.certificateId &&
+        hint.body.deviceId === request.body.deviceId &&
+        hint.body.deviceKeyId === request.body.deviceKeyId &&
+        assessedAt.getTime() < Date.parse(hint.body.expiresAt) &&
+        verifySignedCompanionPlayerIdleHint(
+          hint, Buffer.from(server.publicKey.export({ format: 'der', type: 'spki' })),
+        ) ? hint : undefined;
     },
     createSignedPlayerValidationResult: (selected, outcome) =>
       resultFixture(selected, deviceKeys.privateKey, outcome),
@@ -321,14 +395,15 @@ describe('dormant Windows companion single-Player validation worker', () => {
     expect(reports.events.map(({ state }) => state)).toEqual(['waiting_for_assignment']);
   });
 
-  it('uses only the signed v2 probe for no work when explicitly enabled', async () => {
+  it('accepts only a signed, request-bound idle hint when explicitly enabled', async () => {
     const root = await temporaryRoot();
     const value = runtimeFixture();
     const controller = new AbortController();
     const reports = reporter(controller);
-    const fetchImplementation = vi.fn(
-      async (_input: string | URL | Request) => new Response(null, { status: 204 }),
-    );
+    const fetchImplementation = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      const request = (JSON.parse(String(init?.body)) as { httpRequest: SignedCompanionHttpRequest }).httpRequest;
+      return jsonResponse({ hint: hintFixture(request, value.server.privateKey, 'idle') });
+    });
     const worker = await createCompanionPlayerValidationWorker({
       dataRoot: root,
       device: {
@@ -350,15 +425,18 @@ describe('dormant Windows companion single-Player validation worker', () => {
     );
   });
 
-  it('uses a fresh v1 poll when the v2 probe reports available work', async () => {
+  it('uses a fresh v1 poll when the signed v2 hint reports possible work', async () => {
     const root = await temporaryRoot();
     const value = runtimeFixture();
     const controller = new AbortController();
     const reports = reporter(controller);
-    const fetchImplementation = vi
-      .fn(async (_input: string | URL | Request) => new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(jsonResponse({ workAvailable: true }))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const fetchImplementation = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith(AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH)) {
+        const request = (JSON.parse(String(init?.body)) as { httpRequest: SignedCompanionHttpRequest }).httpRequest;
+        return jsonResponse({ hint: hintFixture(request, value.server.privateKey, 'work_possible') });
+      }
+      return new Response(null, { status: 204 });
+    });
     const worker = await createCompanionPlayerValidationWorker({
       dataRoot: root,
       device: {
@@ -376,6 +454,80 @@ describe('dormant Windows companion single-Player validation worker', () => {
     await expect(worker.runOnce()).resolves.toBe('idle');
     expect(fetchImplementation).toHaveBeenCalledTimes(2);
     expect(fetchImplementation.mock.calls[1]![0]).toBe(value.runtime.playerValidationPollEndpoint);
+    const probeRequest = JSON.parse(String(fetchImplementation.mock.calls[0]![1]?.body)) as {
+      httpRequest: SignedCompanionHttpRequest;
+    };
+    const v1Request = JSON.parse(String(fetchImplementation.mock.calls[1]![1]?.body)) as {
+      httpRequest: SignedCompanionHttpRequest;
+    };
+    expect(v1Request.httpRequest.body.requestId).not.toBe(probeRequest.httpRequest.body.requestId);
+  });
+
+  it.each([
+    'unsigned_idle', 'malformed_idle', 'tampered_signature',
+    'wrong_request', 'expired_hint', 'response_loss',
+  ] as const)('falls back to v1 after %s', async (failure) => {
+    const root = await temporaryRoot();
+    const value = runtimeFixture();
+    const controller = new AbortController();
+    const reports = reporter(controller);
+    const executeSingleLookup = vi.fn();
+    const fetchImplementation = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (!String(input).endsWith(AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH)) {
+        return new Response(null, { status: 204 });
+      }
+      if (failure === 'response_loss') throw new Error('probe response lost');
+      if (failure === 'unsigned_idle') return new Response(null, { status: 204 });
+      if (failure === 'malformed_idle') return jsonResponse({ state: 'idle' });
+      const request = (JSON.parse(String(init?.body)) as {
+        httpRequest: SignedCompanionHttpRequest;
+      }).httpRequest;
+      const boundRequest = failure === 'wrong_request'
+        ? ({ ...request, body: {
+            ...request.body,
+            requestId: encodeBoundedPlayerPollRequestId(
+              now.toISOString(), Buffer.alloc(16, 99),
+            )!,
+          } } as SignedCompanionHttpRequest)
+        : request;
+      const stale = new Date(now.getTime() - 6_000).toISOString();
+      const hint = hintFixture(
+        boundRequest, value.server.privateKey, 'idle',
+        failure === 'expired_hint'
+          ? new Date(now.getTime() - 1_000).toISOString()
+          : undefined,
+        failure === 'expired_hint' ? stale : undefined,
+      );
+      return jsonResponse({ hint: failure === 'tampered_signature'
+        ? { ...hint, signature: Buffer.alloc(64).toString('base64url') }
+        : hint });
+    });
+    const worker = await createCompanionPlayerValidationWorker({
+      dataRoot: root,
+      device: {
+        ...value.runtime,
+        playerValidationIdleProbeEndpoint:
+          `https://device.fetanagent.com${AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH}`,
+      },
+      session: { executeSingleLookup },
+      signal: controller.signal,
+      report: reports.report,
+      fetch: fetchImplementation as unknown as typeof fetch,
+      now: () => new Date(now),
+      protector: protector(),
+      boundedIdleProbe: true,
+    });
+    await expect(worker.runOnce()).resolves.toBe('idle');
+    expect(fetchImplementation).toHaveBeenCalledTimes(2);
+    expect(fetchImplementation.mock.calls[1]![0]).toBe(value.runtime.playerValidationPollEndpoint);
+    const probeRequest = JSON.parse(String(fetchImplementation.mock.calls[0]![1]?.body)) as {
+      httpRequest: SignedCompanionHttpRequest;
+    };
+    const v1Request = JSON.parse(String(fetchImplementation.mock.calls[1]![1]?.body)) as {
+      httpRequest: SignedCompanionHttpRequest;
+    };
+    expect(v1Request.httpRequest.body.requestId).not.toBe(probeRequest.httpRequest.body.requestId);
+    expect(executeSingleLookup).not.toHaveBeenCalled();
   });
 
   it('refuses a concurrent Find cycle even while its first poll is pending', async () => {

@@ -687,7 +687,7 @@ export class PostgresCompanionDeviceState {
     request: SignedCompanionHttpRequest,
     httpReplayIdentity: string,
     assessedAt: string,
-  ): Promise<'none' | 'work_available' | undefined> {
+  ): Promise<'none' | 'work_possible' | undefined> {
     try {
       const result = await this.database.query(PROBE_COMPANION_PLAYER_VALIDATION_IDLE_SQL, [
         httpReplayIdentity,
@@ -704,7 +704,7 @@ export class PostgresCompanionDeviceState {
       if (result.rows.length !== 1) return undefined;
       const row = rowObject(result.rows[0]);
       if (!exactKeys(row, ['probe_state'])) throw new CompanionDeviceStateUnavailableError();
-      return row.probe_state === 'none' || row.probe_state === 'work_available'
+      return row.probe_state === 'none' || row.probe_state === 'work_possible'
         ? row.probe_state
         : undefined;
     } catch (error) {

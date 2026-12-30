@@ -1,0 +1,168 @@
+-- REVIEW DRAFT ONLY. This SQL is deliberately outside supabase/migrations.
+-- No runtime grant, route activation, or production apply is authorized by this file.
+-- A probe never leases, cancels, fences, reconciles, or writes a replay row.
+-- A possible job always uses the existing v1 one-use broker command.
+begin;
+set local search_path = pg_catalog;
+set local lock_timeout = '1s';
+set local statement_timeout = '30s';
+
+create function app.probe_routine_telebirr_broker_idle_v2(
+  p_http_replay_identity text,
+  p_http_request_body_digest text,
+  p_http_request_id text,
+  p_certificate_id text,
+  p_device_id text,
+  p_device_key_id text,
+  p_request_issued_at timestamptz,
+  p_request_expires_at timestamptz,
+  p_assessed_at timestamptz,
+  p_no_money_signer_key_id text,
+  p_execution_signer_key_id text,
+  p_command_digest text,
+  p_command jsonb,
+  p_canonical_path text
+)
+returns text
+language plpgsql
+security definer
+set search_path = pg_catalog
+set statement_timeout = '2s'
+as $$
+declare
+  v_activation app.routine_telebirr_runtime_events%rowtype;
+  v_policy app.routine_telebirr_processing_events%rowtype;
+  v_issued_milliseconds bigint;
+  v_request_id text;
+begin
+  if session_user <> 'fetanagent_routine_deposit_broker_runtime'
+    or not pg_catalog.pg_has_role(
+      session_user, 'fetanagent_routine_deposit_broker', 'member'
+    ) then
+    raise exception using errcode = '42501',
+      message = 'The routine broker session is required.';
+  end if;
+  if p_canonical_path is distinct from
+      '/v3/companion/device/routine-deposits:idle-probe'
+    or app.agent_platform_companion_execution_valid_http_request(
+      p_http_replay_identity, p_http_request_body_digest, p_http_request_id,
+      p_certificate_id, p_device_id, p_device_key_id, p_request_issued_at,
+      p_request_expires_at, p_assessed_at
+    ) is distinct from true
+    or p_request_expires_at > p_request_issued_at + interval '1 minute'
+    or p_command_digest is null or p_command_digest !~ '^sha256:[0-9a-f]{64}$'
+    or p_command is null or pg_catalog.jsonb_typeof(p_command) is distinct from 'object'
+    or pg_catalog.pg_column_size(p_command) > 4096
+    or (select pg_catalog.count(*) from pg_catalog.jsonb_object_keys(p_command)) <> 6
+    or not (p_command ?& array[
+      'contractVersion', 'protocolMode', 'capability', 'requestId',
+      'workerInstanceId', 'expectedPlatformAgentAccountId'
+    ])
+    or p_command ->> 'contractVersion' is distinct from '2'
+    or p_command ->> 'protocolMode' is distinct from
+      'windows_companion_routine_deposit_idle_probe_v2'
+    or p_command ->> 'capability' is distinct from
+      'kemerbet.deposit.routine.read_only_idle_probe.v2'
+    or coalesce(p_command ->> 'workerInstanceId' !~
+      '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', true)
+    or coalesce(p_command ->> 'expectedPlatformAgentAccountId' !~
+      '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', true)
+  then
+    raise exception 'The routine idle probe is invalid.';
+  end if;
+  v_request_id := p_command ->> 'requestId';
+  if v_request_id is null
+    or v_request_id !~ '^bk2_[0-9]{13}_[A-Za-z0-9_-]{21}[AQgw]$'
+    or p_request_issued_at <> pg_catalog.date_trunc('milliseconds', p_request_issued_at)
+    or p_request_issued_at < '2001-09-09 01:46:40+00'::timestamptz
+    or p_request_issued_at >= '2286-11-20 17:46:40+00'::timestamptz
+  then
+    raise exception 'The routine idle probe request ID is invalid.';
+  end if;
+  v_issued_milliseconds := (extract(epoch from p_request_issued_at) * 1000)::bigint;
+  if pg_catalog.substr(v_request_id, 5, 13) <> v_issued_milliseconds::text then
+    raise exception 'The routine idle probe is not bound to issuance.';
+  end if;
+
+  -- The HTTP handler first verifies the device signature over the exact v2
+  -- path and command digest. The SQL gate independently enforces the current
+  -- paired activation and certificate. It never accepts a v1 lease command.
+  select event.* into v_activation
+    from app.routine_telebirr_runtime_events event
+    order by event.event_sequence desc limit 1;
+  if v_activation.id is null or v_activation.event_kind <> 'activate'
+    or v_activation.valid_until <= p_assessed_at
+    or v_activation.certificate_id <> p_certificate_id::uuid
+    or v_activation.device_id <> p_device_id
+    or v_activation.device_key_id <> p_device_key_id
+    or v_activation.no_money_signer_key_id <> p_no_money_signer_key_id
+    or v_activation.execution_signer_key_id <> p_execution_signer_key_id
+    or v_activation.platform_agent_account_id <>
+      (p_command ->> 'expectedPlatformAgentAccountId')::uuid
+    or not app.agent_platform_companion_execution_certificate_is_active(
+      p_certificate_id::uuid, p_device_id, p_device_key_id,
+      p_no_money_signer_key_id, p_assessed_at
+    ) then
+    raise exception 'The routine idle probe activation is unavailable.';
+  end if;
+
+  -- A null v1 lease is NOT an idle proof: it may cancel a prepared attempt or
+  -- require reconciliation for an expired final-action fence. Any such lane
+  -- forces the client to take the unchanged durable v1 route.
+  if exists (
+    select 1 from app.deposit_execution_attempts attempt
+    where attempt.platform_agent_account_id = v_activation.platform_agent_account_id
+      and (attempt.status in (
+        'prepared', 'final_action_fenced', 'reconciliation_required'
+      ) or (attempt.status = 'review_required'
+        and not attempt.routine_review_isolated))
+  ) then
+    return 'work_possible';
+  end if;
+
+  -- With no live processing authority the v1 lease cannot start a job.
+  -- Check again at each probe so a resumed lane is detected on the next loop.
+  select event.* into v_policy
+    from app.routine_telebirr_processing_events event
+    order by event.event_sequence desc limit 1;
+  if v_policy.id is null or v_policy.event_kind <> 'authorize'
+    or v_policy.authorization_id <> v_activation.authorization_id
+    or exists (
+      select 1 from app.routine_telebirr_runtime_pauses pause
+      where pause.authorization_event_sequence = v_policy.event_sequence
+    ) or (select pg_catalog.count(*) from app.feature_switches feature
+      where feature.feature_key in ('payment_verification', 'deposit_execution')
+        and feature.mode = 'live') <> 2
+    or exists (
+      select 1 from app.routine_deposit_release_drain drain
+      where drain.singleton and drain.expires_at > pg_catalog.clock_timestamp()
+    ) then
+    return 'idle';
+  end if;
+
+  -- Conservative global queue check. It may send an ineligible job to v1,
+  -- but it cannot hide a claimable job. V1 remains the only source of leases.
+  if exists (
+    select 1 from app.deposit_jobs job
+    where job.job_kind = 'execute_deposit' and job.status = 'queued'
+  ) then
+    return 'work_possible';
+  end if;
+  return 'idle';
+end;
+$$;
+
+alter function app.probe_routine_telebirr_broker_idle_v2(
+  text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,
+  text,text,text,jsonb,text
+) owner to postgres;
+revoke all on function app.probe_routine_telebirr_broker_idle_v2(
+  text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,
+  text,text,text,jsonb,text
+) from public, anon, authenticated, service_role,
+  fetanagent_routine_deposit_broker,
+  fetanagent_routine_deposit_broker_runtime;
+
+-- No grant or automated release. A separate activation must update exact
+-- bridge catalog preflight, route, client, and rollback before using this.
+commit;

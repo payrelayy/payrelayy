@@ -28,6 +28,7 @@ import {
   registerRoutineTelebirrExecutionBrokerSqlTests,
 } from './routine-telebirr-execution-broker.suite.js';
 import { registerRoutineModalConfirmationSqlTests } from './routine-modal-confirmation.suite.js';
+import { registerRoutineBrokerIdleProbeDraftSqlTests } from './routine-broker-idle-probe-draft.suite.js';
 import { registerRoutineTelebirrUntrustedProofSqlTests } from './routine-telebirr-untrusted-proof.suite.js';
 import { registerRoutineTelebirrProofRetentionSqlTests } from './routine-telebirr-proof-retention.suite.js';
 import { registerCronRunHistoryRetentionSqlTests } from './cron-run-history-retention.suite.js';
@@ -10560,7 +10561,6 @@ registerVerificationSettlementSqlTests(
   () => client,
   () => createSqlIntegrationClient(environment),
 );
-
 describe('production deposit policy cutovers', () => {
   let postCutoverClient: Client;
   let postCutoverOwnerAdminId: string;
@@ -12402,5 +12402,21 @@ describe('production deposit policy cutovers', () => {
   registerCronRunHistoryRetentionSqlTests(
     () => postCutoverClient,
     () => environment.migrationsDirectory,
+  );
+  registerRoutineBrokerIdleProbeDraftSqlTests(
+    () => postCutoverClient,
+    () => ownerAuthUserId,
+    () => postCutoverOwnerAdminId,
+    () => environment.migrationsDirectory,
+    (password) =>
+      new Client({
+        application_name: 'fetanagent_routine_idle_probe_draft_sql_integration',
+        database: 'postgres',
+        host: environment.postCutoverHost,
+        password,
+        port: 5432,
+        ssl: false,
+        user: 'fetanagent_routine_deposit_broker_runtime',
+      }),
   );
 });

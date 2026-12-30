@@ -161,6 +161,8 @@ COPY infra/sql/production-companion-activation-diagnostic-request.sql \
   ./infra/sql/production-companion-activation-diagnostic-request.sql
 COPY infra/sql/production-companion-activation-diagnostic-pooler-request.sql \
   ./infra/sql/production-companion-activation-diagnostic-pooler-request.sql
+COPY infra/sql/draft-routine-broker-idle-probe-v2.sql \
+  ./infra/sql/draft-routine-broker-idle-probe-v2.sql
 COPY --from=dependencies /workspace/packages/sql-integration-tests/node_modules \
   ./packages/sql-integration-tests/node_modules
 COPY --from=dependencies /workspace/apps/api/node_modules ./apps/api/node_modules

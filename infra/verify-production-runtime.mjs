@@ -941,7 +941,7 @@ assert.match(workflow, /production-telebirr-shadow-assignment-runtime-input\.sql
 assert.match(workflow, /build-telebirr-assignment-runtime-manifest\.mjs/u);
 assert.match(workflow, /\[\[ "\$GITHUB_REF" == 'refs\/heads\/main' \]\]/u);
 assert.match(workflow, /"\$CONFIRMED_COMMIT" == "\$GITHUB_SHA"/u);
-assert.match(workflow, /"\$CONFIRMED_PROJECT" != "\$STAGING_PROJECT_REF"/u);
+assert.match(workflow, /"\$CONFIRMED_PROJECT" == "\$PRODUCTION_PROJECT_REF"/u);
 assert.match(workflow, /Verify restricted server boundary and storage/u);
 assert.match(workflow, /current-state/u);
 assert.match(workflow, /Verify the existing continuous least-privilege production credentials/u);

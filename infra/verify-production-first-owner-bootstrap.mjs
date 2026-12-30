@@ -19,8 +19,8 @@ const bootstrapSql = readFileSync(
 assert.match(workflow, /workflow_dispatch:/u);
 assert.doesNotMatch(workflow, /pull_request:|pull_request_target:|push:|schedule:/u);
 assert.match(workflow, /permissions:\s*\r?\n\s+contents: read/u);
-assert.match(workflow, /STAGING_PROJECT_REF: spzpiyxheappsfyswewl/u);
 assert.match(workflow, /PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr/u);
+assert.match(workflow, /CONFIRMED_PRODUCTION_PROJECT_REF" != "\$PRODUCTION_PROJECT_REF"/u);
 assert.match(workflow, /PRODUCTION_POOLER_HOST: aws-0-eu-west-1\.pooler\.supabase\.com/u);
 assert.match(workflow, /GITHUB_REF" != 'refs\/heads\/main'/u);
 assert.match(workflow, /CONFIRMED_MAIN_COMMIT_SHA.*GITHUB_SHA/su);

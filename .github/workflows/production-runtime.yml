@@ -72,7 +72,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  STAGING_PROJECT_REF: spzpiyxheappsfyswewl
   PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr
   PRODUCTION_DROPLET_ID: '593344964'
   PRODUCTION_DATABASE_POOLER_HOST: aws-0-eu-west-1.pooler.supabase.com
@@ -109,7 +108,6 @@ jobs:
           [[ "$GITHUB_REF" == 'refs/heads/main' ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$CONFIRMED_COMMIT" == "$GITHUB_SHA" ]]
           [[ "$CONFIRMED_PROJECT" == "$PRODUCTION_PROJECT_REF" ]]
-          [[ "$CONFIRMED_PROJECT" != "$STAGING_PROJECT_REF" ]]
           [[ "$CONFIRMED_DROPLET" == "$PRODUCTION_DROPLET_ID" ]]
           [[ "$CONFIRMED_ROUTINE_TRANSPORT" == 'disabled' ||
             "$CONFIRMED_ROUTINE_TRANSPORT" == 'enabled' ]]

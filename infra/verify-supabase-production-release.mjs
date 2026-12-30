@@ -38,14 +38,12 @@ assertInOrder(
   validateTarget,
   [
     `GITHUB_REF\" != 'refs/heads/main'`,
-    `STAGING_PROJECT_REF\" == \"$PRODUCTION_PROJECT_REF`,
     `CONFIRMED_PRODUCTION_PROJECT_REF\" != \"$PRODUCTION_PROJECT_REF`,
-    `CONFIRMED_PRODUCTION_PROJECT_REF\" == \"$STAGING_PROJECT_REF`,
     `CONFIRMED_MAIN_COMMIT_SHA\" =~ ^[0-9a-f]{40}$`,
     `CONFIRMED_MAIN_COMMIT_SHA\" != \"$GITHUB_SHA`,
     `CONFIRMED_PRODUCTION_APPLY\" != 'APPLY PRODUCTION MIGRATIONS'`,
   ],
-  'Branch, target separation, exact commit, and explicit apply checks must stay ordered',
+  'Branch, exact production target, commit, and explicit apply checks must stay ordered',
 );
 
 const protectedJob = /\n  production-migrations:([\s\S]*)$/u.exec(workflow)?.[1];
@@ -70,7 +68,6 @@ assertInOrder(
   ],
   'Commit verification, credential validation, exact linking, and canonical apply must stay ordered',
 );
-assert.match(workflow, /STAGING_PROJECT_REF: spzpiyxheappsfyswewl/u);
 assert.match(workflow, /PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr/u);
 assert.match(workflow, /PRODUCTION_DATABASE_POOLER_HOST: aws-0-eu-west-1\.pooler\.supabase\.com/u);
 assert.match(protectedJob, /SUPABASE_ACCESS_TOKEN: \$\{\{ secrets\.SUPABASE_ACCESS_TOKEN \}\}/u);

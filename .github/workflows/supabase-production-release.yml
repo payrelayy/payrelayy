@@ -24,7 +24,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  STAGING_PROJECT_REF: spzpiyxheappsfyswewl
   PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr
   PRODUCTION_DATABASE_POOLER_HOST: aws-0-eu-west-1.pooler.supabase.com
   SUPABASE_CLI_VERSION: 2.113.0
@@ -51,18 +50,8 @@ jobs:
             exit 1
           fi
 
-          if [[ "$STAGING_PROJECT_REF" == "$PRODUCTION_PROJECT_REF" ]]; then
-            echo '::error::The configured staging and production refs must be different.'
-            exit 1
-          fi
-
           if [[ "$CONFIRMED_PRODUCTION_PROJECT_REF" != "$PRODUCTION_PROJECT_REF" ]]; then
             echo '::error::The production project confirmation does not match the configured production ref.'
-            exit 1
-          fi
-
-          if [[ "$CONFIRMED_PRODUCTION_PROJECT_REF" == "$STAGING_PROJECT_REF" ]]; then
-            echo '::error::The staging project is never an allowed target.'
             exit 1
           fi
 
@@ -158,7 +147,7 @@ jobs:
 
           linked_project_ref="$(tr -d '\r\n' < 'supabase/.temp/project-ref')"
 
-          if [[ "$linked_project_ref" != "$PRODUCTION_PROJECT_REF" || "$linked_project_ref" == "$STAGING_PROJECT_REF" ]]; then
+          if [[ "$linked_project_ref" != "$PRODUCTION_PROJECT_REF" ]]; then
             echo '::error::The linked-project guard rejected the production migration target.'
             exit 1
           fi
@@ -174,7 +163,7 @@ jobs:
 
           linked_project_ref="$(tr -d '\r\n' < 'supabase/.temp/project-ref')"
 
-          if [[ "$linked_project_ref" != "$PRODUCTION_PROJECT_REF" || "$linked_project_ref" == "$STAGING_PROJECT_REF" ]]; then
+          if [[ "$linked_project_ref" != "$PRODUCTION_PROJECT_REF" ]]; then
             echo '::error::The linked-project guard rejected the production migration target.'
             exit 1
           fi

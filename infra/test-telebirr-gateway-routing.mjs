@@ -75,7 +75,6 @@ assert.equal(source.indexOf(paidUploadBeginMarker, paidUploadBegin + 1), -1);
 assert.equal(source.indexOf(paidUploadEndMarker, paidUploadEnd + 1), -1);
 
 const companion = await startUpstream(203);
-const staging = await startUpstream(204);
 const production = await startUpstream(202);
 const gatewayPort = await reservePort();
 const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'fetanagent-caddy-routing-'));
@@ -97,17 +96,13 @@ try {
   let routingBlock = source.slice(begin, end + endMarker.length);
   assert.equal(
     occurrences(routingBlock, 'staging-device-pilot-bridge:8084'),
-    1,
-    'the staging upstream must occur exactly once',
+    0,
+    'a retired staging upstream must not appear in the live gateway',
   );
   assert.equal(
     occurrences(routingBlock, 'telebirr-device-bridge:8084'),
     2,
     'the explicit and legacy production routes must be the only production upstreams',
-  );
-  routingBlock = routingBlock.replace(
-    'staging-device-pilot-bridge:8084',
-    `127.0.0.1:${staging.port}`,
   );
   routingBlock = routingBlock.replaceAll(
     'telebirr-device-bridge:8084',
@@ -231,14 +226,10 @@ ${paidUploadRoutingBlock}
   );
   assert.equal(companion.hits, 2, 'an unapproved Companion Find request reached the bridge');
 
-  await expectRoute(gatewayPort, ['staging'], 204);
+  await expectRoute(gatewayPort, ['staging'], 404);
   await expectRoute(gatewayPort, ['production'], 202);
   await expectRoute(gatewayPort, [], 202);
-  assert.deepEqual(
-    [staging.hits, production.hits],
-    [1, 2],
-    'exact staging, production, and header-absent legacy requests reached wrong upstreams',
-  );
+  assert.equal(production.hits, 2, 'only production and legacy requests may reach the bridge');
 
   for (const rejectedTarget of [
     ['preview'],
@@ -251,22 +242,18 @@ ${paidUploadRoutingBlock}
     ['production', 'preview'],
   ]) {
     await expectRoute(gatewayPort, rejectedTarget, 404);
-    assert.deepEqual(
-      [staging.hits, production.hits],
-      [1, 2],
+    assert.equal(
+      production.hits,
+      2,
       `target values ${JSON.stringify(rejectedTarget)} reached an upstream`,
     );
   }
 
   await expectRoute(gatewayPort, ['production'], 404, ['Content-Type', 'application/json']);
-  assert.deepEqual(
-    [staging.hits, production.hits],
-    [1, 2],
-    'a duplicated Content-Type reached an upstream',
-  );
+  assert.equal(production.hits, 2, 'a duplicated Content-Type reached an upstream');
   await expectRoute(gatewayPort, ['production'], 202, [], routinePollPath, routineMediaType);
   await expectRoute(gatewayPort, ['production'], 202, [], routineUploadPath, routineMediaType);
-  assert.deepEqual([staging.hits, production.hits], [1, 4]);
+  assert.equal(production.hits, 4);
   for (const rejectedTarget of [[], ['staging'], ['PRODUCTION'], ['production', 'production']]) {
     await expectRoute(gatewayPort, rejectedTarget, 404, [], routinePollPath, routineMediaType);
   }
@@ -279,13 +266,9 @@ ${paidUploadRoutingBlock}
     routinePollPath,
     routineMediaType,
   );
-  assert.deepEqual(
-    [staging.hits, production.hits],
-    [1, 4],
-    'a rejected routine no-money request reached an upstream',
-  );
+  assert.equal(production.hits, 4, 'a rejected routine no-money request reached an upstream');
   await expectRoute(gatewayPort, ['production'], 202, [], paidPollPath, paidPollMediaType);
-  assert.deepEqual([staging.hits, production.hits], [1, 5]);
+  assert.equal(production.hits, 5);
   for (const rejectedTarget of [[], ['staging'], ['PRODUCTION'], ['production', 'production']]) {
     await expectRoute(gatewayPort, rejectedTarget, 404, [], paidPollPath, paidPollMediaType);
   }
@@ -299,13 +282,9 @@ ${paidUploadRoutingBlock}
     paidPollPath,
     paidPollMediaType,
   );
-  assert.deepEqual(
-    [staging.hits, production.hits],
-    [1, 5],
-    'a rejected paid poll reached an upstream',
-  );
+  assert.equal(production.hits, 5, 'a rejected paid poll reached an upstream');
   await expectRoute(gatewayPort, ['production'], 202, [], paidUploadPath, paidUploadMediaType);
-  assert.deepEqual([staging.hits, production.hits], [1, 6]);
+  assert.equal(production.hits, 6);
   for (const rejectedTarget of [[], ['staging'], ['PRODUCTION'], ['production', 'production']]) {
     await expectRoute(gatewayPort, rejectedTarget, 404, [], paidUploadPath, paidUploadMediaType);
   }
@@ -319,13 +298,9 @@ ${paidUploadRoutingBlock}
     paidUploadPath,
     paidUploadMediaType,
   );
-  assert.deepEqual(
-    [staging.hits, production.hits],
-    [1, 6],
-    'a rejected paid upload reached an upstream',
-  );
+  assert.equal(production.hits, 6, 'a rejected paid upload reached an upstream');
   await expectRoute(gatewayPort, ['production'], 202, [], receiverSmsPath, receiverSmsMediaType);
-  assert.deepEqual([staging.hits, production.hits], [1, 7]);
+  assert.equal(production.hits, 7);
   for (const rejectedTarget of [[], ['staging'], ['PRODUCTION'], ['production', 'production']]) {
     await expectRoute(gatewayPort, rejectedTarget, 404, [], receiverSmsPath, receiverSmsMediaType);
   }
@@ -338,11 +313,7 @@ ${paidUploadRoutingBlock}
     receiverSmsPath,
     receiverSmsMediaType,
   );
-  assert.deepEqual(
-    [staging.hits, production.hits],
-    [1, 7],
-    'a rejected SMS upload reached an upstream',
-  );
+  assert.equal(production.hits, 7, 'a rejected SMS upload reached an upstream');
   await expectRoute(
     gatewayPort,
     ['production'],
@@ -351,7 +322,7 @@ ${paidUploadRoutingBlock}
     receiverSmsStatusPath,
     receiverSmsStatusMediaType,
   );
-  assert.deepEqual([staging.hits, production.hits], [1, 8]);
+  assert.equal(production.hits, 8);
   for (const rejectedTarget of [[], ['staging'], ['PRODUCTION'], ['production', 'production']]) {
     await expectRoute(
       gatewayPort,
@@ -370,11 +341,7 @@ ${paidUploadRoutingBlock}
     receiverSmsStatusPath,
     receiverSmsMediaType,
   );
-  assert.deepEqual(
-    [staging.hits, production.hits],
-    [1, 8],
-    'a rejected SMS status report reached an upstream',
-  );
+  assert.equal(production.hits, 8, 'a rejected SMS status report reached an upstream');
   console.log(
     'Caddy routing verified: signed Companion Find and exact TeleBirr device, routine, and receiver SMS routes; invalid targets and duplicate headers fail closed.',
   );
@@ -393,11 +360,7 @@ ${paidUploadRoutingBlock}
     await Promise.race([onceExit(caddy), delay(5_000)]);
     if (caddy.exitCode === null) caddy.kill('SIGKILL');
   }
-  await Promise.all([
-    closeServer(companion.server),
-    closeServer(staging.server),
-    closeServer(production.server),
-  ]);
+  await Promise.all([closeServer(companion.server), closeServer(production.server)]);
   await rm(temporaryDirectory, { recursive: true });
 }
 

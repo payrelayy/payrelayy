@@ -57,7 +57,7 @@ describe('separate routine no-money PostgreSQL runtime', () => {
   it('rejects wrong target, role, host, pooler port, or credential before client construction', async () => {
     const createClient = vi.fn();
     const changes: Partial<RoutineNoMoneyConnectionConfig>[] = [
-      { host: 'db.spzpiyxheappsfyswewl.supabase.co' },
+      { host: 'db.aaaaaaaaaaaaaaaaaaaa.supabase.co' },
       { user: 'postgres' },
       { port: 6543 as 5432 },
       { password: 'short' },

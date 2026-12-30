@@ -12,12 +12,12 @@ import type { TrustedTelebirrVerifierHealthServer } from './trusted-telebirr-ver
 
 const ENABLED_CONFIG: Extract<TelebirrShadowVerifierConfig, { readonly enabled: true }> = {
   enabled: true,
-  deploymentTarget: 'staging',
-  projectReference: 'spzpiyxheappsfyswewl',
+  deploymentTarget: 'production',
+  projectReference: 'xzztugbgtulptnbpoelr',
   connection: {
     ca: 'test-ca',
     database: 'postgres',
-    host: 'db.spzpiyxheappsfyswewl.supabase.co',
+    host: 'db.xzztugbgtulptnbpoelr.supabase.co',
     password: 'test-only',
     port: 5432,
     user: 'fetanagent_telebirr_shadow_verifier_runtime',

@@ -18,14 +18,14 @@ import {
 const connection: CompanionDeviceBridgeConnectionConfig = {
   ca: `-----BEGIN CERTIFICATE-----\n${'A'.repeat(64)}\n-----END CERTIFICATE-----\n`,
   database: 'postgres',
-  host: 'db.spzpiyxheappsfyswewl.supabase.co',
+  host: 'db.xzztugbgtulptnbpoelr.supabase.co',
   password: 'synthetic-password-123456',
   port: 5432,
   user: 'fetanagent_companion_device_bridge_runtime',
 };
 const executionConnection: CompanionExecutionBridgeConnectionConfig = {
   ...connection,
-  host: 'db.spzpiyxheappsfyswewl.supabase.co',
+  host: 'db.xzztugbgtulptnbpoelr.supabase.co',
   user: 'fetanagent_companion_execution_bridge_runtime',
 };
 
@@ -113,7 +113,7 @@ describe('companion device bridge PostgreSQL runtime', () => {
     let observedConfig: Readonly<Record<string, unknown>> | undefined;
     const runtime = await createCompanionDeviceBridgePostgresRuntime(
       connection,
-      'companion_server_signer_2026_01',
+      'companion-server-production-v1',
       {
         createPool: (config) => {
           observedConfig = config;
@@ -199,7 +199,7 @@ describe('companion device bridge PostgreSQL runtime', () => {
     let observedConfig: Readonly<Record<string, unknown>> | undefined;
     const runtime = await createCompanionExecutionPostgresRuntime(
       executionConnection,
-      'companion_server_signer_2026_01',
+      'companion-server-production-v1',
       'companion_execution_signer_2026_01',
       {
         createPool: (config) => {
@@ -223,7 +223,7 @@ describe('companion device bridge PostgreSQL runtime', () => {
     const fake = fakePool({ badPreflight: true });
     const failures: unknown[] = [];
     await expect(
-      createCompanionDeviceBridgePostgresRuntime(connection, 'companion_server_signer_2026_01', {
+      createCompanionDeviceBridgePostgresRuntime(connection, 'companion-server-production-v1', {
         createPool: () => fake.pool,
         onInitialPreflightFailure: (failure) => failures.push(failure),
       }),
@@ -255,7 +255,7 @@ describe('companion device bridge PostgreSQL runtime', () => {
     for (const testCase of cases) {
       const failures: unknown[] = [];
       await expect(
-        createCompanionDeviceBridgePostgresRuntime(connection, 'companion_server_signer_2026_01', {
+        createCompanionDeviceBridgePostgresRuntime(connection, 'companion-server-production-v1', {
           createPool: () => testCase.pool,
           onInitialPreflightFailure: (failure) => failures.push(failure),
         }),
@@ -289,7 +289,7 @@ describe('companion device bridge PostgreSQL runtime', () => {
     const fake = fakePool();
     const runtime = await createCompanionDeviceBridgePostgresRuntime(
       connection,
-      'companion_server_signer_2026_01',
+      'companion-server-production-v1',
       { createPool: () => fake.pool },
     );
     fake.emitError();

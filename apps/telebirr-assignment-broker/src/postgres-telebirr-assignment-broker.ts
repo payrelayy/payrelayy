@@ -517,7 +517,6 @@ export interface TelebirrAssignmentBrokerConnectionConfig {
   readonly runtimeCredentialValidity: TelebirrAssignmentBrokerRuntimeCredentialValidity;
   readonly user:
     | 'fetanagent_telebirr_assignment_broker_runtime'
-    | 'fetanagent_telebirr_assignment_broker_runtime.spzpiyxheappsfyswewl'
     | 'fetanagent_telebirr_assignment_broker_runtime.xzztugbgtulptnbpoelr';
 }
 

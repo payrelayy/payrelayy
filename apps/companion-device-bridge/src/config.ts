@@ -23,13 +23,6 @@ export const COMPANION_DEVICE_BRIDGE_EXECUTION_DATABASE_ROLE =
   'fetanagent_companion_execution_bridge_runtime' as const;
 export const COMPANION_ROUTINE_DEPOSIT_DATABASE_ROLE =
   'fetanagent_routine_deposit_broker_runtime' as const;
-export const COMPANION_DEVICE_BRIDGE_STAGING_PROJECT_REFERENCE = 'spzpiyxheappsfyswewl' as const;
-export const COMPANION_DEVICE_BRIDGE_STAGING_DATABASE_HOST =
-  'db.spzpiyxheappsfyswewl.supabase.co' as const;
-export const COMPANION_DEVICE_BRIDGE_STAGING_SESSION_POOLER_HOST =
-  'aws-1-eu-west-1.pooler.supabase.com' as const;
-export const COMPANION_DEVICE_BRIDGE_STAGING_SESSION_POOLER_USER =
-  `${COMPANION_DEVICE_BRIDGE_DATABASE_ROLE}.${COMPANION_DEVICE_BRIDGE_STAGING_PROJECT_REFERENCE}` as const;
 export const COMPANION_DEVICE_BRIDGE_PRODUCTION_PROJECT_REFERENCE = 'xzztugbgtulptnbpoelr' as const;
 export const COMPANION_DEVICE_BRIDGE_PRODUCTION_DATABASE_HOST =
   'db.xzztugbgtulptnbpoelr.supabase.co' as const;
@@ -37,24 +30,12 @@ export const COMPANION_DEVICE_BRIDGE_PRODUCTION_SESSION_POOLER_HOST =
   'aws-0-eu-west-1.pooler.supabase.com' as const;
 export const COMPANION_DEVICE_BRIDGE_PRODUCTION_SESSION_POOLER_USER =
   `${COMPANION_DEVICE_BRIDGE_DATABASE_ROLE}.${COMPANION_DEVICE_BRIDGE_PRODUCTION_PROJECT_REFERENCE}` as const;
-export const COMPANION_DEVICE_BRIDGE_EXECUTION_STAGING_SESSION_POOLER_USER =
-  `${COMPANION_DEVICE_BRIDGE_EXECUTION_DATABASE_ROLE}.${COMPANION_DEVICE_BRIDGE_STAGING_PROJECT_REFERENCE}` as const;
 export const COMPANION_DEVICE_BRIDGE_EXECUTION_PRODUCTION_SESSION_POOLER_USER =
   `${COMPANION_DEVICE_BRIDGE_EXECUTION_DATABASE_ROLE}.${COMPANION_DEVICE_BRIDGE_PRODUCTION_PROJECT_REFERENCE}` as const;
-export const COMPANION_ROUTINE_DEPOSIT_STAGING_SESSION_POOLER_USER =
-  `${COMPANION_ROUTINE_DEPOSIT_DATABASE_ROLE}.${COMPANION_DEVICE_BRIDGE_STAGING_PROJECT_REFERENCE}` as const;
 export const COMPANION_ROUTINE_DEPOSIT_PRODUCTION_SESSION_POOLER_USER =
   `${COMPANION_ROUTINE_DEPOSIT_DATABASE_ROLE}.${COMPANION_DEVICE_BRIDGE_PRODUCTION_PROJECT_REFERENCE}` as const;
-type DeploymentTarget = 'staging' | 'production';
+type DeploymentTarget = 'production';
 const databaseTargets = {
-  staging: {
-    projectReference: COMPANION_DEVICE_BRIDGE_STAGING_PROJECT_REFERENCE,
-    directHost: COMPANION_DEVICE_BRIDGE_STAGING_DATABASE_HOST,
-    poolerHost: COMPANION_DEVICE_BRIDGE_STAGING_SESSION_POOLER_HOST,
-    poolerUser: COMPANION_DEVICE_BRIDGE_STAGING_SESSION_POOLER_USER,
-    executionPoolerUser: COMPANION_DEVICE_BRIDGE_EXECUTION_STAGING_SESSION_POOLER_USER,
-    routinePoolerUser: COMPANION_ROUTINE_DEPOSIT_STAGING_SESSION_POOLER_USER,
-  },
   production: {
     projectReference: COMPANION_DEVICE_BRIDGE_PRODUCTION_PROJECT_REFERENCE,
     directHost: COMPANION_DEVICE_BRIDGE_PRODUCTION_DATABASE_HOST,
@@ -88,15 +69,12 @@ export interface CompanionDeviceBridgeConnectionConfig {
   readonly ca: string;
   readonly database: 'postgres';
   readonly host:
-    | typeof COMPANION_DEVICE_BRIDGE_STAGING_DATABASE_HOST
-    | typeof COMPANION_DEVICE_BRIDGE_STAGING_SESSION_POOLER_HOST
     | typeof COMPANION_DEVICE_BRIDGE_PRODUCTION_DATABASE_HOST
     | typeof COMPANION_DEVICE_BRIDGE_PRODUCTION_SESSION_POOLER_HOST;
   readonly password: string;
   readonly port: 5432;
   readonly user:
     | typeof COMPANION_DEVICE_BRIDGE_DATABASE_ROLE
-    | typeof COMPANION_DEVICE_BRIDGE_STAGING_SESSION_POOLER_USER
     | typeof COMPANION_DEVICE_BRIDGE_PRODUCTION_SESSION_POOLER_USER;
 }
 
@@ -104,15 +82,12 @@ export interface CompanionExecutionBridgeConnectionConfig {
   readonly ca: string;
   readonly database: 'postgres';
   readonly host:
-    | typeof COMPANION_DEVICE_BRIDGE_STAGING_DATABASE_HOST
-    | typeof COMPANION_DEVICE_BRIDGE_STAGING_SESSION_POOLER_HOST
     | typeof COMPANION_DEVICE_BRIDGE_PRODUCTION_DATABASE_HOST
     | typeof COMPANION_DEVICE_BRIDGE_PRODUCTION_SESSION_POOLER_HOST;
   readonly password: string;
   readonly port: 5432;
   readonly user:
     | typeof COMPANION_DEVICE_BRIDGE_EXECUTION_DATABASE_ROLE
-    | typeof COMPANION_DEVICE_BRIDGE_EXECUTION_STAGING_SESSION_POOLER_USER
     | typeof COMPANION_DEVICE_BRIDGE_EXECUTION_PRODUCTION_SESSION_POOLER_USER;
 }
 
@@ -120,15 +95,12 @@ export interface CompanionRoutineDepositConnectionConfig {
   readonly ca: string;
   readonly database: 'postgres';
   readonly host:
-    | typeof COMPANION_DEVICE_BRIDGE_STAGING_DATABASE_HOST
-    | typeof COMPANION_DEVICE_BRIDGE_STAGING_SESSION_POOLER_HOST
     | typeof COMPANION_DEVICE_BRIDGE_PRODUCTION_DATABASE_HOST
     | typeof COMPANION_DEVICE_BRIDGE_PRODUCTION_SESSION_POOLER_HOST;
   readonly password: string;
   readonly port: 5432;
   readonly user:
     | typeof COMPANION_ROUTINE_DEPOSIT_DATABASE_ROLE
-    | typeof COMPANION_ROUTINE_DEPOSIT_STAGING_SESSION_POOLER_USER
     | typeof COMPANION_ROUTINE_DEPOSIT_PRODUCTION_SESSION_POOLER_USER;
 }
 
@@ -137,9 +109,7 @@ export type CompanionDeviceBridgeConfig =
   | {
       readonly enabled: true;
       readonly deploymentTarget: DeploymentTarget;
-      readonly projectReference:
-        | typeof COMPANION_DEVICE_BRIDGE_STAGING_PROJECT_REFERENCE
-        | typeof COMPANION_DEVICE_BRIDGE_PRODUCTION_PROJECT_REFERENCE;
+      readonly projectReference: typeof COMPANION_DEVICE_BRIDGE_PRODUCTION_PROJECT_REFERENCE;
       readonly connection: CompanionDeviceBridgeConnectionConfig;
       readonly serverSignerId: string;
       readonly signer: CompanionBridgeSigner;
@@ -466,10 +436,9 @@ function runtimeManifestFrom(
     !UUID_V4_PATTERN.test(record.serverSignerId) ||
     typeof record.serverSignerKeyId !== 'string' ||
     !KEY_ID_PATTERN.test(record.serverSignerKeyId) ||
-    (deploymentTarget === 'production' &&
-      !['companion-server-production-v1', 'companion-server-production-v2'].includes(
-        record.serverSignerKeyId,
-      )) ||
+    !['companion-server-production-v1', 'companion-server-production-v2'].includes(
+      record.serverSignerKeyId,
+    ) ||
     typeof record.serverSignerPublicKeySpkiSha256 !== 'string' ||
     !SHA256_PATTERN.test(record.serverSignerPublicKeySpkiSha256)
   ) {
@@ -494,8 +463,7 @@ function runtimeManifestFrom(
     typeof record.executionSignerKeyId !== 'string' ||
     !KEY_ID_PATTERN.test(record.executionSignerKeyId) ||
     record.executionSignerKeyId === record.serverSignerKeyId ||
-    (deploymentTarget === 'production' &&
-      record.executionSignerKeyId !== 'companion-execution-production-v1') ||
+    record.executionSignerKeyId !== 'companion-execution-production-v1' ||
     typeof record.executionSignerPublicKeySpkiSha256 !== 'string' ||
     !SHA256_PATTERN.test(record.executionSignerPublicKeySpkiSha256) ||
     `sha256:${createHash('sha256').update(executionSignerPublicKeySpki).digest('hex')}` !==
@@ -811,7 +779,7 @@ export function loadCompanionDeviceBridgeConfig(
   if (executionEnabled && routineEnabled) return unavailable();
   const financialTransportEnabled = executionEnabled || routineEnabled;
   const deploymentTarget = environment.COMPANION_DEVICE_BRIDGE_DEPLOYMENT_TARGET;
-  if (deploymentTarget !== 'staging' && deploymentTarget !== 'production') return unavailable();
+  if (deploymentTarget !== 'production') return unavailable();
   if (
     environment.NODE_ENV !== 'production' ||
     environment.FINANCIAL_ACTIONS_MODE !== 'dry_run' ||

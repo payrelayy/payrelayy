@@ -37,9 +37,9 @@ const sha = (character: string): string => `sha256:${character.repeat(64)}`;
 const receiverName = 'synthetic pilot receiver';
 const caCertificate = `-----BEGIN CERTIFICATE-----\n${'A'.repeat(62)}==\n-----END CERTIFICATE-----\n`;
 const directDatabaseUrl =
-  'postgresql://fetanagent_telebirr_assignment_broker_runtime:synthetic-password-123456@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full';
+  'postgresql://fetanagent_telebirr_assignment_broker_runtime:synthetic-password-123456@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full';
 const databaseUrl =
-  'postgresql://fetanagent_telebirr_assignment_broker_runtime.spzpiyxheappsfyswewl:synthetic-password-123456@aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full';
+  'postgresql://fetanagent_telebirr_assignment_broker_runtime.xzztugbgtulptnbpoelr:synthetic-password-123456@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full';
 const productionDirectDatabaseUrl = `postgresql://fetanagent_telebirr_assignment_broker_runtime:synthetic-password-123456@${TELEBIRR_ASSIGNMENT_BROKER_DATABASE_TARGETS.production.directHost}:5432/postgres?sslmode=verify-full`;
 const productionDatabaseUrl = `postgresql://${TELEBIRR_ASSIGNMENT_BROKER_DATABASE_TARGETS.production.sessionPoolerUser}:synthetic-password-123456@${TELEBIRR_ASSIGNMENT_BROKER_DATABASE_TARGETS.production.sessionPoolerHost}:5432/postgres?sslmode=verify-full`;
 
@@ -107,7 +107,7 @@ const enabledEnvironment: NodeJS.ProcessEnv = {
   FINANCIAL_ACTIONS_MODE: 'dry_run',
   INTERNAL_TELEBIRR_ASSIGNMENT_BROKER_ENABLED: 'true',
   TELEBIRR_ASSIGNMENT_BROKER_NO_MONEY_PILOT_ENABLED: 'true',
-  TELEBIRR_ASSIGNMENT_BROKER_DEPLOYMENT_TARGET: 'staging',
+  TELEBIRR_ASSIGNMENT_BROKER_DEPLOYMENT_TARGET: 'production',
   TELEBIRR_ASSIGNMENT_BROKER_DATABASE_URL_FILE: TELEBIRR_ASSIGNMENT_BROKER_DATABASE_URL_FILE,
   TELEBIRR_ASSIGNMENT_BROKER_REFERENCE_OPENING_KEY_FILE:
     TELEBIRR_ASSIGNMENT_BROKER_REFERENCE_OPENING_KEY_FILE,
@@ -215,13 +215,13 @@ describe('private TeleBirr assignment broker configuration', () => {
     expect(config).toMatchObject({
       enabled: true,
       mode: 'operational',
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       connection: {
         database: 'postgres',
-        host: 'aws-1-eu-west-1.pooler.supabase.com',
+        host: 'aws-0-eu-west-1.pooler.supabase.com',
         port: 5432,
-        runtimeCredentialValidity: 'bounded_24h',
-        user: 'fetanagent_telebirr_assignment_broker_runtime.spzpiyxheappsfyswewl',
+        runtimeCredentialValidity: 'continuous',
+        user: 'fetanagent_telebirr_assignment_broker_runtime.xzztugbgtulptnbpoelr',
       },
       receiverManifest: {
         pilotRevisionId: ids.pilot,
@@ -316,7 +316,7 @@ describe('private TeleBirr assignment broker configuration', () => {
     ).toThrow('configuration is unavailable');
   });
 
-  it('also accepts only the exact staging direct route and bare runtime role', () => {
+  it('also accepts only the exact production direct route and bare runtime role', () => {
     const config = loadTelebirrAssignmentBrokerConfig(
       enabledEnvironment,
       guardedDependencies({
@@ -327,7 +327,7 @@ describe('private TeleBirr assignment broker configuration', () => {
     expect(config).toMatchObject({
       enabled: true,
       connection: {
-        host: 'db.spzpiyxheappsfyswewl.supabase.co',
+        host: 'db.xzztugbgtulptnbpoelr.supabase.co',
         user: 'fetanagent_telebirr_assignment_broker_runtime',
       },
     });
@@ -366,14 +366,18 @@ describe('private TeleBirr assignment broker configuration', () => {
   });
 
   it.each([
-    ['staging target with production pooler', enabledEnvironment, productionDatabaseUrl],
     [
-      'production target with staging pooler',
+      'retired staging target with production pooler',
+      { ...enabledEnvironment, TELEBIRR_ASSIGNMENT_BROKER_DEPLOYMENT_TARGET: 'staging' },
+      productionDatabaseUrl,
+    ],
+    [
+      'production target with foreign pooler login',
       {
         ...enabledEnvironment,
         TELEBIRR_ASSIGNMENT_BROKER_DEPLOYMENT_TARGET: 'production',
       },
-      databaseUrl,
+      databaseUrl.replace('xzztugbgtulptnbpoelr', 'aaaaaaaaaaaaaaaaaaaa'),
     ],
   ])('rejects a cross-target database route: %s', (_name, environment, value) => {
     expect(() =>
@@ -436,11 +440,11 @@ describe('private TeleBirr assignment broker configuration', () => {
       'wrong role',
       databaseUrl.replace('fetanagent_telebirr_assignment_broker_runtime', 'postgres'),
     ],
-    ['wrong host', databaseUrl.replace('aws-1-eu-west-1.pooler.supabase.com', 'localhost')],
+    ['wrong host', databaseUrl.replace('aws-0-eu-west-1.pooler.supabase.com', 'localhost')],
     [
       'bare role on the session pooler',
       databaseUrl.replace(
-        'fetanagent_telebirr_assignment_broker_runtime.spzpiyxheappsfyswewl',
+        'fetanagent_telebirr_assignment_broker_runtime.xzztugbgtulptnbpoelr',
         'fetanagent_telebirr_assignment_broker_runtime',
       ),
     ],
@@ -448,7 +452,7 @@ describe('private TeleBirr assignment broker configuration', () => {
       'project-suffixed role on the direct route',
       directDatabaseUrl.replace(
         'fetanagent_telebirr_assignment_broker_runtime:',
-        'fetanagent_telebirr_assignment_broker_runtime.spzpiyxheappsfyswewl:',
+        'fetanagent_telebirr_assignment_broker_runtime.xzztugbgtulptnbpoelr:',
       ),
     ],
     ['transaction pooler port', databaseUrl.replace(':5432/', ':6543/')],
@@ -572,7 +576,7 @@ describe('private TeleBirr assignment broker configuration', () => {
     expect(projection).toEqual({
       enabled: true,
       mode: 'operational',
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       connectionConfigured: true,
       openingKeyConfigured: true,
       receiverManifestConfigured: true,

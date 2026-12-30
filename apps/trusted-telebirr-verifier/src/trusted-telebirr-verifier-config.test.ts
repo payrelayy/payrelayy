@@ -16,11 +16,11 @@ import {
 } from './trusted-telebirr-verifier-config.js';
 
 const databaseUrl =
-  'postgresql://fetanagent_trusted_telebirr_verifier_runtime:synthetic-password-123456@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full';
+  'postgresql://fetanagent_trusted_telebirr_verifier_runtime:synthetic-password-123456@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full';
 const productionDatabaseUrl =
   'postgresql://fetanagent_trusted_telebirr_verifier_runtime:synthetic-password-123456@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full';
 const shadowDatabaseUrl =
-  'postgresql://fetanagent_telebirr_shadow_verifier_runtime:synthetic-password-123456@db.spzpiyxheappsfyswewl.supabase.co:5432/postgres?sslmode=verify-full';
+  'postgresql://fetanagent_telebirr_shadow_verifier_runtime:synthetic-password-123456@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full';
 const productionShadowDatabaseUrl =
   'postgresql://fetanagent_telebirr_shadow_verifier_runtime:synthetic-password-123456@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full';
 const caCertificate = `-----BEGIN CERTIFICATE-----\n${'A'.repeat(64)}\n-----END CERTIFICATE-----\n`;
@@ -55,7 +55,7 @@ const enabledEnvironment: NodeJS.ProcessEnv = {
   FINANCIAL_ACTIONS_MODE: 'live',
   INTERNAL_TRUSTED_TELEBIRR_VERIFIER_ENABLED: 'true',
   TRUSTED_TELEBIRR_PRIVATE_LIVE_PILOT_ENABLED: 'true',
-  TRUSTED_TELEBIRR_VERIFIER_DEPLOYMENT_TARGET: 'staging',
+  TRUSTED_TELEBIRR_VERIFIER_DEPLOYMENT_TARGET: 'production',
   TRUSTED_TELEBIRR_VERIFIER_DATABASE_URL_FILE: TRUSTED_TELEBIRR_VERIFIER_DATABASE_URL_FILE,
   TRUSTED_TELEBIRR_VERIFIER_PIN_MANIFEST_FILE: TRUSTED_TELEBIRR_VERIFIER_PIN_MANIFEST_FILE,
   NODE_EXTRA_CA_CERTS: TRUSTED_TELEBIRR_VERIFIER_SUPABASE_CA_FILE,
@@ -136,7 +136,7 @@ describe('trusted TeleBirr verifier configuration', () => {
     const config = loadTrustedTelebirrVerifierConfig(enabledEnvironment, dependencies);
     expect(config).toMatchObject({
       enabled: true,
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       connection: {
         ca: caCertificate,
         database: 'postgres',
@@ -222,10 +222,22 @@ describe('trusted TeleBirr verifier configuration', () => {
       },
     });
     expect(() =>
-      loadTrustedTelebirrVerifierConfig(productionEnvironment, guardedDependencies()),
+      loadTrustedTelebirrVerifierConfig(
+        productionEnvironment,
+        guardedDependencies({
+          ...productionValues,
+          [TRUSTED_TELEBIRR_VERIFIER_DATABASE_URL_FILE]: productionDatabaseUrl.replace(
+            'xzztugbgtulptnbpoelr',
+            'aaaaaaaaaaaaaaaaaaaa',
+          ),
+        }),
+      ),
     ).toThrow('configuration is unavailable');
     expect(() =>
-      loadTrustedTelebirrVerifierConfig(enabledEnvironment, guardedDependencies(productionValues)),
+      loadTrustedTelebirrVerifierConfig(
+        { ...enabledEnvironment, TRUSTED_TELEBIRR_VERIFIER_DEPLOYMENT_TARGET: 'staging' },
+        guardedDependencies(productionValues),
+      ),
     ).toThrow('configuration is unavailable');
     expect(() =>
       loadTrustedTelebirrVerifierConfig(
@@ -380,7 +392,7 @@ describe('TeleBirr shadow verifier configuration', () => {
     TELEBIRR_SHADOW_VERIFICATION_ENABLED: 'true',
     TRUSTED_TELEBIRR_PRIVATE_LIVE_PILOT_ENABLED: 'false',
     KEMERBET_PRIVATE_LIVE_DEPOSIT_PILOT_ENABLED: 'false',
-    TELEBIRR_SHADOW_VERIFIER_DEPLOYMENT_TARGET: 'staging',
+    TELEBIRR_SHADOW_VERIFIER_DEPLOYMENT_TARGET: 'production',
     TELEBIRR_SHADOW_VERIFIER_DATABASE_URL_FILE,
     TELEBIRR_SHADOW_VERIFIER_PIN_MANIFEST_FILE,
     NODE_EXTRA_CA_CERTS: TRUSTED_TELEBIRR_VERIFIER_SUPABASE_CA_FILE,
@@ -404,10 +416,10 @@ describe('TeleBirr shadow verifier configuration', () => {
     );
     expect(config).toMatchObject({
       enabled: true,
-      deploymentTarget: 'staging',
+      deploymentTarget: 'production',
       connection: {
         database: 'postgres',
-        host: 'db.spzpiyxheappsfyswewl.supabase.co',
+        host: 'db.xzztugbgtulptnbpoelr.supabase.co',
         port: 5432,
         user: 'fetanagent_telebirr_shadow_verifier_runtime',
       },
@@ -454,7 +466,7 @@ describe('TeleBirr shadow verifier configuration', () => {
     for (const rejectedUrl of [
       'postgresql://fetanagent_telebirr_shadow_verifier_runtime:synthetic-password-123456@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full',
       'postgresql://fetanagent_telebirr_shadow_verifier_runtime.wrongprojectref00000:synthetic-password-123456@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full',
-      'postgresql://fetanagent_telebirr_shadow_verifier_runtime.xzztugbgtulptnbpoelr:synthetic-password-123456@aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full',
+      'postgresql://fetanagent_telebirr_shadow_verifier_runtime.xzztugbgtulptnbpoelr:synthetic-password-123456@aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=verify-full',
       'postgresql://fetanagent_telebirr_shadow_verifier_runtime.xzztugbgtulptnbpoelr:synthetic-password-123456@aws-0-eu-west-1.pooler.supabase.com:6543/postgres?sslmode=verify-full',
       'postgresql://fetanagent_telebirr_shadow_verifier_runtime.xzztugbgtulptnbpoelr:synthetic-password-123456@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
       'postgresql://fetanagent_telebirr_shadow_verifier_runtime:synthetic-password-123456@db.wrongprojectref00000.supabase.co:5432/postgres?sslmode=verify-full',

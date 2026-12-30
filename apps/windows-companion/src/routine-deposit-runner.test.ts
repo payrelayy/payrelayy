@@ -243,11 +243,15 @@ describe('automatic routine queue loop', () => {
     expect(selected.runOnce).toHaveBeenCalledOnce();
   });
 
-  it('processes a burst of 100 queued credits in one ordered lane', async () => {
+  it('schedules more than 20,000 queued credits without a count cutoff or idle delay', async () => {
+    vi.useFakeTimers();
     const { options } = fixture();
     const order: number[] = [];
     let active = 0;
     let peak = 0;
+    const creditCount = 20_001;
+    const startedAt = Date.now();
+    const runReadOnlyIdleWorkOnce = vi.fn(async () => undefined);
     selected.runOnce.mockImplementation(async () => {
       const sequence = order.length;
       active++;
@@ -255,14 +259,19 @@ describe('automatic routine queue loop', () => {
       await Promise.resolve();
       order.push(sequence);
       active--;
-      return sequence < 100
+      return sequence < creditCount
         ? { status: 'completed' }
         : { status: 'paused', reason: 'operator_stopped' };
     });
-    const queue = startRoutineDepositQueue(options);
+    const queue = startRoutineDepositQueue({ ...options, runReadOnlyIdleWorkOnce });
     await expect(queue.done).resolves.toMatchObject({ status: 'paused' });
-    expect(order).toEqual(Array.from({ length: 101 }, (_, index) => index));
+    expect(order).toHaveLength(creditCount + 1);
+    expect(order[0]).toBe(0);
+    expect(order.at(-1)).toBe(creditCount);
     expect(peak).toBe(1);
+    expect(Date.now()).toBe(startedAt);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(runReadOnlyIdleWorkOnce).not.toHaveBeenCalled();
   });
 
   it('cancels idle delay promptly and closes the browser once', async () => {

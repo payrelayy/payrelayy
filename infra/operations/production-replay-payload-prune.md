@@ -198,3 +198,23 @@ Before any prune, rollback can restore the original immutable trigger
 functions and remove the unused operator routines. After a prune, the compact
 keys must be kept forever; any attempt to restore old payloads requires a
 separate audited recovery, never a replay-key deletion.
+
+## Phase-1 full-key mirror retirement
+
+Migration `20261230050000` disables only the two phase-1 full-SHA mirror insert
+triggers after checking the fingerprint-aware handlers, enabled fingerprint and
+source guards, and exact coverage of every historic full key by its source row
+or permanent fingerprint. It retains both full-key tables, their existing
+rows, their immutable and no-truncate guards, the fingerprint mirrors, and the
+atomic prune procedures. Applying the migration does not prune any payload.
+The short lock timeout makes the trigger change fail closed under write
+contention. Financial switches and application routes do not change.
+
+If the phase-1 mirrors must resume for future inserts, re-enable those two
+triggers in a separately reviewed migration. That cannot create full-key rows
+for requests accepted while the triggers were disabled. The fingerprint
+tables remain the permanent replay authority for those requests and for
+pruned payloads. Never restore a pre-fingerprint SQL handler after a payload
+prune; it would lack the permanent-key check. This retirement reduces future
+mirror growth, but it does not shrink existing tables or establish a seven-day
+rolling deletion schedule.

@@ -3740,9 +3740,9 @@ assert.match(
   executorConfigSource,
   /environment\.NODE_EXTRA_CA_CERTS !== KEMERBET_SUPABASE_CA_CERTIFICATE_FILE/,
 );
-assert.match(executorConfigSource, /KemerBetExecutorDeploymentTarget = 'staging' \| 'production'/);
-assert.match(executorConfigSource, /projectReference: 'spzpiyxheappsfyswewl'/);
-assert.match(executorConfigSource, /host: 'db\.spzpiyxheappsfyswewl\.supabase\.co'/);
+assert.match(executorConfigSource, /KemerBetExecutorDeploymentTarget = 'production'/);
+assert.doesNotMatch(executorConfigSource, /\bstaging\s*:/u);
+assert.match(executorConfigSource, /if \(value !== 'production'\)/);
 assert.match(executorConfigSource, /projectReference: 'xzztugbgtulptnbpoelr'/);
 assert.match(executorConfigSource, /host: 'db\.xzztugbgtulptnbpoelr\.supabase\.co'/);
 assert.match(executorConfigSource, /environment\.KEMERBET_EXECUTOR_DEPLOYMENT_TARGET/);

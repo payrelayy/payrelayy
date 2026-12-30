@@ -241,7 +241,9 @@ by the earlier dispatcher snapshot. A scheduled workflow rerun cannot delete;
 an operator must investigate and use a new reviewed run. Manual one-batch seed
 runs retain `history_gate=none` so the circuit can be reset after investigation;
 their production environment, explicit phrase, capacity guards, and durable
-progress checks still apply.
+progress checks still apply. The in-run guarantee depends on every version of
+this prune workflow retaining its original `supabase-production-release`
+concurrency group; remove that group only under a separate safety review.
 
 At two proposed dispatches/hour, the dispatcher and serialized job together
 make at most 568 GitHub history/active reads/hour, before other repository

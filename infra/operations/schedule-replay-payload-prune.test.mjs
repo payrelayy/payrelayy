@@ -499,6 +499,22 @@ test('serialized job repeats complete history after entering the release group',
   assert.ok(requests.every((request) => request.method === 'GET'));
 });
 
+test('the current job can update while the completed-history page remains stable', async () => {
+  let currentBucketReads = 0;
+  await verifyInRun(healthyRuns(), {
+    fetchImpl: async (url, options) => {
+      const search = new URL(url).searchParams;
+      const self = activeScheduledRun({
+        updated_at:
+          search.get('created') === '2026-12-27..2026-12-30' && ++currentBucketReads === 2
+            ? '2026-12-30T11:59:00Z'
+            : '2026-12-30T11:56:00Z',
+      });
+      return mockRunHistory([...healthyRuns(), self])(url, options);
+    },
+  });
+});
+
 test('a failure after dispatcher approval denies the queued job before its first write', async () => {
   const dispatch = await dispatchScheduledPrune({
     plan: planFor(),

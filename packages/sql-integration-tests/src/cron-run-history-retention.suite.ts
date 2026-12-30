@@ -20,7 +20,7 @@ export function registerCronRunHistoryRetentionSqlTests(
       );
     });
 
-    it('deletes only completed runs older than 30 days in fixed batches', async () => {
+    it('deletes only completed runs older than 30 days in bounded batches', async () => {
       const client = getClient();
       await client.query('begin');
       try {
@@ -73,5 +73,66 @@ export function registerCronRunHistoryRetentionSqlTests(
         await client.query('rollback');
       }
     }, 120_000);
+
+    it('installs one bounded hourly job and rejects a duplicate', async () => {
+      const client = getClient();
+      await client.query('create schema cron');
+      await client.query(
+        'create table cron.job_run_details (runid bigint primary key, end_time timestamptz)',
+      );
+      await client.query(`
+        create table cron.job (
+          jobid bigint generated always as identity primary key,
+          jobname text not null unique,
+          schedule text not null,
+          command text not null,
+          username text not null,
+          active boolean not null
+        )
+      `);
+      await client.query(`
+        create function cron.schedule(p_name text, p_schedule text, p_command text)
+        returns bigint language plpgsql as $function$
+        declare v_jobid bigint;
+        begin
+          insert into cron.job(jobname, schedule, command, username, active)
+          values(p_name, p_schedule, p_command, current_user, true)
+          returning jobid into v_jobid;
+          return v_jobid;
+        end;
+        $function$
+      `);
+
+      const migrationName = '20261230140000_schedule_bounded_cron_run_history.sql';
+      const migrationSource = await readFile(join(getMigrationsDirectory(), migrationName), 'utf8');
+      await client.query(migrationSource);
+      await client.query('insert into sql_integration.applied_migrations(filename) values($1)', [
+        migrationName,
+      ]);
+      const jobs = await client.query<{
+        jobname: string;
+        schedule: string;
+        command: string;
+        username: string;
+        active: boolean;
+      }>('select jobname, schedule, command, username, active from cron.job');
+      expect(jobs.rows).toEqual([
+        {
+          jobname: 'fetanagent-cron-run-history-retention-v1',
+          schedule: '43 * * * *',
+          command: 'select app.purge_expired_cron_run_history(5000)',
+          username: 'postgres',
+          active: true,
+        },
+      ]);
+      await expect(client.query(migrationSource)).rejects.toThrow(
+        'The cron history retention job name is already present.',
+      );
+      await client.query('rollback');
+      const jobCount = await client.query<{ count: string }>(
+        'select count(*)::text as count from cron.job',
+      );
+      expect(jobCount.rows).toEqual([{ count: '1' }]);
+    });
   });
 }

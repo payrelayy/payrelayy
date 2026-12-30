@@ -95,9 +95,11 @@ pending request age during the canary.
    `-EnablePlayerIdFind`; the new `-EnablePlayerIdleProbeV2` switch is
    valid only alongside it and forwards the default-off child flag. Verify
    the installed release has the new switch before considering any restart.
-   Read-only inspection of the local PC on 2026-12-30 did not establish the
-   Kamatera Companion process, `EnablePlayerIdFind`, or installed release;
-   confirming them on Kamatera is an activation gate.
+   Read-only Kamatera Task Manager inspection on 2026-12-30 confirmed two
+   Companion `node.exe` processes from installed package `0888fd923e08` and
+   a PowerShell automatic-deposits launcher with `-EnablePlayerIdFind`.
+   That package predates this draft. Installing a reviewed compatible package,
+   verifying its release, and planning a safe launcher restart remain gates.
    Do not touch the live routine process or financial switches during this
    review draft. When the release gates pass, enable the flag on one device
    only. Compare idle

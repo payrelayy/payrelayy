@@ -36,7 +36,7 @@ function completedRun({
 }) {
   return {
     id,
-    repository: { full_name: 'payrelayy/payrelayy' },
+    repository: { full_name: CONTEXT.repository },
     head_branch: 'main',
     path: '.github/workflows/production-replay-payload-prune.yml',
     event: 'workflow_dispatch',
@@ -300,6 +300,39 @@ test('both sources need a fresh typed successful prune; legacy titles and stale 
   );
 });
 
+test('a new reviewed main SHA needs fresh successful source seeds', () => {
+  assert.doesNotThrow(() =>
+    requireHealthyRecentPrunes(healthyRuns(), { nowMs: NOW, expectedSha: SHA }),
+  );
+  assert.throws(
+    () =>
+      requireHealthyRecentPrunes(healthyRuns(), {
+        nowMs: NOW,
+        expectedSha: 'b'.repeat(40),
+      }),
+    /another main SHA/u,
+  );
+});
+
+test('the dispatcher denies a new main SHA before POST', async () => {
+  const plan = planFor();
+  plan.inputs.confirm_main_commit_sha = 'b'.repeat(40);
+  const methods = [];
+  await assert.rejects(
+    dispatchScheduledPrune({
+      plan,
+      token: 'test-token',
+      nowMs: NOW,
+      fetchImpl: async (url, options) => {
+        methods.push(options.method);
+        return mockRunHistory()(url, options);
+      },
+    }),
+    /another main SHA/u,
+  );
+  assert.ok(methods.every((method) => method === 'GET'));
+});
+
 test('malformed or incomplete completed-run history fails closed', async () => {
   for (const runs of [
     [{ ...healthyRuns()[0], repository: { full_name: 'other/repository' } }, healthyRuns()[1]],
@@ -320,13 +353,12 @@ test('malformed or incomplete completed-run history fails closed', async () => {
       }),
     ),
   ];
-  assert.throws(
-    () => requireHealthyRecentPrunes(crowdedWindow, { nowMs: NOW }),
-    /history incomplete/u,
-  );
+  assert.doesNotThrow(() => requireHealthyRecentPrunes(crowdedWindow, { nowMs: NOW }));
   const methods = [];
   for (const badResponse of [
     { status: 200, json: async () => ({ total_count: 2, workflow_runs: [] }) },
+    // A 101st, older-created row omitted by the first page could have failed only now.
+    { status: 200, json: async () => ({ total_count: 101, workflow_runs: crowdedWindow }) },
     { status: 403 },
   ]) {
     await assert.rejects(

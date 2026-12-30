@@ -206,8 +206,9 @@ fails or skips before creating a new request.
 The manual workflow now puts its validated mode, source, and batch limit in
 the GitHub run name. The dormant dispatcher refuses to send another run unless
 **both** sources have a typed, successful prune run completed within the last
-two hours. An older generic run name, including the pilots before this change,
-cannot seed that gate: GitHub's completed-run API does not expose dispatch
+two hours on the exact reviewed main commit. A new main commit needs fresh
+manual source seeds. An older generic run name, including the pilots before
+this change, cannot seed that gate: GitHub's completed-run API does not expose dispatch
 inputs, so it cannot distinguish an old prune from a read-only preflight.
 The latest typed prune for either source must be successful, and any failed,
 cancelled, timed-out, or otherwise non-successful workflow completed after
@@ -215,8 +216,12 @@ the older of those two successful source runs opens the circuit. A later
 successful preflight cannot clear a failed prune. After investigating a
 failure, an operator must complete a new guarded manual prune for each source
 to re-establish the two-source healthy window. An API error, malformed or
-incomplete history, or stale source run also stops dispatch. This checks
-workflow outcomes, **not** how many rows were deleted; a protected durable
+incomplete history, or stale source run also stops dispatch. The dispatcher
+accepts at most 100 completed main-branch workflow runs total. It stops at
+101 rather than trusting a first page that could hide an older-created run
+that completed late. A separately reviewed paginated or durable outcome
+record is necessary before a sustained schedule can exceed this cap. This
+checks workflow outcomes, **not** how many rows were deleted; a protected durable
 progress check is still required before an active rolling schedule.
 
 The module has proposed source routing for minutes 7/27/47 (broker) and
@@ -247,7 +252,8 @@ about 5,500 and 5,100, and their last autovacuums were on December 29. Review
 autovacuum behavior separately before sustained deletion; do not tune it from
 these small pilots alone.
 
-For a future supervised first hour, recheck backup/restore readiness, exact
+For a future supervised first hour, confirm the completed-run total leaves
+room below the 100-run cap, then recheck backup/restore readiness, exact
 filesystem free space, database size, replica lag, WAL, locks, and broader
 deposit and credit latency. Seed the circuit breaker with a fresh, guarded
 successful one-batch manual prune for **each** source using the typed workflow.
@@ -266,8 +272,10 @@ selected rows/day, or 180,000 per source. This exceeds the earlier combined
 140,000–158,000 daily arrivals only if slots run, batches remain eligible,
 and the measured source-specific rates stay below that capacity. It would
 also imply roughly 2.3 GiB cluster WAL/day at the two pilot rates. Do not
-adopt that cadence from one hour of data. Compare multiple days of source
-arrivals and durable deletions, filesystem headroom, dead tuples and vacuum,
+adopt that cadence from one hour of data. The 100-run history cap would stop
+such a cadence after roughly 16 hours even if every run succeeded; resolve
+the history-limit design before any sustained activation. Compare multiple
+days of source arrivals and durable deletions, filesystem headroom, dead tuples and vacuum,
 replication, and customer latency first. Turn on the daily monitor's
 `expected_active` no-progress alert only with a separately reviewed rolling
 schedule and source-specific durable progress evidence. Ordinary deletes may

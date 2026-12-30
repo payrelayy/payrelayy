@@ -136,6 +136,16 @@ jobs:
           cleanup() {
             local status=$?
             trap - EXIT INT TERM
+            if [[ -n "${initial_switch_fingerprint:-}" ]]; then
+              local final_switch_fingerprint
+              final_switch_fingerprint="$(switch_fingerprint 2>/dev/null)" || status=1
+              if [[ "$final_switch_fingerprint" != "$initial_switch_fingerprint" ]]; then
+                echo '::error::The production financial switch fingerprint changed or could not be checked.' >&2
+                status=1
+              else
+                echo 'Financial switch fingerprint unchanged: yes' >>"$GITHUB_STEP_SUMMARY"
+              fi
+            fi
             if [[ -d "$protected" && ! -L "$protected" &&
                   "$(realpath -- "$protected")" == "$protected" ]]; then
               rm -f -- "$protected/ca.crt"
@@ -158,10 +168,43 @@ jobs:
               psql -X --quiet --tuples-only --no-align --field-separator='|' \
                 --set=ON_ERROR_STOP=1 --command "$1"
           }
-          [[ "$(psql_scalar 'select session_user')" == 'postgres' ]] || {
+          switch_fingerprint() {
+            timeout --signal=TERM --kill-after=5s 35s \
+              psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+                --file=infra/sql/production-financial-switch-fingerprint.sql
+          }
+          media_intake_latency_sample() {
+            psql_scalar "select count(*),
+              coalesce(round((percentile_cont(0.95) within group
+                (order by extract(epoch from (completed_at - created_at))))::numeric,
+                3)::text, 'n/a')
+              from (select completed_at, created_at
+                from app.telegram_deposit_media_jobs
+                where status = 'completed'
+                  and completed_at >= clock_timestamp() - interval '15 minutes'
+                order by completed_at desc limit 200) recent"
+          }
+          [[ "$(psql_scalar 'select session_user,current_user')" == 'postgres|postgres' ]] || {
             echo '::error::The protected postgres operator connection is required.' >&2
             exit 1
           }
+          [[ "$(psql_scalar "select rolbypassrls from pg_roles
+            where rolname='postgres'")" == 't' ]] || {
+            echo '::error::The postgres operator must bypass forced RLS.' >&2
+            exit 1
+          }
+          [[ "$(psql_scalar "select count(*) from app.feature_switches where feature_key in (
+            'cbe_birr_authoritative_verification','deposit_execution',
+            'payment_verification','private_live_deposit_pilot',
+            'telebirr_authoritative_verification','withdrawal_collection',
+            'withdrawal_validation')")" == '7' ]] || {
+            echo '::error::The seven financial switches are not all present.' >&2
+            exit 1
+          }
+          initial_switch_fingerprint="$(switch_fingerprint)"
+          [[ "$initial_switch_fingerprint" =~ ^[0-9a-f]{32}$ ]]
+          baseline_media_latency="$(media_intake_latency_sample)"
+          [[ "$baseline_media_latency" =~ ^[0-9]+\|([0-9]+(\.[0-9]+)?|n/a)$ ]]
           case "$CONFIRMED_SOURCE" in
             broker) index_relation='app.routine_telebirr_broker_recent_lease' ;;
             player_validation) index_relation='app.telegram_player_validation_poll_retention_age_request_idx' ;;
@@ -174,6 +217,13 @@ jobs:
               is not null
             and to_regprocedure('app.prune_telegram_player_validation_poll_payload_batch(integer)')
               is not null
+            and has_table_privilege('postgres',
+              'app.replay_payload_retention_progress', 'SELECT')
+            and has_table_privilege('postgres',
+              'app.replay_payload_retention_progress', 'UPDATE')
+            and (select count(*) = 2 from app.replay_payload_retention_progress)
+            and ('$CONFIRMED_SOURCE' <> 'broker'
+              or app.replay_broker_retention_fk_inventory_safe())
             and exists (select 1 from pg_index
               where indexrelid = to_regclass('$index_relation')
                 and indisvalid and indisready)
@@ -218,8 +268,9 @@ jobs:
             echo '::error::Database-size or lock preflight stopped the prune pilot.' >&2
             exit 1
           }
-          printf 'Mode: %s\nSource: %s\nDatabase bytes: %s\nFilesystem available bytes: %s\n' \
+          printf 'Mode: %s\nSource: %s\nDatabase bytes: %s\nFilesystem available bytes: %s\nMedia intake sample before (count|p95 seconds): %s\nWaiting lock count before: %s\n' \
             "$CONFIRMED_MODE" "$CONFIRMED_SOURCE" "$database_bytes" "$available_bytes" \
+            "$baseline_media_latency" "$waiting_locks" \
             >>"$GITHUB_STEP_SUMMARY"
           [[ "$CONFIRMED_MODE" == 'prune' ]] || exit 0
 
@@ -234,6 +285,7 @@ jobs:
           scanned_total=0
           mirrored_total=0
           deleted_total=0
+          max_batch_ms=0
           completed='f'
           for ((batch=1; batch<=CONFIRMED_BATCHES; batch++)); do
             guard_sql="select pg_database_size(current_database()),
@@ -253,7 +305,12 @@ jobs:
             disk="$(node infra/operations/check-replay-payload-disk.mjs)"
             IFS='|' read -r available_bytes provisioned_bytes <<<"$disk"
             [[ "$available_bytes" =~ ^[0-9]+$ ]]
+            batch_started_ms="$(date +%s%3N)"
             result="$(psql_scalar "$batch_sql")"
+            batch_elapsed_ms=$(( $(date +%s%3N) - batch_started_ms ))
+            if (( batch_elapsed_ms > max_batch_ms )); then
+              max_batch_ms=$batch_elapsed_ms
+            fi
             IFS='|' read -r scanned mirrored deleted completed <<<"$result"
             [[ "$scanned" =~ ^[0-9]+$ && "$mirrored" =~ ^[0-9]+$ &&
                "$deleted" =~ ^[0-9]+$ && "$scanned" -le "$BATCH_ROWS" &&
@@ -281,6 +338,9 @@ jobs:
           export REPLAY_MIN_FREE_BYTES="$IN_RUN_MIN_FREE_BYTES"
           disk="$(node infra/operations/check-replay-payload-disk.mjs)"
           IFS='|' read -r available_bytes provisioned_bytes <<<"$disk"
-          printf 'Rows scanned this run: %s\nNew fingerprints: %s\nPayloads pruned: %s\nSweep complete: %s\nFinal WAL bytes: %s\nFinal database bytes: %s\nFinal filesystem available bytes: %s\n' \
-            "$scanned_total" "$mirrored_total" "$deleted_total" "$completed" "$wal_bytes" \
-            "$database_bytes" "$available_bytes" >>"$GITHUB_STEP_SUMMARY"
+          final_media_latency="$(media_intake_latency_sample)"
+          [[ "$final_media_latency" =~ ^[0-9]+\|([0-9]+(\.[0-9]+)?|n/a)$ ]]
+          printf 'Rows scanned this run: %s\nNew fingerprints: %s\nPayloads pruned: %s\nSweep complete: %s\nLongest batch wall time ms: %s\nFinal WAL bytes: %s\nFinal database bytes: %s\nFinal filesystem available bytes: %s\nMedia intake sample after (count|p95 seconds): %s\nWaiting lock count after: %s\n' \
+            "$scanned_total" "$mirrored_total" "$deleted_total" "$completed" \
+            "$max_batch_ms" "$wal_bytes" "$database_bytes" "$available_bytes" \
+            "$final_media_latency" "$waiting_locks" >>"$GITHUB_STEP_SUMMARY"

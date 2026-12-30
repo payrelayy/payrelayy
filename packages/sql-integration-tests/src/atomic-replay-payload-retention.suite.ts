@@ -25,6 +25,7 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
   getOwnerAuthUserId: () => string,
   getMigrationsDirectory: () => string,
   createBrokerRuntimeClient: (password: string) => Client,
+  createOperatorClient: () => Client,
 ): void {
   describe('operator-only atomic replay payload retention pilot', () => {
     beforeAll(async () => {
@@ -40,7 +41,7 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
       // certificate-and-age index, so never add a broker shortcut in tests.
       await getClient().query(
         `create index concurrently telegram_player_validation_poll_retention_age_request_idx
-          on app.telegram_player_validation_http_replays (received_at, request_id)
+          on app.telegram_player_validation_http_replays (received_at)
           where canonical_path = '/v1/companion/device/player-validations:poll'`,
       );
     });
@@ -353,6 +354,36 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
       expect(reserved.rows).toEqual([{ source_count: 0, key_count: 2 }]);
     });
 
+    it('stops pruning if a new cascading broker reference is added', async () => {
+      const client = getClient();
+      const before = await client.query<{ safe: boolean }>(
+        'select app.replay_broker_retention_fk_inventory_safe() as safe',
+      );
+      expect(before.rows).toEqual([{ safe: true }]);
+      await client.query(
+        `create table app.replay_retention_unexpected_link (
+          id uuid primary key,
+          broker_request_id uuid references app.routine_telebirr_broker_requests(request_id)
+            on delete cascade
+        )`,
+      );
+      try {
+        const changed = await client.query<{ safe: boolean }>(
+          'select app.replay_broker_retention_fk_inventory_safe() as safe',
+        );
+        expect(changed.rows).toEqual([{ safe: false }]);
+        await expect(
+          client.query('select * from app.prune_routine_telebirr_replay_payload_batch(1)'),
+        ).rejects.toThrow(/reference inventory changed/iu);
+      } finally {
+        await client.query('drop table app.replay_retention_unexpected_link');
+      }
+      const restored = await client.query<{ safe: boolean }>(
+        'select app.replay_broker_retention_fk_inventory_safe() as safe',
+      );
+      expect(restored.rows).toEqual([{ safe: true }]);
+    });
+
     it('restores source, compact key, and cursor together after a crashed batch transaction', async () => {
       const client = getClient();
       const certificate = await activeCertificate(client, getOwnerAdminId());
@@ -441,6 +472,7 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
       const client = getClient();
       const certificate = await activeCertificate(client, getOwnerAdminId());
       const pollReplay = digest();
+      const pollBodyDigest = digest();
       const submitReplay = digest();
       const youngReplay = digest();
       const pollId = `00000000${randomUUID().replaceAll('-', '').slice(0, 8)}`;
@@ -456,7 +488,7 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
           ) values ($1,$2,$3,$4::uuid,
             '/v1/companion/device/player-validations:poll',
             $5,$5::timestamptz + interval '1 minute',$5)`,
-          [pollReplay, pollId, digest(), certificate.certificateId, aged()],
+          [pollReplay, pollId, pollBodyDigest, certificate.certificateId, aged()],
         );
       } finally {
         await client.query(
@@ -527,6 +559,170 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
         [submitReplay, pollReplay, pollId, youngReplay],
       );
       expect(preserved.rows).toEqual([{ submit: true, young: true, key: true }]);
+      const claimTime = new Date(Math.floor(Date.now() / 1_000) * 1_000);
+      const freshIdentity = digest();
+      const freshBody = digest();
+      const freshRequestId = randomUUID();
+      const fresh = await client.query<{ claim_state: string }>(
+        `select * from app.claim_telegram_player_validation_assignment(
+          $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,
+          $7::timestamptz,$8::timestamptz,$9::timestamptz,$10::text)`,
+        [
+          freshIdentity,
+          freshBody,
+          freshRequestId,
+          certificate.certificateId,
+          certificate.deviceId,
+          certificate.deviceKeyId,
+          claimTime,
+          new Date(claimTime.getTime() + 60_000),
+          claimTime,
+          certificate.signerKeyId,
+        ],
+      );
+      expect(fresh.rows).toHaveLength(1);
+      const freshAccepted = await client.query<{ inserted: boolean }>(
+        `select exists(select 1 from app.telegram_player_validation_http_replays
+          where replay_identity=$1 and request_id=$2) as inserted`,
+        [freshIdentity, freshRequestId],
+      );
+      expect(freshAccepted.rows).toEqual([{ inserted: true }]);
+      const beforeEffects = await client.query<{ assignments: string; claims: string }>(
+        `select
+          (select count(*)::text from app.telegram_player_validation_assignments) as assignments,
+          (select count(*)::text from app.deposit_payment_claims) as claims`,
+      );
+      for (const [replayIdentity, bodyDigest, requestId] of [
+        [pollReplay, digest(), randomUUID()],
+        [digest(), pollBodyDigest, randomUUID()],
+        [digest(), digest(), pollId],
+      ]) {
+        const replay = await client.query(
+          `select * from app.claim_telegram_player_validation_assignment(
+            $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,
+            $7::timestamptz,$8::timestamptz,$9::timestamptz,$10::text)`,
+          [
+            replayIdentity,
+            bodyDigest,
+            requestId,
+            certificate.certificateId,
+            certificate.deviceId,
+            certificate.deviceKeyId,
+            claimTime,
+            new Date(claimTime.getTime() + 60_000),
+            claimTime,
+            certificate.signerKeyId,
+          ],
+        );
+        expect(replay.rows).toEqual([]);
+      }
+      const afterEffects = await client.query<{ assignments: string; claims: string }>(
+        `select
+          (select count(*)::text from app.telegram_player_validation_assignments) as assignments,
+          (select count(*)::text from app.deposit_payment_claims) as claims`,
+      );
+      expect(afterEffects.rows).toEqual(beforeEffects.rows);
+    });
+
+    it('advances the exact Player cursor through a large equal-time group', async () => {
+      const client = getClient();
+      const certificate = await activeCertificate(client, getOwnerAdminId());
+      const prefix = `tie_${randomUUID().replaceAll('-', '').slice(0, 10)}_`;
+      await client.query(
+        `insert into app.telegram_player_validation_http_replays (
+          replay_identity, request_id, request_body_digest, certificate_id,
+          canonical_path, issued_at, expires_at, received_at
+        ) select
+          'sha256:' || md5($1::text || 'replay' || g::text)
+            || md5($1::text || 'replay_tail' || g::text),
+          $1::text || lpad(g::text, 4, '0'),
+          'sha256:' || md5($1::text || 'body' || g::text)
+            || md5($1::text || 'body_tail' || g::text),
+          $2::uuid, '/v1/companion/device/player-validations:poll',
+          '2000-01-01'::timestamptz,
+          '2000-01-01'::timestamptz + interval '1 minute',
+          '2000-01-01'::timestamptz
+        from generate_series(1,1024) g`,
+        [prefix, certificate.certificateId],
+      );
+      await client.query(
+        `update app.replay_payload_retention_progress
+          set sweep_cutoff=null, last_player_received_at=null,
+            last_player_request_id=null
+          where source_name='player_validation'`,
+      );
+      let deleted = 0;
+      for (let batch = 0; batch < 5; batch += 1) {
+        const result = await client.query<{ scanned: number; deleted: number }>(
+          'select * from app.prune_telegram_player_validation_poll_payload_batch(250)',
+        );
+        deleted += result.rows[0]!.deleted;
+        expect(result.rows[0]!.scanned).toBeLessThanOrEqual(250);
+      }
+      expect(deleted).toBe(1024);
+      const state = await client.query<{ source_count: number; key_count: number }>(
+        `select
+          (select count(*)::integer from app.telegram_player_validation_http_replays
+            where request_id like $1::text || '%') as source_count,
+          (select count(*)::integer from app.telegram_player_validation_http_replay_fingerprints
+            where request_id like $1::text || '%') as key_count`,
+        [prefix],
+      );
+      expect(state.rows).toEqual([{ source_count: 0, key_count: 1024 }]);
+    });
+
+    it('stops a blocked old Player row without moving the cursor', async () => {
+      const client = getClient();
+      const blocker = createOperatorClient();
+      const certificate = await activeCertificate(client, getOwnerAdminId());
+      const replayIdentity = digest();
+      await client.query(
+        `insert into app.telegram_player_validation_http_replays (
+          replay_identity, request_id, request_body_digest, certificate_id,
+          canonical_path, issued_at, expires_at, received_at
+        ) values ($1,$2,$3,$4::uuid,
+          '/v1/companion/device/player-validations:poll',
+          '1900-01-01'::timestamptz,
+          '1900-01-01'::timestamptz + interval '1 minute',
+          '1900-01-01'::timestamptz)`,
+        [replayIdentity, randomUUID(), digest(), certificate.certificateId],
+      );
+      await client.query(
+        `update app.replay_payload_retention_progress
+          set sweep_cutoff=null, last_player_received_at=null,
+            last_player_request_id=null
+          where source_name='player_validation'`,
+      );
+      const before = await client.query<{ cutoff: string | null; cursor: string | null }>(
+        `select sweep_cutoff::text as cutoff, last_player_request_id as cursor
+          from app.replay_payload_retention_progress where source_name='player_validation'`,
+      );
+      try {
+        await blocker.connect();
+        await blocker.query('begin');
+        await blocker.query(
+          `select replay_identity from app.telegram_player_validation_http_replays
+            where replay_identity=$1 for update`,
+          [replayIdentity],
+        );
+        await expect(
+          client.query('select * from app.prune_telegram_player_validation_poll_payload_batch(250)'),
+        ).rejects.toThrow(/lock timeout/iu);
+      } finally {
+        await blocker.query('rollback').catch(() => undefined);
+        await blocker.end().catch(() => undefined);
+      }
+      const after = await client.query<{ cutoff: string | null; cursor: string | null }>(
+        `select sweep_cutoff::text as cutoff, last_player_request_id as cursor
+          from app.replay_payload_retention_progress where source_name='player_validation'`,
+      );
+      expect(after.rows).toEqual(before.rows);
+      const source = await client.query<{ present: boolean }>(
+        `select exists(select 1 from app.telegram_player_validation_http_replays
+          where replay_identity=$1) as present`,
+        [replayIdentity],
+      );
+      expect(source.rows[0]?.present).toBe(true);
     });
   });
 }

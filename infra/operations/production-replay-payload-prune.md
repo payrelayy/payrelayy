@@ -1,12 +1,12 @@
-# Production replay payload prune pilot (disabled until approval)
+# Production replay payload prune pilot
 
-This is a **proposal and operator runbook**, not permission to run it. The
+This is an operator runbook for a guarded pilot. The
 `20261230040000` migration installs two bounded functions and replaces only
 the immutability triggers on the two replay source tables. It does not delete
 anything on migration apply. The workflow is manual, defaults to read-only
-preflight, and has no schedule. Do not invoke its `prune` mode before the
-Owner's retention release review, current disk/WAL measurements, and a backup
-and restore plan.
+preflight, and has no schedule. Run the capacity preflight, verify current
+disk/WAL headroom, deposit latency, and backup/restore readiness before the
+first bounded production batch.
 
 ## Exact row boundary
 
@@ -24,7 +24,8 @@ and restore plan.
 Each batch takes at most 250 aged, eligible source rows in timestamp and
 unique-ID order without `SKIP LOCKED`. Broker walks each certificate through
 its existing valid partial `(certificate_id, completed_at DESC)` B-tree;
-Player requires a new valid partial `(received_at, request_id)` B-tree. The
+Player requires a new valid partial `(received_at)` B-tree. The exact cursor
+still uses unique `request_id` to break timestamp ties. The
 queries filter out fresh rows before taking row locks, and exclude broker
 rows with financial/audit references. They lock each selected row, insert or
 verify **all** independent
@@ -64,8 +65,8 @@ before scaling. Timestamp/heap correlation is 1.0 on both live tables, so
 BRIN could be compact, but BRIN does not provide the ordered
 timestamp-plus-ID cursor and would repeatedly sort a large old-row set. A
 rolling seven-day deletion SLA remains unproven until indexed production
-throughput is measured above the new-row rate. No index build is authorized
-by this proposal.
+throughput is measured above the new-row rate. The Player index build has its
+own guarded workflow and must pass its live capacity gate.
 
 ## Capacity and run envelope
 
@@ -75,21 +76,33 @@ capacity authorization. Full compact history was projected at ~2.71 GB, and
 the phase-1 SHA mirrors continue to grow at roughly 100 MB/day at the sampled
 ~158,000 new replay rows/day. Pruning full payloads may free reusable heap
 pages, but ordinary `DELETE` and `VACUUM` do not reliably reduce physical or
-billed disk. `pg_repack` is available but not installed, and has a separate
-peak-space, lock, WAL, and replica-lag review. No repack or `VACUUM FULL` is
-part of this workflow.
+billed disk. Supabase's `pg_repack` guidance calls for free disk about twice
+the target table plus indexes. At today's sizes that is roughly 12.9 GB for
+the 6.45 GB broker relation or 6.3 GB for the 3.15 GB Player relation, before
+concurrent growth and replay fingerprints. Those are not presently proven to
+fit. Repacking must use measured post-prune relation/live-row sizes, peak
+space, lock, WAL, replica-lag, and off-peak deposit-latency gates in a separate
+maintenance plan. No repack or `VACUUM FULL` is part of this workflow.
+The phase-1 full SHA mirror insert triggers also require a separately reviewed
+retirement step after proving every old and live independent key remains
+protected by a source or compact row; this pilot does not stop their growth.
 
 An existing 5.2-million-row broker partial `(certificate_id, completed_at)`
 index occupies about 379 MB and is reused without another broker index. The
-Player `(received_at, request_id)` index has no direct equivalent. A
-PostgreSQL 17 disposable load of one million Player-like rows built this
-partial index at 67,403,776 bytes and generated 61,237,136 bytes of WAL.
-Linear extrapolation to roughly five million live rows is about 337 MB of
-index and 306 MB of build WAL, before production bloat and concurrent writes.
+Player `(received_at)` index has no direct equivalent. A PostgreSQL 17
+disposable load of one million Player-like rows built the partial timestamp
+index at 22,487,040 bytes with 20,338,928 bytes of WAL, versus 67,403,776
+and 61,237,136 bytes for `(received_at, request_id)`. The timestamp-only
+index served the exact cursor through incremental sort in 0.325 ms for 250
+old rows locally, versus 0.238 ms for the composite. Production `pg_stats`
+reports near-unique `received_at` values and heap correlation 1.0. Linear
+extrapolation to roughly five million rows is about 112 MB of index and
+102 MB of build WAL, before production bloat and concurrent writes. A large
+equal-timestamp group could make incremental sort slower; the 20-second SQL
+batch timeout must fail closed without advancing the cursor.
 The live filesystem available bytes are not exposed by the read-only
-connector and must be measured by the protected Metrics API preflight. A BRIN or
-single-timestamp index may be revisited only with a proved bounded lookup and
-tie-safe cursor; neither is assumed safe here.
+connector and must be measured by the protected Metrics API preflight. A BRIN
+alternative would need its own bounded, tie-safe lookup proof before use.
 
 The separate `#1181` full-history compact backfill remains draft and
 unmerged. The same-transaction mirror-plus-prune path does **not** require
@@ -109,7 +122,13 @@ new Player age-cursor index for the selected source, and Supabase Metrics API
 filesystem data, at least 6 GiB free before and 5 GiB throughout, zero
 waiting locks, and less than 32 MiB **cluster-wide** WAL growth from its
 initial LSN. Missing or changed metrics fail closed. It measures again after
-the last batch. This 11 GiB cap cannot complete projected full mirror work and
+the last batch. Both workflows record the seven financial-switch fingerprint,
+zero-waiting-lock check, and the count and p95 elapsed seconds for up to 200
+recent completed Telegram media-intake jobs before and after. That media metric
+is a narrow latency proxy and does not represent all deposit or external-credit
+latency; inspect the live deposit dashboard and logs as well. The prune
+workflow also reports its slowest SQL batch. This 11 GiB cap cannot complete
+projected full mirror work and
 must not be raised without fresh capacity review.
 
 At 250 selected rows per batch, merely keeping pace with ~158,000 new rows/day
@@ -129,9 +148,9 @@ row deletion rate above arrivals before enabling a rolling retention schedule.
    guard triggers, function ACLs, and unchanged financial switches before any
    prune invocation. Do not bundle an unreviewed migration in the same apply.
 2. Run `production-replay-player-age-index.yml` in `preflight_only` and record
-   the protected live available/provisioned filesystem bytes. If the reviewed
-   disk, WAL, backup, lock, replication, and deposit-latency gates pass,
-   separately authorize `build_index`. It uses one top-level `CREATE INDEX
+   the protected live available/provisioned filesystem bytes. Once the
+   disk, WAL, backup, lock, replication, and deposit-latency gates pass, use
+   `build_index`. It uses one top-level `CREATE INDEX
 CONCURRENTLY`, outside the migration runner, and monitors the 11 GiB pilot
    database ceiling, 6/5 GiB free-disk reserve, 1 GiB cluster-wide WAL, and
    waiting locks. Verify `pg_index.indisvalid` and `indisready`, index size,
@@ -143,7 +162,7 @@ CONCURRENTLY`, outside the migration runner, and monitors the 11 GiB pilot
    Run `production-replay-payload-prune.yml` in `preflight_only` for each
    source. Confirm zero waiting locks and that recent deposit latency and
    replication lag are normal.
-4. After separate approval, run one batch for one source. Compare progress
+4. Run one batch for one source. Compare progress
    counts, exact compact mappings for deleted rows, claim/attempt counts,
    database size, filesystem free space, WAL, dead tuples, deposit latency,
    and replication lag. Stop on any mismatch, collision, stale metric, blocked
@@ -152,6 +171,21 @@ CONCURRENTLY`, outside the migration runner, and monitors the 11 GiB pilot
 5. Only then consider larger bounded runs. Review each run's disk and WAL
    trend; do not schedule automation or promise seven-day deletion until
    throughput and physical reclaim are proved.
+
+If `CREATE INDEX CONCURRENTLY` fails, stop. The build can leave an index with
+the expected name but `pg_index.indisvalid=false`; both workflows refuse it.
+Inspect `pg_index` and `pg_class` to confirm the named index belongs to
+`app.telegram_player_validation_http_replays`, that it is invalid, that no
+index build remains in `pg_stat_progress_create_index`, and that capacity and
+deposit latency have recovered. In a separately logged protected postgres
+session, outside any transaction, run exactly:
+
+```sql
+DROP INDEX CONCURRENTLY app.telegram_player_validation_poll_retention_age_request_idx;
+```
+
+Never drop a valid index through this recovery path. Re-run the read-only
+preflight before another build. The workflow never drops an index itself.
 
 Before any prune, rollback can restore the original immutable trigger
 functions and remove the unused operator routines. After a prune, the compact

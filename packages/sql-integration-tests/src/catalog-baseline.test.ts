@@ -12362,5 +12362,6 @@ describe('production deposit policy cutovers', () => {
         ssl: false,
         user: 'fetanagent_routine_deposit_broker_runtime',
       }),
+    () => createSqlIntegrationClient(environment, environment.postCutoverHost),
   );
 });

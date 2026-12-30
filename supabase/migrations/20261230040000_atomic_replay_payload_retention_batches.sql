@@ -3,7 +3,7 @@
 -- migration does not run a sweep or delete a row.
 begin;
 set local search_path = pg_catalog;
-set local lock_timeout = '5s';
+set local lock_timeout = '1s';
 set local statement_timeout = '30s';
 
 create table app.replay_payload_retention_progress (
@@ -48,6 +48,36 @@ revoke all on app.replay_payload_retention_progress from public, anon, authentic
 insert into app.replay_payload_retention_progress (source_name)
 values ('broker'), ('player_validation');
 
+-- A later FK with CASCADE/SET NULL must never silently widen the prune scope.
+-- Existing links are immutable financial/audit records, and the delete guard
+-- independently checks their three reference tables for each selected row.
+create function app.replay_broker_retention_fk_inventory_safe()
+returns boolean language sql stable security definer set search_path = pg_catalog
+as $$
+  select pg_catalog.count(*) = 3 and coalesce(pg_catalog.bool_and(
+    (con.conname = 'routine_telebirr_dispatch_evidence_broker_request_id_fkey'
+      and con.conrelid = 'app.routine_telebirr_dispatch_evidence'::pg_catalog.regclass
+      and con.confdeltype = 'a')
+    or (con.conname = 'routine_telebirr_modal_confirma_dispatch_broker_request_id_fkey'
+      and con.conrelid = 'app.routine_telebirr_modal_confirmations'::pg_catalog.regclass
+      and con.confdeltype = 'r')
+    or (con.conname = 'routine_telebirr_runtime_pauses_broker_request_id_fkey'
+      and con.conrelid = 'app.routine_telebirr_runtime_pauses'::pg_catalog.regclass
+      and con.confdeltype = 'a')
+  ), false)
+  from pg_catalog.pg_constraint con
+  where con.contype = 'f'
+    and con.confrelid = 'app.routine_telebirr_broker_requests'::pg_catalog.regclass
+$$;
+alter function app.replay_broker_retention_fk_inventory_safe() owner to postgres;
+revoke all on function app.replay_broker_retention_fk_inventory_safe()
+  from public, anon, authenticated, service_role,
+    fetanagent_owner_control, fetanagent_owner_control_runtime,
+    fetanagent_companion_device_bridge, fetanagent_companion_device_bridge_runtime,
+    fetanagent_companion_execution_bridge, fetanagent_companion_execution_bridge_runtime,
+    fetanagent_deposit_executor, fetanagent_deposit_executor_runtime,
+    fetanagent_routine_deposit_broker, fetanagent_routine_deposit_broker_runtime;
+
 -- The source tables remain immutable for every ordinary caller. Even a
 -- postgres session with the transaction-local marker cannot delete an aged
 -- row unless its entire compact mapping exists and no financial/audit link
@@ -59,6 +89,7 @@ begin
   if tg_op <> 'DELETE'
     or session_user <> 'postgres' or current_user <> 'postgres'
     or coalesce(pg_catalog.current_setting('app.replay_payload_retention_batch', true), '') <> 'on'
+    or not app.replay_broker_retention_fk_inventory_safe()
     or old.completed_at >= pg_catalog.clock_timestamp() - interval '7 days'
     or old.operation <> 'lease' or old.result_body <> 'null'::jsonb
     or not exists (
@@ -180,6 +211,9 @@ begin
         and tgenabled in ('O','A'))
   then
     raise exception 'the broker compact mirror and retention guard must remain enabled';
+  end if;
+  if not app.replay_broker_retention_fk_inventory_safe() then
+    raise exception 'the broker reference inventory changed; retention is stopped';
   end if;
   if not exists (
     select 1 from pg_catalog.pg_index i
@@ -331,7 +365,7 @@ begin
       and i.indrelid = 'app.telegram_player_validation_http_replays'::pg_catalog.regclass
       and i.indisvalid and i.indisready
       and pg_catalog.pg_get_indexdef(i.indexrelid) =
-        'CREATE INDEX telegram_player_validation_poll_retention_age_request_idx ON app.telegram_player_validation_http_replays USING btree (received_at, request_id) WHERE (canonical_path = ''/v1/companion/device/player-validations:poll''::text)'
+        'CREATE INDEX telegram_player_validation_poll_retention_age_request_idx ON app.telegram_player_validation_http_replays USING btree (received_at) WHERE (canonical_path = ''/v1/companion/device/player-validations:poll''::text)'
   ) then
     raise exception 'the valid Player poll age-cursor index is required';
   end if;

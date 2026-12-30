@@ -122,6 +122,16 @@ jobs:
               kill -TERM "$builder_pid" 2>/dev/null || true
               wait "$builder_pid" 2>/dev/null || true
             fi
+            if [[ -n "${initial_switch_fingerprint:-}" ]]; then
+              local final_switch_fingerprint
+              final_switch_fingerprint="$(switch_fingerprint 2>/dev/null)" || status=1
+              if [[ "$final_switch_fingerprint" != "$initial_switch_fingerprint" ]]; then
+                echo '::error::The production financial switch fingerprint changed or could not be checked.' >&2
+                status=1
+              else
+                echo 'Financial switch fingerprint unchanged: yes' >>"$GITHUB_STEP_SUMMARY"
+              fi
+            fi
             if [[ -d "$protected" && ! -L "$protected" &&
                   "$(realpath -- "$protected")" == "$protected" ]]; then
               rm -f -- "$protected/ca.crt" "$protected/index.log"
@@ -144,10 +154,43 @@ jobs:
               psql -X --quiet --tuples-only --no-align --field-separator='|' \
                 --set=ON_ERROR_STOP=1 --command "$1"
           }
-          [[ "$(psql_scalar 'select session_user')" == 'postgres' ]] || {
+          switch_fingerprint() {
+            timeout --signal=TERM --kill-after=5s 35s \
+              psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+                --file=infra/sql/production-financial-switch-fingerprint.sql
+          }
+          media_intake_latency_sample() {
+            psql_scalar "select count(*),
+              coalesce(round((percentile_cont(0.95) within group
+                (order by extract(epoch from (completed_at - created_at))))::numeric,
+                3)::text, 'n/a')
+              from (select completed_at, created_at
+                from app.telegram_deposit_media_jobs
+                where status = 'completed'
+                  and completed_at >= clock_timestamp() - interval '15 minutes'
+                order by completed_at desc limit 200) recent"
+          }
+          [[ "$(psql_scalar 'select session_user,current_user')" == 'postgres|postgres' ]] || {
             echo '::error::The protected postgres operator connection is required.' >&2
             exit 1
           }
+          [[ "$(psql_scalar "select rolbypassrls from pg_roles
+            where rolname='postgres'")" == 't' ]] || {
+            echo '::error::The postgres operator must bypass forced RLS.' >&2
+            exit 1
+          }
+          [[ "$(psql_scalar "select count(*) from app.feature_switches where feature_key in (
+            'cbe_birr_authoritative_verification','deposit_execution',
+            'payment_verification','private_live_deposit_pilot',
+            'telebirr_authoritative_verification','withdrawal_collection',
+            'withdrawal_validation')")" == '7' ]] || {
+            echo '::error::The seven financial switches are not all present.' >&2
+            exit 1
+          }
+          initial_switch_fingerprint="$(switch_fingerprint)"
+          [[ "$initial_switch_fingerprint" =~ ^[0-9a-f]{32}$ ]]
+          baseline_media_latency="$(media_intake_latency_sample)"
+          [[ "$baseline_media_latency" =~ ^[0-9]+\|([0-9]+(\.[0-9]+)?|n/a)$ ]]
           index_status_sql="select case
             when to_regclass('app.telegram_player_validation_poll_retention_age_request_idx')
               is null then 'missing'
@@ -157,7 +200,7 @@ jobs:
                 and i.indrelid = 'app.telegram_player_validation_http_replays'::regclass
                 and i.indisvalid and i.indisready
                 and pg_get_indexdef(i.indexrelid) =
-                  'CREATE INDEX telegram_player_validation_poll_retention_age_request_idx ON app.telegram_player_validation_http_replays USING btree (received_at, request_id) WHERE (canonical_path = ''/v1/companion/device/player-validations:poll''::text)')
+                  'CREATE INDEX telegram_player_validation_poll_retention_age_request_idx ON app.telegram_player_validation_http_replays USING btree (received_at) WHERE (canonical_path = ''/v1/companion/device/player-validations:poll''::text)')
               then 'valid'
             else 'invalid' end"
           index_status="$(psql_scalar "$index_status_sql")"
@@ -182,13 +225,22 @@ jobs:
             echo '::error::Database-size or lock preflight stopped the index pilot.' >&2
             exit 1
           }
-          printf 'Mode: %s\nIndex status: %s\nDatabase bytes: %s\nFilesystem available bytes: %s\nProvisioned bytes: %s\n' \
+          printf 'Mode: %s\nIndex status: %s\nDatabase bytes: %s\nFilesystem available bytes: %s\nProvisioned bytes: %s\nMedia intake sample before (count|p95 seconds): %s\nWaiting lock count before: %s\n' \
             "$CONFIRMED_MODE" "$index_status" "$database_bytes" \
-            "$available_bytes" "$provisioned_bytes" >>"$GITHUB_STEP_SUMMARY"
+            "$available_bytes" "$provisioned_bytes" \
+            "$baseline_media_latency" "$waiting_locks" >>"$GITHUB_STEP_SUMMARY"
           [[ "$CONFIRMED_MODE" == 'build_index' ]] || exit 0
           [[ "$(psql_scalar "select count(*) from supabase_migrations.schema_migrations
             where version = '20261230040000'")" == '1' ]] || {
             echo '::error::The reviewed replay retention migration must be live before an index build.' >&2
+            exit 1
+          }
+          [[ "$(psql_scalar "select has_table_privilege('postgres',
+              'app.replay_payload_retention_progress', 'SELECT')
+              and has_table_privilege('postgres',
+              'app.replay_payload_retention_progress', 'UPDATE')
+              and (select count(*) = 2 from app.replay_payload_retention_progress)")" == 't' ]] || {
+            echo '::error::The operator cannot read and update the private progress table.' >&2
             exit 1
           }
           [[ "$index_status" == 'missing' ]] || {
@@ -197,25 +249,38 @@ jobs:
           }
 
           export PGOPTIONS='-c lock_timeout=3s -c statement_timeout=15min'
-          timeout --signal=TERM --kill-after=10s 20m \
+          build_started_ms="$(date +%s%3N)"
+          PGAPPNAME=fetanagent_replay_age_index_builder \
+            timeout --signal=TERM --kill-after=10s 20m \
             psql -X --quiet --set=ON_ERROR_STOP=1 \
               --command "create index concurrently telegram_player_validation_poll_retention_age_request_idx
-                on app.telegram_player_validation_http_replays (received_at, request_id)
+                on app.telegram_player_validation_http_replays (received_at)
                 where canonical_path = '/v1/companion/device/player-validations:poll'" \
             >"$protected/index.log" 2>&1 &
           builder_pid=$!
           guard_sql="select pg_database_size(current_database()),
             pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '$initial_lsn'::pg_lsn)::bigint,
-            (select count(*) from pg_stat_activity where wait_event_type = 'Lock')"
+            (select count(*) from pg_stat_activity where wait_event_type = 'Lock'
+              and application_name <> 'fetanagent_replay_age_index_builder'),
+            (select count(*) from pg_stat_activity where wait_event_type = 'Lock'
+              and application_name = 'fetanagent_replay_age_index_builder')"
+          consecutive_builder_waits=0
           while kill -0 "$builder_pid" 2>/dev/null; do
             sleep 15
             metrics="$(psql_scalar "$guard_sql")"
-            IFS='|' read -r database_bytes wal_bytes waiting_locks <<<"$metrics"
+            IFS='|' read -r database_bytes wal_bytes waiting_locks builder_waits <<<"$metrics"
+            [[ "$builder_waits" =~ ^[0-9]+$ ]]
+            if [[ "$builder_waits" -gt 0 ]]; then
+              consecutive_builder_waits=$((consecutive_builder_waits + 1))
+            else
+              consecutive_builder_waits=0
+            fi
             [[ "$database_bytes" =~ ^[0-9]+$ && "$wal_bytes" =~ ^[0-9]+$ &&
                "$waiting_locks" =~ ^[0-9]+$ &&
                "$database_bytes" -lt "$MAX_DATABASE_BYTES" &&
                "$wal_bytes" -lt "$MAX_INDEX_WAL_BYTES" &&
-               "$waiting_locks" -eq 0 ]] || {
+               "$waiting_locks" -eq 0 &&
+               "$consecutive_builder_waits" -lt 4 ]] || {
               echo '::error::Database size, WAL growth, or lock state stopped the index build.' >&2
               exit 1
             }
@@ -234,12 +299,12 @@ jobs:
             exit 1
           }
           metrics="$(psql_scalar "$guard_sql")"
-          IFS='|' read -r database_bytes wal_bytes waiting_locks <<<"$metrics"
+          IFS='|' read -r database_bytes wal_bytes waiting_locks builder_waits <<<"$metrics"
           [[ "$database_bytes" =~ ^[0-9]+$ && "$wal_bytes" =~ ^[0-9]+$ &&
-             "$waiting_locks" =~ ^[0-9]+$ &&
+             "$waiting_locks" =~ ^[0-9]+$ && "$builder_waits" =~ ^[0-9]+$ &&
              "$database_bytes" -lt "$MAX_DATABASE_BYTES" &&
              "$wal_bytes" -lt "$MAX_INDEX_WAL_BYTES" &&
-             "$waiting_locks" -eq 0 ]] || {
+             "$waiting_locks" -eq 0 && "$builder_waits" -eq 0 ]] || {
             echo '::error::Final index capacity guard failed.' >&2
             exit 1
           }
@@ -249,6 +314,10 @@ jobs:
           index_bytes="$(psql_scalar "select pg_relation_size(
             'app.telegram_player_validation_poll_retention_age_request_idx'::regclass)")"
           [[ "$index_bytes" =~ ^[0-9]+$ ]]
-          printf 'Index bytes: %s\nBuild WAL bytes: %s\nFinal database bytes: %s\nFinal filesystem available bytes: %s\n' \
-            "$index_bytes" "$wal_bytes" "$database_bytes" "$available_bytes" \
+          final_media_latency="$(media_intake_latency_sample)"
+          [[ "$final_media_latency" =~ ^[0-9]+\|([0-9]+(\.[0-9]+)?|n/a)$ ]]
+          build_elapsed_ms=$(( $(date +%s%3N) - build_started_ms ))
+          printf 'Index bytes: %s\nBuild wall time ms: %s\nBuild WAL bytes: %s\nFinal database bytes: %s\nFinal filesystem available bytes: %s\nMedia intake sample after (count|p95 seconds): %s\nWaiting lock count after: %s\n' \
+            "$index_bytes" "$build_elapsed_ms" "$wal_bytes" "$database_bytes" \
+            "$available_bytes" "$final_media_latency" "$waiting_locks" \
             >>"$GITHUB_STEP_SUMMARY"

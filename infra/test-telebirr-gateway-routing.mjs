@@ -32,6 +32,8 @@ const receiverSmsPath = '/v1/receiver-sms/events:upload';
 const receiverSmsStatusPath = '/v1/receiver-sms/status:report';
 const companionFindPollPath = '/v1/companion/device/player-validations:poll';
 const companionFindSubmitPath = '/v1/companion/device/player-validations:submit';
+const companionPlayerIdlePath = '/v2/companion/device/player-validations:idle-probe';
+const companionBrokerIdlePath = '/v3/companion/device/routine-deposits:idle-probe';
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = await readFile(path.join(repositoryRoot, 'infra/gateway/Caddyfile'), 'utf8');
 const beginMarker = '# BEGIN exact TeleBirr device routing contract';
@@ -196,7 +198,12 @@ ${paidUploadRoutingBlock}
   });
   await waitUntilReady(gatewayPort, caddy);
 
-  for (const path of [companionFindPollPath, companionFindSubmitPath]) {
+  for (const path of [
+    companionFindPollPath,
+    companionFindSubmitPath,
+    companionPlayerIdlePath,
+    companionBrokerIdlePath,
+  ]) {
     await expectRoute(
       gatewayPort,
       [],
@@ -224,7 +231,24 @@ ${paidUploadRoutingBlock}
     '/v1/companion/device/player-validations:delete',
     companionMediaType,
   );
-  assert.equal(companion.hits, 2, 'an unapproved Companion Find request reached the bridge');
+  for (const unapprovedPath of [
+    '/v2/companion/device/player-validations:idle-probe-extra',
+    '/v3/companion/device/routine-deposits:idle-probe-extra',
+  ]) {
+    await expectRoute(
+      gatewayPort,
+      [],
+      404,
+      ['Accept', companionMediaType],
+      unapprovedPath,
+      companionMediaType,
+    );
+  }
+  assert.equal(
+    companion.hits,
+    4,
+    'only exact Companion Find and idle-probe requests may reach the bridge',
+  );
 
   await expectRoute(gatewayPort, ['staging'], 404);
   await expectRoute(gatewayPort, ['production'], 202);
@@ -343,7 +367,7 @@ ${paidUploadRoutingBlock}
   );
   assert.equal(production.hits, 8, 'a rejected SMS status report reached an upstream');
   console.log(
-    'Caddy routing verified: signed Companion Find and exact TeleBirr device, routine, and receiver SMS routes; invalid targets and duplicate headers fail closed.',
+    'Caddy routing verified: signed Companion Find and exact Player and broker idle probes, TeleBirr device, routine, and receiver SMS routes; invalid targets and duplicate headers fail closed.',
   );
 } catch (error) {
   if (caddyOutput) {

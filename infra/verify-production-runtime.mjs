@@ -585,6 +585,23 @@ assert.match(
   /handle @production_receiver_sms_upload \{[\s\S]*?max_size 8KiB[\s\S]*?reverse_proxy telebirr-device-bridge:8084/u,
 );
 assert.match(gatewayCaddyfile, /\/v1\/companion\/device\/kemerbet-session:report/u);
+const companionGatewayMatcher = gatewayCaddyfile.match(
+  /@companion_device_bridge \{([\s\S]*?)\n\t\}/u,
+)?.[1];
+assert.ok(companionGatewayMatcher, 'the exact Companion gateway matcher is absent');
+assert.match(companionGatewayMatcher, /method POST/u);
+assert.match(
+  companionGatewayMatcher,
+  /path [^\r\n]*\/v2\/companion\/device\/player-validations:idle-probe [^\r\n]*\/v3\/companion\/device\/routine-deposits:idle-probe/u,
+);
+assert.match(
+  companionGatewayMatcher,
+  /header Content-Type application\/vnd\.fetanagent\.companion-device-bridge\+json/u,
+);
+assert.match(
+  companionGatewayMatcher,
+  /header Accept application\/vnd\.fetanagent\.companion-device-bridge\+json/u,
+);
 assert.match(
   gatewayCaddyfile,
   /@production_receiver_sms_status \{[\s\S]*?method POST[\s\S]*?path \/v1\/receiver-sms\/status:report[\s\S]*?application\/vnd\.fetanagent\.receiver-sms-status\.v1\+json[\s\S]*?X-FetanAgent-Deployment-Target\} == "production"/u,
@@ -802,6 +819,10 @@ assert.match(workflow, /production-routine-broker-idle-probe-v2-revoke-new-grant
 assert.match(workflow, /routine-deposits:idle-probe/u);
 assert.match(workflow, /disabled\) expected_status=503/u);
 assert.match(workflow, /enabled\) expected_status=400/u);
+assert.match(
+  workflow,
+  /player_status[^\r\n]*curl[\s\S]*?player-validations:idle-probe[\s\S]*?"\$player_status" == '401'/u,
+);
 assert.match(workflow, /steps\.broker_idle_grant\.outputs\.previous_grant == 'ungranted'/u);
 const brokerGrantRollback = workflow
   .split('      - name: Revoke only a newly added broker idle probe grant after failure')[1]
@@ -809,16 +830,32 @@ const brokerGrantRollback = workflow
 assert.ok(brokerGrantRollback);
 assert.match(brokerGrantRollback, /steps\.activation_rollback\.outcome == 'success'/u);
 assert.match(brokerGrantRollback, /"\$live_sha" == "\$PREDECESSOR_SHA"/u);
-assert.match(brokerGrantRollback, /status" == '503'/u);
+assert.match(brokerGrantRollback, /PREDECESSOR_SHA:infra\/gateway\/Caddyfile/u);
+assert.match(brokerGrantRollback, /status" == '404'/u);
 assert.ok(
-  brokerGrantRollback.indexOf('[[ "$status" == \'503\' ]]') <
+  brokerGrantRollback.indexOf('[[ "$status" == \'404\' ]]') <
     brokerGrantRollback.indexOf('production-routine-broker-idle-probe-v2-revoke-new-grant.sql'),
   'a failed host rollback or live v2 route must retain the grant and keep v1 deposits available',
 );
 assert.match(workflow, /fetch-depth: 0/u);
 assert.match(workflow, /git merge-base --is-ancestor "\$PREDECESSOR_SHA" "\$GITHUB_SHA"/u);
 assert.match(workflow, /549264ec6d3722e3bba75eebe6e16c24696b1e46/u);
-assert.match(workflow, /compatible predecessor must keep broker v2 dormant before grant/u);
+assert.match(workflow, /de38d1000332aac20f92126e719a24fa388d6564/u);
+assert.match(
+  workflow,
+  /exact compatible predecessor must keep broker v2 blocked at its gateway before grant/u,
+);
+const brokerGrantPreflight = workflow
+  .split('      - name: Require a healthy compatible v1 bridge before broker v2 grant')[1]
+  ?.split('      - name: Grant the exact prepared broker idle probe only for explicit opt-in')[0];
+assert.ok(brokerGrantPreflight);
+assert.match(brokerGrantPreflight, /PREDECESSOR_SHA:infra\/gateway\/Caddyfile/u);
+assert.match(brokerGrantPreflight, /"\$status" == '404'/u);
+assert.ok(
+  brokerGrantPreflight.indexOf('PREDECESSOR_SHA:infra/gateway/Caddyfile') <
+    brokerGrantPreflight.indexOf('[[ "$status" == \'404\' ]]'),
+  'the exact old gateway must be pinned before accepting the public 404 predecessor result',
+);
 assert.ok(
   workflow.indexOf('Require a healthy compatible v1 bridge before broker v2 grant') <
     workflow.indexOf('Grant the exact prepared broker idle probe only for explicit opt-in'),

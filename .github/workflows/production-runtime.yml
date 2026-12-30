@@ -1542,6 +1542,10 @@ jobs:
           # function grant while continuing to enforce the four v1 functions.
           [[ "$(git rev-parse "$PREDECESSOR_SHA:apps/companion-device-bridge/src/routine-postgres-runtime.ts")" == \
             '549264ec6d3722e3bba75eebe6e16c24696b1e46' ]]
+          # The exact compatible predecessor has the old public allowlist. Its
+          # dormant app handler exists, but the gateway must still return 404.
+          [[ "$(git rev-parse "$PREDECESSOR_SHA:infra/gateway/Caddyfile")" == \
+            'de38d1000332aac20f92126e719a24fa388d6564' ]]
           ssh_opts=(-F /dev/null -i "$SECRET_DIR/deploy-key" -o BatchMode=yes \
             -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$SECRET_DIR/known-hosts")
@@ -1555,8 +1559,8 @@ jobs:
             --header 'Content-Type: application/vnd.fetanagent.companion-device-bridge+json' \
             --header 'Accept: application/vnd.fetanagent.companion-device-bridge+json' \
             --data '{}' https://device.fetanagent.com/v3/companion/device/routine-deposits:idle-probe)"
-          [[ "$status" == '503' ]] || {
-            echo '::error::The compatible predecessor must keep broker v2 dormant before grant.'
+          [[ "$status" == '404' ]] || {
+            echo '::error::The exact compatible predecessor must keep broker v2 blocked at its gateway before grant.'
             exit 1
           }
 
@@ -1838,6 +1842,17 @@ jobs:
             echo '::error::The signed broker idle route does not match the explicit opt-in state.'
             exit 1
           }
+          # The Player probe shares this exact gateway matcher. An unsigned
+          # empty body reaches its active bridge handler and fails before SQL.
+          player_status="$(curl --http1.1 --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --proto '=https' --tlsv1.2 --max-time 8 --request POST \
+            --header 'Content-Type: application/vnd.fetanagent.companion-device-bridge+json' \
+            --header 'Accept: application/vnd.fetanagent.companion-device-bridge+json' \
+            --data '{}' https://device.fetanagent.com/v2/companion/device/player-validations:idle-probe)"
+          [[ "$player_status" == '401' ]] || {
+            echo '::error::The Player idle probe did not reach the rejecting bridge handler.'
+            exit 1
+          }
           if [[ "$REQUESTED_IDLE_PROBE_V2" == 'enabled' ]]; then
             [[ "$(psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
               --file=infra/sql/production-routine-broker-idle-probe-v2-grant-state.sql)" == 'granted' ]]
@@ -1974,6 +1989,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$PREDECESSOR_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git rev-parse "$PREDECESSOR_SHA:infra/gateway/Caddyfile")" == \
+            'de38d1000332aac20f92126e719a24fa388d6564' ]]
           ssh_opts=(-F /dev/null -i "$SECRET_DIR/deploy-key" -o BatchMode=yes \
             -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$SECRET_DIR/known-hosts")
@@ -1987,7 +2004,7 @@ jobs:
             --header 'Content-Type: application/vnd.fetanagent.companion-device-bridge+json' \
             --header 'Accept: application/vnd.fetanagent.companion-device-bridge+json' \
             --data '{}' https://device.fetanagent.com/v3/companion/device/routine-deposits:idle-probe)"
-          [[ "$status" == '503' ]] || {
+          [[ "$status" == '404' ]] || {
             echo '::error::Retaining the broker probe grant because v1-only host rollback is unconfirmed.'
             exit 1
           }

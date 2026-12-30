@@ -31,11 +31,6 @@ The repository provides:
   one immutable image reference; the executor requires an explicit deployment target and a lifetime
   database singleton. It publishes no port and changes no database switch; see
   [`executor.md`](executor.md);
-- [`compose.telebirr-device-pilot.yaml`](compose.telebirr-device-pilot.yaml): an explicit-profile,
-  no-money composition for the two private Unix-socket brokers and the database-free Android
-  bridge. It publishes no host port, gives each broker separate database egress, gives the bridge
-  only the internal Caddy ingress network, and contains no calendar stop; see
-  [`telebirr-device-pilot.md`](telebirr-device-pilot.md);
 - [`compose.trusted-telebirr-verifier.yaml`](compose.trusted-telebirr-verifier.yaml): a separate
   explicit-profile-only, non-root trusted-verifier worker with one direct PostgreSQL connection,
   lifetime singleton, no published port, fixed loopback health, and database-staged evidence as its
@@ -47,10 +42,6 @@ The repository provides:
   manifest, with all process gates fixed off. Its manual exact-target stage/status controls,
   deliberately absent activation route, and independent emergency kill switches are documented in
   [`production-trusted-telebirr-verifier.md`](production-trusted-telebirr-verifier.md);
-- [`compose.telebirr-shadow-verifier.yaml`](compose.telebirr-shadow-verifier.yaml): a separate
-  explicit-profile-only, dry-run-only authenticated shadow observer. It uses a distinct no-login
-  runtime/function surface and append-only lineage, publishes no port, fixes both live-money gates
-  off, and can record only advisory outcomes with null financial IDs and false settlement;
 - [`.github/workflows/customer-web-image-smoke.yml`](../.github/workflows/customer-web-image-smoke.yml):
   builds the real customer-web image, verifies its non-root identity and immutable revision label,
   requires the credential-free production entrypoint to fail closed, and probes the built app only
@@ -75,7 +66,6 @@ docker compose -f infra/compose.inactive.yaml config
 node infra/verify-executor-deployment.mjs
 node infra/verify-customer-web-image.mjs
 node infra/verify-trusted-telebirr-verifier-deployment.mjs
-node infra/verify-telebirr-shadow-verifier-deployment.mjs
 ```
 
 The `inactive` profile guards against an accidental default `up`. Production secrets are supplied

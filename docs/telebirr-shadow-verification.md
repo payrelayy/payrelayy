@@ -160,7 +160,6 @@ Repository-only checks:
 pnpm --filter "@fetanagent/trusted-telebirr-verifier..." run build
 pnpm --filter @fetanagent/trusted-telebirr-verifier run test
 pnpm --filter @fetanagent/sql-integration-tests run build
-node infra/verify-telebirr-shadow-verifier-deployment.mjs
 pnpm test:sql
 ```
 

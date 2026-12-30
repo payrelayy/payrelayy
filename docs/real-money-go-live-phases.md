@@ -52,7 +52,7 @@ through an authenticated same-identity lookup, and reports the immutable simulat
 runtime restarts. The migration and API's eleven-function preflight shipped together in release
 `8e46eabb770680cd4885a09815df7f8e0aec73e1`. This remains simulation-only tracking, not live payment
 processing. Details are in [`telegram-deposit-proof-tracking.md`](telegram-deposit-proof-tracking.md)
-and the [cloud release evidence](telegram-deposit-cloud-release-2026-09-03.md).
+and its original release evidence retained in Git history.
 
 The bot now puts **Deposit with TeleBirr** first in `/menu`. The same stateless Force Reply prompt is
 available through `/deposit`; the customer sends the Player ID on the first line and the TeleBirr
@@ -157,7 +157,7 @@ HTTPS smoke checks passed. The operational workflow repair is
 All six containers are running at the application SHA with zero restarts and all five health checks
 passing. Public home, sign-in, and Owner entry returned HTTPS 200. The private Telegram command
 menu now lists `/start`, `/menu`, `/deposit`, `/deposit_status`, and `/help` with simulation-only
-deposit wording. See the [cloud release evidence](telegram-deposit-cloud-release-2026-09-03.md).
+deposit wording. The original release evidence remains in Git history.
 
 The Owner requested continuous availability on 2026-09-03. The former 2026-09-04 shutdown policy
 was superseded by a historical continuous-availability procedure:
@@ -556,8 +556,7 @@ logs, screenshots, or ordinary database columns.
    and socket volumes, then place only the bridge behind the reviewed HTTPS gateway. Do not add a
    public broker listener, database credential to the bridge, host-published bridge port, or
    exposed protected-reference opening operation. Follow the exact file, network, gateway, DNS,
-   smoke, and rollback order in
-   [`../infra/telebirr-device-pilot.md`](../infra/telebirr-device-pilot.md).
+   smoke, and rollback order only through a current, reviewed production runbook.
 7. The Android source now implements build-pinned public trust, encrypted one-use pairing and exact
    request replay, pairing-only heartbeat, evidence-mode lease/official observation/signature/upload,
    bounded foreground operation, expiry, and signed revocation responses. The authenticated Owner
@@ -938,8 +937,6 @@ run URLs, and redacted outcome states as evidence.
   private assignment lease/open/sign boundary and its remaining composition work.
 - [`../apps/telebirr-device-state-broker/README.md`](../apps/telebirr-device-state-broker/README.md) —
   private Android pairing/replay/heartbeat/evidence persistence boundary and guarded lifecycle.
-- [`../infra/telebirr-device-pilot.md`](../infra/telebirr-device-pilot.md) — no-money three-service
-  Compose isolation, guarded files, exact gateway/DNS sequence, health evidence, and rollback.
 - [`../packages/telebirr-reference-opening/README.md`](../packages/telebirr-reference-opening/README.md)
   — provider/purpose-scoped protected-reference opening contract.
 - [`../android/telebirr-verifier/README.md`](../android/telebirr-verifier/README.md) — Android

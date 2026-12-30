@@ -1,15 +1,15 @@
-# Routine broker v2 bounded idle and liveness probe review draft
+# Routine broker v2 bounded idle and liveness probe rollout design
 
-This is an inactive implementation and disposable test fixture. The additive
-preparation SQL is in
+The additive preparation SQL is in
 `supabase/migrations/20261230141000_prepare_routine_broker_idle_probe_v2.sql`.
-It installs no runtime grant. The server route and Companion consumer exist behind separate
-default-off `INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED` flags in their
-respective protected environments; there is no production grant or deployment. The current
-signed v1 lease, one-use payment claim, final-action
-fence, and reconciliation path remain authoritative.
-The separate, review-only grant is
-`infra/sql/draft-routine-broker-idle-probe-v2-grant.sql`; it is not a migration.
+It installs no runtime grant. The server route and Companion consumer have
+separate default-off `INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED` flags
+in their protected environments. A compatible server may be deployed with
+the route off before a later explicit grant and server opt-in. The current
+signed v1 lease, one-use payment claim, final-action fence, and reconciliation
+path remain authoritative. The original grant draft is outside migrations;
+the guarded production grant is in `infra/sql` and runs only for an exact
+opt-in workflow dispatch.
 There is no payment count or admission cap: every possible work case takes the
 unchanged v1 lease and one-use financial fences, including at 20,000 or more
 executions per day.
@@ -75,7 +75,7 @@ high without claimable jobs, stop the cutover and examine queue eligibility;
 refine this check only after proving parity with the v1 selector.
 
 Both `idle` and `work_possible` need an execution-signed response bound to the
-exact v2 request ID and content digest. The draft contract verifies the P-256
+exact v2 request ID and content digest. The signed contract verifies the P-256
 signature and a server timestamp within ten seconds of the Companion clock.
 Clock skew or a delayed reply falls back to v1. A bare 204 is insufficient for this
 broker because the current v1 responses are signed. A replay of a v2 request
@@ -113,7 +113,7 @@ reads and a bounded, throttled heartbeat update.
    continue starting with the new function installed but ungranted. The broker's exact
    catalog preflight tolerates an absent or ungranted fifth function and pins
    its owner, SECURITY DEFINER status, return type `text`, and settings when
-   granted. Grant only in the compatible server release. The
+   granted. Grant only after the compatible server is already live. The
    migration must not silently alter a live financial switch. Deploy the
    compatible server with its route flag still off before granting the broker
    runtime execution on the new function.
@@ -146,3 +146,51 @@ reads and a bounded, throttled heartbeat update.
 The seven-day source-payload prune and this idle probe solve different parts
 of capacity growth. Even with both idle loops removed, permanent real-payment
 records continue to grow and need a measured long-term capacity forecast.
+
+## Guarded production server opt-in
+
+The production runtime workflow has a separate `confirm_routine_idle_probe_v2`
+choice, default `disabled`. Its ordinary routine overlay contains no v2 flag.
+The workflow creates a copy of that overlay for the sealed release and inserts
+`INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'true'` only for an exact
+`enabled` dispatch. The installed production helper and sudoers digest do not
+change. This server choice does not enable the Kamatera Windows Companion flag.
+
+1. First deploy a compatible bridge with `confirm_routine_idle_probe_v2=disabled`
+   and the existing signed routine transport enabled. Verify bridge health,
+   ordinary v1 leasing, and HTTP 503 for an unsigned empty v2 request. Keep
+   the v2 database function ungranted. The older live bridge rejects an extra
+   executable broker function during startup, so granting before this stage
+   risks taking routine deposits offline.
+2. On a later reviewed main commit, dispatch `mode=deploy-inert`,
+   `confirm_routine_deposit_transport=enabled`,
+   `confirm_routine_idle_probe_v2=enabled`,
+   `confirm_financial_switch_profile=cbe-live-v1`, and
+   `confirm_database_route=pooler`. Use the exact operation phrase
+   `DEPLOY CBE BIRR LIVE WITH SIGNED ROUTINE IDLE V2` and the normal exact
+   project, droplet, and main SHA bindings. The workflow requires the live
+   predecessor to be a healthy main ancestor with the reviewed bridge catalog
+   preflight blob and a dormant v2 route. Only then does it check the exact
+   probe source, owner, settings, ACL, and heartbeat table, grant execution if
+   previously ungranted, deploy the optional overlay, and require HTTP 400
+   for an empty v2 request. The signed v1 route must remain HTTP 400. A
+   different current release SHA is required; the helper never reactivates
+   an already current release with changed inputs.
+3. Only after the server route and grant pass may an operator install the
+   reviewed Companion package on Kamatera and enable
+   `-EnableRoutineIdleProbeV2` for one idle-safe canary restart. Record equal
+   before/after windows of broker replay inserts, queue-to-lease time,
+   `work_possible` and fallback counts, heartbeat freshness, Owner readiness,
+   and payment switch fingerprint. The v2 protocol has no payment-count cap;
+   continued work and all uncertain cases use the unchanged v1 lease and
+   one-use financial fences.
+4. For an emergency v1-only return, remove the protected Kamatera launcher
+   switch and restart the Companion after checking for an in-flight external
+   credit. Confirm new v1 leases and no v2 probe requests. The server can be
+   returned to the default-off route by a later reviewed main deployment with
+   `confirm_routine_idle_probe_v2=disabled`. The workflow attempts to revoke
+   a grant it added only after a failed deployment has restored and verified
+   the healthy v1-only predecessor. If host rollback or route state is
+   uncertain, it retains the grant for operator investigation rather than
+   risking the still-running bridge. Do not change financial switches or
+   delete payment claims, final-action fences, or result-bearing v1 replays.

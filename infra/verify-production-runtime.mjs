@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -661,7 +664,7 @@ assert.match(
 );
 assert.equal(
   count(workflow, /PGPORT: \$\{\{ env\.PRODUCTION_DATABASE_ADMIN_POOLER_PORT \}\}/gu),
-  24,
+  27,
   'all deployment preflight, manifest, activation, rollback, and stop steps must share the reviewed administrative pooler route',
 );
 assert.doesNotMatch(
@@ -777,6 +780,56 @@ assert.match(workflow, /confirm_telebirr_activation_epoch:/u);
 assert.match(
   workflow,
   /confirm_routine_deposit_transport:\s+description:[^\r\n]*\s+required: true\s+default: disabled\s+type: choice\s+options:\s+- disabled\s+- enabled/u,
+);
+assert.match(
+  workflow,
+  /confirm_routine_idle_probe_v2:\s+description:[^\r\n]*\s+required: true\s+default: disabled\s+type: choice\s+options:\s+- disabled\s+- enabled/u,
+);
+assert.match(workflow, /DEPLOY CBE BIRR LIVE WITH SIGNED ROUTINE IDLE V2/u);
+assert.match(
+  workflow,
+  /"\$CONFIRMED_IDLE_PROBE_V2" == 'enabled'[\s\S]*?"\$CONFIRMED_ROUTINE_TRANSPORT" == 'enabled'[\s\S]*?"\$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1'/u,
+);
+assert.match(
+  workflow,
+  /"\$REQUESTED_MODE" != 'deploy-inert'[\s\S]*?"\$CONFIRMED_IDLE_PROBE_V2" == 'disabled'/u,
+);
+assert.match(workflow, /build-routine-idle-probe-overlay\.mjs/u);
+assert.match(workflow, /"\$RUNNER_TEMP\/release\/compose\.production\.routine-deposits\.yaml"/u);
+assert.match(workflow, /production-routine-broker-idle-probe-v2-grant-state\.sql/u);
+assert.match(workflow, /production-routine-broker-idle-probe-v2-grant\.sql/u);
+assert.match(workflow, /production-routine-broker-idle-probe-v2-revoke-new-grant\.sql/u);
+assert.match(workflow, /routine-deposits:idle-probe/u);
+assert.match(workflow, /disabled\) expected_status=503/u);
+assert.match(workflow, /enabled\) expected_status=400/u);
+assert.match(workflow, /steps\.broker_idle_grant\.outputs\.previous_grant == 'ungranted'/u);
+const brokerGrantRollback = workflow
+  .split('      - name: Revoke only a newly added broker idle probe grant after failure')[1]
+  ?.split('      - name: Disable no-money phone review after failed deployment')[0];
+assert.ok(brokerGrantRollback);
+assert.match(brokerGrantRollback, /steps\.activation_rollback\.outcome == 'success'/u);
+assert.match(brokerGrantRollback, /"\$live_sha" == "\$PREDECESSOR_SHA"/u);
+assert.match(brokerGrantRollback, /status" == '503'/u);
+assert.ok(
+  brokerGrantRollback.indexOf('[[ "$status" == \'503\' ]]') <
+    brokerGrantRollback.indexOf('production-routine-broker-idle-probe-v2-revoke-new-grant.sql'),
+  'a failed host rollback or live v2 route must retain the grant and keep v1 deposits available',
+);
+assert.match(workflow, /fetch-depth: 0/u);
+assert.match(workflow, /git merge-base --is-ancestor "\$PREDECESSOR_SHA" "\$GITHUB_SHA"/u);
+assert.match(workflow, /549264ec6d3722e3bba75eebe6e16c24696b1e46/u);
+assert.match(workflow, /compatible predecessor must keep broker v2 dormant before grant/u);
+assert.ok(
+  workflow.indexOf('Require a healthy compatible v1 bridge before broker v2 grant') <
+    workflow.indexOf('Grant the exact prepared broker idle probe only for explicit opt-in'),
+);
+assert.ok(
+  workflow.indexOf('Grant the exact prepared broker idle probe only for explicit opt-in') <
+    workflow.indexOf('Atomically activate production and switch the public edge'),
+);
+assert.ok(
+  workflow.indexOf('Verify the requested signed broker idle route and grant') <
+    workflow.indexOf('Attest and finalize the production cutover'),
 );
 assert.match(
   workflow,
@@ -3636,6 +3689,71 @@ assert.match(companionLogin, /rolconnlimit = 1/u);
 assert.match(companionLogin, /not role\.rolbypassrls/u);
 assert.match(companionLogin, /not membership\.set_option/u);
 assert.match(companionLogin, /role\.rolvaliduntil = 'infinity'::timestamptz/u);
+
+const [routineOverlay, grantStateSql, idleGrantSql, idleRevokeSql] = await Promise.all([
+  read('infra/compose.production.routine-deposits.yaml'),
+  read('infra/sql/production-routine-broker-idle-probe-v2-grant-state.sql'),
+  read('infra/sql/production-routine-broker-idle-probe-v2-grant.sql'),
+  read('infra/sql/production-routine-broker-idle-probe-v2-revoke-new-grant.sql'),
+]);
+assert.doesNotMatch(routineOverlay, /INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED/u);
+for (const sql of [grantStateSql, idleGrantSql, idleRevokeSql]) {
+  assert.match(sql, /086e8bf310cf6272414ba96a64f81de5645ae21882f961f631ed90022ff7399c/u);
+  assert.match(sql, /routine\.prorettype = 'pg_catalog\.text'/u);
+  assert.doesNotMatch(
+    sql,
+    /(?:update|insert|delete)\s+app\.(?:feature_switches|deposit_jobs|deposit_payments)/iu,
+  );
+}
+assert.match(grantStateSql, /'ungranted'/u);
+assert.match(grantStateSql, /'granted'/u);
+assert.match(idleGrantSql, /grant execute on function app\.probe_routine_telebirr_broker_idle_v2/u);
+assert.match(
+  idleRevokeSql,
+  /revoke execute on function app\.probe_routine_telebirr_broker_idle_v2/u,
+);
+
+const overlayBuilder = fileURLToPath(
+  new URL('operations/build-routine-idle-probe-overlay.mjs', import.meta.url),
+);
+const temporaryOverlayDir = await mkdtemp(join(tmpdir(), 'fetanagent-broker-idle-overlay-'));
+try {
+  const sourcePath = join(repositoryRoot, 'infra/compose.production.routine-deposits.yaml');
+  const disabledPath = join(temporaryOverlayDir, 'disabled.yaml');
+  const enabledPath = join(temporaryOverlayDir, 'enabled.yaml');
+  const runBuilder = (state, source, target) =>
+    spawnSync(process.execPath, [overlayBuilder, state, source, target], {
+      encoding: 'utf8',
+    });
+  assert.equal(runBuilder('disabled', sourcePath, disabledPath).status, 0);
+  assert.equal(await readFile(disabledPath, 'utf8'), routineOverlay);
+  assert.equal(runBuilder('enabled', sourcePath, enabledPath).status, 0);
+  const enabledOverlay = await readFile(enabledPath, 'utf8');
+  assert.equal(
+    enabledOverlay,
+    routineOverlay.replace(
+      "      INTERNAL_COMPANION_ROUTINE_DEPOSITS_ENABLED: 'true'\n",
+      "      INTERNAL_COMPANION_ROUTINE_DEPOSITS_ENABLED: 'true'\n" +
+        "      INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED: 'true'\n",
+    ),
+  );
+  assert.notEqual(runBuilder('enabled', sourcePath, enabledPath).status, 0);
+  assert.notEqual(
+    runBuilder('unexpected', sourcePath, join(temporaryOverlayDir, 'invalid.yaml')).status,
+    0,
+  );
+  const driftPath = join(temporaryOverlayDir, 'drift.yaml');
+  await writeFile(
+    driftPath,
+    routineOverlay.replace('ROUTINE_DEPOSITS_ENABLED', 'ROUTINE_DEPOSITS_OFF'),
+  );
+  assert.notEqual(
+    runBuilder('enabled', driftPath, join(temporaryOverlayDir, 'drift-output.yaml')).status,
+    0,
+  );
+} finally {
+  await rm(temporaryOverlayDir, { recursive: true });
+}
 
 await import('./verify-production-rollback.mjs');
 await import('./verify-production-deploy-helper-v2-rollback.mjs');

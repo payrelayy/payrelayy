@@ -228,6 +228,48 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
             (value) => value === true,
           ),
         ).toBe(true);
+        const readRolloutSql = async (name: string): Promise<string> => {
+          const source = await readFile(
+            join(getMigrationsDirectory(), '..', '..', 'infra', 'sql', name),
+            'utf8',
+          );
+          const unwrapped = source.replace(/^begin;\s*$/mu, '').replace(/^commit;\s*$/mu, '');
+          expect(unwrapped).not.toBe(source);
+          return unwrapped;
+        };
+        const stateSql = await readRolloutSql(
+          'production-routine-broker-idle-probe-v2-grant-state.sql',
+        );
+        const productionGrantSql = await readRolloutSql(
+          'production-routine-broker-idle-probe-v2-grant.sql',
+        );
+        const productionRevokeSql = await readRolloutSql(
+          'production-routine-broker-idle-probe-v2-revoke-new-grant.sql',
+        );
+        const rolloutState = async (): Promise<string> => {
+          const results = await client.query<{ grant_state: string }>(stateSql);
+          const batches = Array.isArray(results) ? results : [results];
+          const selected = batches.find((batch) => batch.command === 'SELECT');
+          return selected?.rows[0]?.grant_state ?? 'missing';
+        };
+        expect(await rolloutState()).toBe('ungranted');
+        await client.query('savepoint unrelated_broker_acl');
+        await client.query(`grant execute on function ${signature} to public`);
+        await expect(rolloutState()).rejects.toThrow(
+          'The reviewed broker idle probe catalog or ACL has drifted.',
+        );
+        await client.query('rollback to savepoint unrelated_broker_acl');
+        await client.query('release savepoint unrelated_broker_acl');
+        await client.query(productionGrantSql);
+        expect(await rolloutState()).toBe('granted');
+        await client.query('savepoint duplicate_production_grant');
+        await expect(client.query(productionGrantSql)).rejects.toThrow(
+          'The reviewed bounded broker probe grant is unavailable.',
+        );
+        await client.query('rollback to savepoint duplicate_production_grant');
+        await client.query('release savepoint duplicate_production_grant');
+        await client.query(productionRevokeSql);
+        expect(await rolloutState()).toBe('ungranted');
         const grantSource = await readFile(
           join(
             getMigrationsDirectory(),

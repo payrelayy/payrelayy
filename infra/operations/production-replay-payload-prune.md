@@ -275,7 +275,9 @@ successful 10-batch pilots on December 30 each removed 2,500 eligible rows
 in about 70 seconds end to end; cluster WAL growth observed around the runs
 was about 16–17 MiB each, including unrelated writes. They do not establish
 steady-state latency, autovacuum capacity, seven-day retention, or physical
-page reuse. At the following read-only check, the broker and Player source
+page reuse. A later 50-batch broker pilot stopped at the 32 MiB cluster-wide
+WAL limit before completing all batches; do not schedule 50-batch runs.
+At the following read-only check, the broker and Player source
 tables still occupied about 6.48 and 3.28 GB. Their estimated dead rows were
 about 5,500 and 5,100, and their last autovacuums were on December 29. Review
 autovacuum behavior separately before sustained deletion; do not tune it from
@@ -296,13 +298,13 @@ shrinking free space, or degraded deposit or credit latency. Compare the
 protected before/after snapshots and inspect every downstream prune outcome;
 the dispatch job's success alone proves nothing about deletion.
 
-At the guarded maximum of 50 batches in both hourly slots, the theoretical
-maximum is 600,000 selected rows/day, or 300,000 per source. This is a
+At the dormant scheduler maximum of 25 batches in both hourly slots, the theoretical
+maximum is 300,000 selected rows/day, or 150,000 per source. This is a
 **temporary catch-up ceiling**, not a recommended continuous schedule. It
 would consume substantial GitHub-hosted runner time and WAL even if the
 read-only idle probes reduce new replay writes. Linear extrapolation from the
-70-second/10-batch pilots alone suggests about 280 runner minutes/day for
-the batch work at 50 batches twice/hour, before setup, both GitHub history
+70-second/10-batch pilots alone suggests about 140 runner minutes/day for
+the batch work at 25 batches twice/hour, before setup, both GitHub history
 scans, retries, or interruptions; this is a planning estimate, not a measured
 production duration or bill. Compare multiple
 days of source arrivals and durable deletions, filesystem headroom, dead tuples and vacuum,

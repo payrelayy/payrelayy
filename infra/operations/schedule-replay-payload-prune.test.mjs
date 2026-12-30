@@ -155,7 +155,7 @@ test('enabled policy refuses a different repository, event, ref, sha, cron or ba
   for (const variant of variants) {
     assert.throws(() => planScheduledPrune({ policy: POLICY, ...CONTEXT, ...variant }));
   }
-  for (const maximumBatches of [0, 51, 1.5, '1']) {
+  for (const maximumBatches of [0, 26, 50, 1.5, '1']) {
     assert.throws(() =>
       planScheduledPrune({
         policy: {
@@ -167,6 +167,17 @@ test('enabled policy refuses a different repository, event, ref, sha, cron or ba
       }),
     );
   }
+  assert.equal(
+    planScheduledPrune({
+      policy: {
+        enabled: true,
+        maximum_batches: { broker: 25, player_validation: 25 },
+      },
+      ...CONTEXT,
+      cron: '7 * * * *',
+    }).inputs.maximum_batches,
+    '25',
+  );
 });
 
 test('active or approval-waiting manual prune prevents a second dispatch', async () => {
@@ -242,6 +253,19 @@ test('a modified dispatch target or rejected POST cannot be treated as success',
         throw new Error('must not call GitHub');
       },
     }),
+  );
+  await assert.rejects(
+    dispatchScheduledPrune({
+      plan: {
+        ...planFor(),
+        inputs: { ...planFor().inputs, maximum_batches: '50' },
+      },
+      token: 'test-token',
+      fetchImpl: async () => {
+        throw new Error('must not call GitHub');
+      },
+    }),
+    /invalid dispatch plan/u,
   );
   let posts = 0;
   await assert.rejects(
@@ -548,6 +572,21 @@ test('a fast failure in the current bucket or an expired in-run scan denies dele
   await assert.rejects(
     verifyInRun(healthyRuns(), { clockImpl: () => NOW + 6 * 60_000 }),
     /scan crossed its time window/u,
+  );
+  await assert.rejects(
+    verifyInRun(
+      [
+        completedRun({
+          id: 101,
+          source: 'broker',
+          createdAt: '2026-12-30T10:01:00Z',
+          updatedAt: '2026-12-30T10:02:00Z',
+        }),
+        healthyRuns()[1],
+      ],
+      { clockImpl: () => NOW + 3 * 60_000 },
+    ),
+    /created too long ago/u,
   );
 });
 

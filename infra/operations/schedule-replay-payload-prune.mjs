@@ -9,6 +9,7 @@ const ACTIVE_STATUSES = Object.freeze(['queued', 'in_progress', 'requested', 'wa
 const API_ROOT = `https://api.github.com/repos/${REPOSITORY}/actions/workflows/${WORKFLOW}`;
 const RECENT_SOURCE_SUCCESS_MS = 2 * 60 * 60 * 1000;
 const MAX_HISTORY_SCAN_MS = 5 * 60 * 1000;
+const MAX_SCHEDULED_BATCHES = 25;
 const RECENT_RUN_LOOKBACK_DAYS = 68;
 const UTC_BUCKET_DAYS = 4;
 const RUNS_PER_UTC_BUCKET_LIMIT = 800;
@@ -63,7 +64,7 @@ export function planScheduledPrune({
       !Array.isArray(policy.maximum_batches) &&
       Object.keys(policy.maximum_batches).sort().join(',') === 'broker,player_validation' &&
       Object.values(policy.maximum_batches).every(
-        (value) => Number.isSafeInteger(value) && value >= 1 && value <= 50,
+        (value) => Number.isSafeInteger(value) && value >= 1 && value <= MAX_SCHEDULED_BATCHES,
       ),
     'invalid batch limits',
   );
@@ -337,7 +338,7 @@ export async function verifySerializedPruneHistory({
       currentRun.attempt === 1 &&
       /^[0-9a-f]{40}$/u.test(currentRun.sha) &&
       ['broker', 'player_validation'].includes(currentRun.source) &&
-      /^(?:[1-9]|[1-4][0-9]|50)$/u.test(currentRun.maximumBatches),
+      /^(?:[1-9]|1[0-9]|2[0-5])$/u.test(currentRun.maximumBatches),
     'invalid serialized prune identity',
   );
   const startedMs = nowMs ?? clockImpl();
@@ -359,6 +360,10 @@ export async function verifySerializedPruneHistory({
       recentUtcBuckets(finishedMs).at(-1).end === recentUtcBuckets(startedMs).at(-1).end,
     'GitHub run history scan crossed its time window',
   );
+  requireHealthyRecentPrunes(history.completed, {
+    nowMs: finishedMs,
+    expectedSha: currentRun.sha,
+  });
 }
 
 async function hasActiveMainPrune(token, fetchImpl) {
@@ -408,7 +413,7 @@ export async function dispatchScheduledPrune({
       inputs.mode === 'prune' &&
       inputs.history_gate === 'serialized' &&
       ['broker', 'player_validation'].includes(inputs.source) &&
-      /^(?:[1-9]|[1-4][0-9]|50)$/u.test(inputs.maximum_batches) &&
+      /^(?:[1-9]|1[0-9]|2[0-5])$/u.test(inputs.maximum_batches) &&
       typeof token === 'string' &&
       token.length > 0,
     'invalid dispatch plan or credential',
@@ -432,6 +437,10 @@ export async function dispatchScheduledPrune({
       recentUtcBuckets(scanFinishedMs).at(-1).end === recentUtcBuckets(scanStartedMs).at(-1).end,
     'GitHub run history scan crossed its time window',
   );
+  requireHealthyRecentPrunes(history.completed, {
+    nowMs: scanFinishedMs,
+    expectedSha: inputs.confirm_main_commit_sha,
+  });
   const response = await request(`${API_ROOT}/dispatches`, token, fetchImpl, {
     method: 'POST',
     body: plan,

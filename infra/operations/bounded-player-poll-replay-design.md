@@ -88,9 +88,24 @@ pending request age during the canary.
    preflight. Grant EXECUTE on only the exact v2 function after old bridge
    instances are drained, and verify all catalog checks with the actual
    runtime role. A grant alone must not enable traffic.
-3. Enable the default-off Companion flag on one device only. Compare idle
+3. Identify the installed package's `RELEASE_SHA`, its protected PowerShell
+   launcher command, and the current routine Player Find setting without
+   reading Companion secrets. The live automatic-deposit launcher must already
+   use `-EnablePlayerIdFind`; the new `-EnablePlayerIdleProbeV2` switch is
+   valid only alongside it and forwards the default-off child flag. Verify
+   the installed release has the new switch before considering any restart.
+   Read-only process inspection on 2026-12-30 found one active automatic
+   launcher with `EnablePlayerIdFind`; it did not establish a safe restart
+   window or install this draft package.
+   Do not touch the live routine process or financial switches during this
+   review draft. When the release gates pass, enable the flag on one device
+   only. Compare idle
    latency, SQL reads, v1 fallback traffic, Player result completion, and
-   database key growth. Exercise idle, pending work, response loss, and
+   database key growth. Record `pg_stat` Player replay insert counters before
+   and after the canary, alongside broker replay inserts. A 2026-12-30
+   production sample over 4m04s saw about 191 Player and 195 broker inserts
+   (roughly 67,600 and 69,000 per day at that rate); this is a baseline
+   estimate, not a capacity guarantee. Exercise idle, pending work, response loss, and
    service rollback with a real paired device. Keep financial switches
    unchanged. After a stable observation window, opt in other Companions.
 4. Roll back by disabling the Companion flag first; all requests return to

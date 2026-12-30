@@ -218,19 +218,21 @@ successful preflight cannot clear a failed prune. After investigating a
 failure, an operator must complete a new guarded manual prune for each source
 to re-establish the two-source healthy window. An API error, malformed or
 incomplete history, or stale source run also stops dispatch. The dispatcher
-searches 37 separate UTC creation days, including today and 36 previous days.
-This covers GitHub's [35-day workflow-run maximum](https://docs.github.com/en/actions/reference/limits)
-with a calendar-day margin; GitHub permits [re-runs only within 30 days](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
+searches 68 UTC creation days in 17 disjoint four-day buckets. GitHub permits
+[re-runs for 30 days](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+and caps a workflow run at [35 days including approval time](https://docs.github.com/en/actions/reference/limits).
+Its docs do not establish whether re-running resets that 35-day clock, so
+the window covers 30 plus 35 days with a calendar-day margin.
 A run created weeks before the source seeds but completed later is therefore
 included in the failure check. A successful old re-run cannot seed dispatch.
-Each daily search is paginated and checked for complete counts, unique IDs,
+Each bucket search is paginated and checked for complete counts, unique IDs,
 matching creation dates, and expected workflow identity. GitHub caps filtered
 searches at [1,000 results](https://docs.github.com/en/rest/actions/workflow-runs);
-this code stops at 201 runs on one UTC day to leave room for its API budget.
-The current UTC day's first page is read again after the full scan to catch a
-new run that started and completed during it. A scan lasting over five minutes
-or crossing UTC midnight stops. At six proposed dispatches/hour,
-at most 75 daily page reads plus 10 active-run reads per dispatch make 510
+this code stops at 801 runs in one four-day bucket to leave room for its API budget.
+The current bucket's first page is read again after the final active-run check
+to catch a new run that started and completed during the scan. A scan lasting
+over five minutes or crossing UTC midnight stops. At six proposed dispatches/hour,
+at most 137 bucket page reads plus 10 active-run reads per dispatch make 882
 reads/hour, before other repository usage, below
 the usual [1,000/hour `GITHUB_TOKEN` limit](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
 Rate limits, a burst above 200 daily runs, and a read-to-dispatch race still
@@ -268,8 +270,8 @@ about 5,500 and 5,100, and their last autovacuums were on December 29. Review
 autovacuum behavior separately before sustained deletion; do not tune it from
 these small pilots alone.
 
-For a future supervised first hour, confirm each recent UTC day is below the
-200-run cap and the GitHub API budget is healthy, then recheck backup/restore readiness, exact
+For a future supervised first hour, confirm each four-day UTC bucket is below
+the 800-run cap and the GitHub API budget is healthy, then recheck backup/restore readiness, exact
 filesystem free space, database size, replica lag, WAL, locks, and broader
 deposit and credit latency. Seed the circuit breaker with a fresh, guarded
 successful one-batch manual prune for **each** source using the typed workflow.

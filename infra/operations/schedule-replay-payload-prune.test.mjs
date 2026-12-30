@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
   dispatchScheduledPrune,
+  MAX_SCHEDULED_HISTORY_READS_PER_HOUR,
   planScheduledPrune,
-  recentUtcDays,
+  recentUtcBuckets,
   requireHealthyRecentPrunes,
   SCHEDULE_SOURCES,
 } from './schedule-replay-payload-prune.mjs';
@@ -65,8 +66,10 @@ function mockRunHistory(runs = healthyRuns()) {
     const created = search.get('created');
     if (created) {
       const [dayStart, dayEnd] = created.split('..');
-      assert.equal(dayStart, dayEnd);
-      const matches = runs.filter((run) => run.created_at.startsWith(dayStart));
+      assert.ok(dayStart <= dayEnd);
+      const matches = runs.filter(
+        (run) => run.created_at.slice(0, 10) >= dayStart && run.created_at.slice(0, 10) <= dayEnd,
+      );
       const start = (Number(search.get('page')) - 1) * 100;
       return {
         status: 200,
@@ -165,7 +168,7 @@ test('clean active-run checks dispatch one exact manual prune request', async ()
     },
   });
   assert.equal(result, 'dispatched');
-  assert.equal(requests.filter((request) => request.options.method === 'GET').length, 48);
+  assert.equal(requests.filter((request) => request.options.method === 'GET').length, 28);
   const posts = requests.filter((request) => request.options.method === 'POST');
   assert.equal(posts.length, 1);
   assert.ok(posts[0].url.endsWith('/production-replay-payload-prune.yml/dispatches'));
@@ -344,25 +347,31 @@ test('a weeks-old successful re-run cannot seed a new schedule', () => {
   );
 });
 
-test('UTC-day lookback covers the longest GitHub run plus a day of margin', () => {
-  const days = recentUtcDays(NOW);
-  assert.equal(days.length, 37);
-  assert.equal(days[0], '2026-11-24');
-  assert.equal(days.at(-1), '2026-12-30');
-  assert.equal(new Set(days).size, days.length);
-  const yearBoundary = recentUtcDays(Date.parse('2027-01-01T00:00:00Z'));
-  assert.equal(yearBoundary.at(-1), '2027-01-01');
-  assert.equal(yearBoundary.at(-2), '2026-12-31');
+test('68 UTC days form disjoint four-day buckets and stay under the token budget', () => {
+  const buckets = recentUtcBuckets(NOW);
+  assert.equal(buckets.length, 17);
+  assert.deepEqual(buckets[0], { start: '2026-10-24', end: '2026-10-27' });
+  assert.deepEqual(buckets.at(-1), { start: '2026-12-27', end: '2026-12-30' });
+  for (let index = 1; index < buckets.length; index += 1) {
+    assert.equal(
+      Date.parse(`${buckets[index - 1].end}T00:00:00Z`) + 86_400_000,
+      Date.parse(`${buckets[index].start}T00:00:00Z`),
+    );
+  }
+  const yearBoundary = recentUtcBuckets(Date.parse('2027-01-01T00:00:00Z'));
+  assert.deepEqual(yearBoundary.at(-1), { start: '2026-12-29', end: '2027-01-01' });
+  assert.equal(MAX_SCHEDULED_HISTORY_READS_PER_HOUR, 882);
+  assert.ok(MAX_SCHEDULED_HISTORY_READS_PER_HOUR < 1000);
 });
 
-test('a failure created weeks earlier but completed after the seeds opens the circuit', async () => {
+test('a day-60 failure completed after the seeds opens the circuit', async () => {
   const runs = [
     ...healthyRuns(),
     completedRun({
       id: 103,
       source: 'broker',
       conclusion: 'failure',
-      createdAt: '2026-12-02T10:00:00Z',
+      createdAt: '2026-10-31T10:00:00Z',
       updatedAt: '2026-12-30T11:59:00Z',
     }),
   ];
@@ -377,7 +386,31 @@ test('a failure created weeks earlier but completed after the seeds opens the ci
   );
 });
 
-test('a full second daily page is read before dispatch', async () => {
+test('a late failure at the first lookback bucket boundary is included', async () => {
+  for (const createdAt of ['2026-10-24T00:00:00Z', '2026-10-27T23:59:59Z']) {
+    const runs = [
+      ...healthyRuns(),
+      completedRun({
+        id: 103,
+        source: 'broker',
+        conclusion: 'failure',
+        createdAt,
+        updatedAt: '2026-12-30T11:59:00Z',
+      }),
+    ];
+    await assert.rejects(
+      dispatchScheduledPrune({
+        plan: planFor(),
+        token: 'test-token',
+        nowMs: NOW,
+        fetchImpl: mockRunHistory(runs),
+      }),
+      /latest broker prune did not succeed/u,
+    );
+  }
+});
+
+test('a full second bucket page is read before dispatch', async () => {
   const preflights = Array.from({ length: 99 }, (_, index) =>
     completedRun({ id: 200 + index, source: 'broker', mode: 'preflight_only' }),
   );
@@ -395,10 +428,10 @@ test('a full second daily page is read before dispatch', async () => {
   assert.equal(requests.filter((url) => url.includes('page=2')).length, 1);
 });
 
-test('daily search cap, changed page count, and final active check fail closed', async () => {
+test('bucket search cap, changed page count, and final active check fail closed', async () => {
   const crowded = [
     ...healthyRuns(),
-    ...Array.from({ length: 199 }, (_, index) =>
+    ...Array.from({ length: 799 }, (_, index) =>
       completedRun({ id: 300 + index, source: 'broker', mode: 'preflight_only' }),
     ),
   ];
@@ -457,7 +490,7 @@ test('daily search cap, changed page count, and final active check fail closed',
   assert.equal(posted, false);
 });
 
-test('duplicate page IDs and a row outside its UTC creation day stop dispatch', async () => {
+test('duplicate page IDs and a row outside its UTC bucket stop dispatch', async () => {
   const preflights = Array.from({ length: 99 }, (_, index) =>
     completedRun({ id: 400 + index, source: 'broker', mode: 'preflight_only' }),
   );
@@ -466,7 +499,7 @@ test('duplicate page IDs and a row outside its UTC creation day stop dispatch', 
     (response) => ({ ...response, workflow_runs: [runs[0]] }),
     (response) => ({
       ...response,
-      workflow_runs: [{ ...response.workflow_runs[0], created_at: '2026-12-29T23:59:59Z' }],
+      workflow_runs: [{ ...response.workflow_runs[0], created_at: '2026-12-26T23:59:59Z' }],
     }),
   ]) {
     let posted = false;
@@ -488,8 +521,8 @@ test('duplicate page IDs and a row outside its UTC creation day stop dispatch', 
   }
 });
 
-test('a fast run created after the first current-day read stops dispatch', async () => {
-  let currentDayReads = 0;
+test('a fast run created after the first current-bucket read stops dispatch', async () => {
+  let currentBucketReads = 0;
   let posted = false;
   await assert.rejects(
     dispatchScheduledPrune({
@@ -499,7 +532,7 @@ test('a fast run created after the first current-day read stops dispatch', async
       fetchImpl: async (url, options) => {
         if (options.method === 'POST') posted = true;
         const search = new URL(url).searchParams;
-        if (search.get('created') === '2026-12-30..2026-12-30' && ++currentDayReads === 2) {
+        if (search.get('created') === '2026-12-27..2026-12-30' && ++currentBucketReads === 2) {
           return mockRunHistory([
             ...healthyRuns(),
             completedRun({

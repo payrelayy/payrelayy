@@ -9,9 +9,16 @@ const ACTIVE_STATUSES = Object.freeze(['queued', 'in_progress', 'requested', 'wa
 const API_ROOT = `https://api.github.com/repos/${REPOSITORY}/actions/workflows/${WORKFLOW}`;
 const RECENT_SOURCE_SUCCESS_MS = 2 * 60 * 60 * 1000;
 const MAX_HISTORY_SCAN_MS = 5 * 60 * 1000;
-const RECENT_RUN_LOOKBACK_DAYS = 36;
-const RUNS_PER_UTC_DAY_LIMIT = 200;
+const RECENT_RUN_LOOKBACK_DAYS = 68;
+const UTC_BUCKET_DAYS = 4;
+const RUNS_PER_UTC_BUCKET_LIMIT = 800;
 const RUNS_PER_PAGE = 100;
+export const MAX_SCHEDULED_HISTORY_READS_PER_HOUR =
+  6 *
+  ((RECENT_RUN_LOOKBACK_DAYS / UTC_BUCKET_DAYS) *
+    Math.ceil(RUNS_PER_UTC_BUCKET_LIMIT / RUNS_PER_PAGE) +
+    1 +
+    2 * ACTIVE_STATUSES.length);
 const TYPED_RUN_NAME =
   /^Replay (prune|preflight_only) (broker|player_validation) \(([1-9]|[1-4][0-9]|50) batches\)$/u;
 
@@ -62,6 +69,10 @@ export function planScheduledPrune({
   // Two independent opt-ins are required. The repository variable alone cannot
   // activate a code-reviewed policy that remains disabled in main.
   if (!policy.enabled || enabledVariable !== 'true') return null;
+  requireCondition(
+    RECENT_RUN_LOOKBACK_DAYS % UTC_BUCKET_DAYS === 0 && MAX_SCHEDULED_HISTORY_READS_PER_HOUR < 1000,
+    'GitHub run history scan exceeds its token budget',
+  );
   requireCondition(
     eventName === 'schedule' &&
       repository === REPOSITORY &&
@@ -115,7 +126,8 @@ function compareCompletion(a, b) {
 // establish that a prune (as opposed to a read-only preflight) succeeded.
 export function requireHealthyRecentPrunes(runs, { nowMs = Date.now(), expectedSha } = {}) {
   requireCondition(
-    Array.isArray(runs) && runs.length <= (RECENT_RUN_LOOKBACK_DAYS + 1) * RUNS_PER_UTC_DAY_LIMIT,
+    Array.isArray(runs) &&
+      runs.length <= (RECENT_RUN_LOOKBACK_DAYS / UTC_BUCKET_DAYS) * RUNS_PER_UTC_BUCKET_LIMIT,
     'invalid completed-run history',
   );
   requireCondition(Number.isFinite(nowMs), 'invalid completed-run clock');
@@ -183,20 +195,25 @@ export function requireHealthyRecentPrunes(runs, { nowMs = Date.now(), expectedS
   );
 }
 
-export function recentUtcDays(nowMs = Date.now()) {
+export function recentUtcBuckets(nowMs = Date.now()) {
   requireCondition(Number.isFinite(nowMs), 'invalid completed-run clock');
   const today = new Date(nowMs);
-  const start = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-  return Array.from({ length: RECENT_RUN_LOOKBACK_DAYS + 1 }, (_, offset) =>
-    new Date(start - (RECENT_RUN_LOOKBACK_DAYS - offset) * 86_400_000).toISOString().slice(0, 10),
-  );
+  const todayStart = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  const oldestStart = todayStart - (RECENT_RUN_LOOKBACK_DAYS - 1) * 86_400_000;
+  return Array.from({ length: RECENT_RUN_LOOKBACK_DAYS / UTC_BUCKET_DAYS }, (_, index) => {
+    const bucketStart = oldestStart + index * UTC_BUCKET_DAYS * 86_400_000;
+    return {
+      start: new Date(bucketStart).toISOString().slice(0, 10),
+      end: new Date(bucketStart + (UTC_BUCKET_DAYS - 1) * 86_400_000).toISOString().slice(0, 10),
+    };
+  });
 }
 
-async function readRunPage(token, fetchImpl, day, page) {
-  // GitHub search is capped at 1,000 results. One UTC day keeps the search
-  // bounded without a lifetime run-count ceiling; 200/day also limits API use.
+async function readRunPage(token, fetchImpl, bucket, page) {
+  // GitHub search is capped at 1,000 results. Four-day UTC buckets keep each
+  // search bounded without a lifetime ceiling and within the token budget.
   const query = new URLSearchParams({
-    created: `${day}..${day}`,
+    created: `${bucket.start}..${bucket.end}`,
     per_page: String(RUNS_PER_PAGE),
     page: String(page),
   });
@@ -211,7 +228,7 @@ async function readRunPage(token, fetchImpl, day, page) {
   requireCondition(
     Number.isSafeInteger(data?.total_count) &&
       data.total_count >= 0 &&
-      data.total_count <= RUNS_PER_UTC_DAY_LIMIT &&
+      data.total_count <= RUNS_PER_UTC_BUCKET_LIMIT &&
       Array.isArray(data.workflow_runs) &&
       data.workflow_runs.length ===
         Math.max(0, Math.min(RUNS_PER_PAGE, data.total_count - (page - 1) * RUNS_PER_PAGE)),
@@ -223,27 +240,31 @@ async function readRunPage(token, fetchImpl, day, page) {
 async function readCompletedRuns(token, fetchImpl, nowMs) {
   const completed = [];
   const seen = new Set();
-  const days = recentUtcDays(nowMs);
-  let currentDayFirstPage;
-  for (const day of days) {
-    const first = await readRunPage(token, fetchImpl, day, 1);
-    if (day === days.at(-1)) currentDayFirstPage = first;
+  const buckets = recentUtcBuckets(nowMs);
+  let currentBucketFirstPage;
+  for (const bucket of buckets) {
+    const first = await readRunPage(token, fetchImpl, bucket, 1);
+    if (bucket === buckets.at(-1)) currentBucketFirstPage = first;
     const pages = Math.max(1, Math.ceil(first.total_count / RUNS_PER_PAGE));
-    const dayRuns = [...first.workflow_runs];
+    const bucketRuns = [...first.workflow_runs];
     for (let page = 2; page <= pages; page += 1) {
-      const next = await readRunPage(token, fetchImpl, day, page);
+      const next = await readRunPage(token, fetchImpl, bucket, page);
       requireCondition(next.total_count === first.total_count, 'GitHub run history changed');
-      dayRuns.push(...next.workflow_runs);
+      bucketRuns.push(...next.workflow_runs);
     }
-    requireCondition(dayRuns.length === first.total_count, 'GitHub run history incomplete');
-    for (const run of dayRuns) {
+    requireCondition(bucketRuns.length === first.total_count, 'GitHub run history incomplete');
+    for (const run of bucketRuns) {
       const created = Date.parse(run?.created_at);
+      const createdDay = Number.isFinite(created)
+        ? new Date(created).toISOString().slice(0, 10)
+        : '';
       requireCondition(
         Number.isSafeInteger(run?.id) &&
           run.id > 0 &&
           !seen.has(run.id) &&
           Number.isFinite(created) &&
-          new Date(created).toISOString().slice(0, 10) === day &&
+          createdDay >= bucket.start &&
+          createdDay <= bucket.end &&
           run.repository?.full_name === REPOSITORY &&
           run.path === `.github/workflows/${WORKFLOW}` &&
           run.event === 'workflow_dispatch',
@@ -255,9 +276,13 @@ async function readCompletedRuns(token, fetchImpl, nowMs) {
       completed.push(run);
     }
   }
+  return { completed, currentBucket: buckets.at(-1), currentBucketFirstPage };
+}
+
+async function requireCurrentBucketUnchanged(token, fetchImpl, history) {
   // A new, fast-completing run created during the scan must not be hidden by
-  // the first snapshot of today's page. The final active check follows this.
-  const currentDayAgain = await readRunPage(token, fetchImpl, days.at(-1), 1);
+  // the first snapshot of the current bucket. This follows the final active check.
+  const currentBucketAgain = await readRunPage(token, fetchImpl, history.currentBucket, 1);
   const pageIdentity = (page) =>
     JSON.stringify(
       page.workflow_runs.map((run) => [
@@ -270,11 +295,10 @@ async function readCompletedRuns(token, fetchImpl, nowMs) {
       ]),
     );
   requireCondition(
-    currentDayAgain.total_count === currentDayFirstPage.total_count &&
-      pageIdentity(currentDayAgain) === pageIdentity(currentDayFirstPage),
+    currentBucketAgain.total_count === history.currentBucketFirstPage.total_count &&
+      pageIdentity(currentBucketAgain) === pageIdentity(history.currentBucketFirstPage),
     'GitHub run history changed',
   );
-  return completed;
 }
 
 async function hasActiveMainPrune(token, fetchImpl) {
@@ -331,19 +355,21 @@ export async function dispatchScheduledPrune({
   // An active manual prune may be waiting for production approval or the
   // release concurrency group. Do not create another pending request.
   if (await hasActiveMainPrune(token, fetchImpl)) return 'active-prune-exists';
-  requireHealthyRecentPrunes(await readCompletedRuns(token, fetchImpl, scanStartedMs), {
+  const history = await readCompletedRuns(token, fetchImpl, scanStartedMs);
+  requireHealthyRecentPrunes(history.completed, {
     nowMs: scanStartedMs,
     expectedSha: inputs.confirm_main_commit_sha,
   });
+  if (await hasActiveMainPrune(token, fetchImpl)) return 'active-prune-exists';
+  await requireCurrentBucketUnchanged(token, fetchImpl, history);
   const scanFinishedMs = clockImpl();
   requireCondition(
     Number.isFinite(scanFinishedMs) &&
       scanFinishedMs >= scanStartedMs &&
       scanFinishedMs - scanStartedMs <= MAX_HISTORY_SCAN_MS &&
-      recentUtcDays(scanFinishedMs).at(-1) === recentUtcDays(scanStartedMs).at(-1),
+      recentUtcBuckets(scanFinishedMs).at(-1).end === recentUtcBuckets(scanStartedMs).at(-1).end,
     'GitHub run history scan crossed its time window',
   );
-  if (await hasActiveMainPrune(token, fetchImpl)) return 'active-prune-exists';
   const response = await request(`${API_ROOT}/dispatches`, token, fetchImpl, {
     method: 'POST',
     body: plan,

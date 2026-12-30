@@ -15,13 +15,17 @@ const exactCompanionReleaseLinks = [
   companionReleasesUrl,
 ];
 
-// The production CI gate must bind GitHub's externally assigned repository
-// identity literally, and its tests must verify that exact API target. Allow
+// The production CI gate and prepared replay dispatcher must bind GitHub's
+// externally assigned repository identity literally, and tests must verify it. Allow
 // only these complete code lines in the listed files, not any whole
 // file, arbitrary repository mentions, product copy, or legacy-named paths.
 const exactRepositoryIdentityLines = new Map([
   [
     'infra/operations/require-production-ci.mjs',
+    new Set([`const REPOSITORY = '${repositorySlug}/${repositorySlug}';`]),
+  ],
+  [
+    'infra/operations/schedule-replay-payload-prune.mjs',
     new Set([`const REPOSITORY = '${repositorySlug}/${repositorySlug}';`]),
   ],
   [
@@ -34,6 +38,10 @@ const exactRepositoryIdentityLines = new Map([
       `  repository: '${repositorySlug}/${repositorySlug}',`,
       String.raw`    assert.match(url.pathname, /^\/repos\/${repositorySlug}\/${repositorySlug}\/actions\//u);`,
     ]),
+  ],
+  [
+    'infra/operations/schedule-replay-payload-prune.test.mjs',
+    new Set([`  repository: '${repositorySlug}/${repositorySlug}',`]),
   ],
 ]);
 

@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "maximum_batches": {
+    "broker": 1,
+    "player_validation": 1
+  }
+}

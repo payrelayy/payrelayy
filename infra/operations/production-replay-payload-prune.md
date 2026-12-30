@@ -179,6 +179,72 @@ CONCURRENTLY`, outside the migration runner, and monitors the 11 GiB pilot
    trend; do not schedule automation or promise seven-day deletion until
    throughput and physical reclaim are proved.
 
+## Prepared dispatch logic (no schedule)
+
+`schedule-replay-payload-prune.mjs` prepares a fail-closed GitHub dispatch
+for a future recurring workflow. There is **no scheduled workflow file or cron
+trigger in this proposal**; merging this preparation would create zero
+scheduled runs and no production prune. Its checked-in policy has
+`enabled: false`, and the module additionally requires the exact repository
+variable `REPLAY_RETENTION_SCHEDULE_ENABLED=true` before it can plan a
+dispatch. Do not turn either on as part of the pilot. The existing manual
+workflow and its production environment, exact-main CI gate, one-source limit,
+disk/WAL/lock checks, and atomic database functions remain the only execution
+path. The module contains the fixed production project/ref, exact main SHA,
+and prune confirmation phrase needed to dispatch that workflow. If main
+advances before a future dispatched workflow starts, the manual workflow
+rejects the mismatched SHA. A denied GitHub API read, a non-204 dispatch, or
+an existing queued, running, requested, pending, or approval-waiting prune
+fails or skips before creating a new request.
+
+The module has proposed source routing for minutes 7/27/47 (broker) and
+17/37/57 (Player), but **no workflow invokes it**. The checked-in policy
+allows one 250-row batch per proposed dispatch. Even if a future schedule
+used all of those times, the theoretical maximum would be only 36,000
+selected rows/day, far below the earlier ~158,000 new replay rows/day sample
+if all new rows become eligible. This is a reviewable starting bound, **not**
+a seven-day deletion service. A later activation PR must add a separate
+workflow, preserve the manual production-release concurrency group for actual
+prunes, and explicitly review the GitHub Actions write permission used for
+dispatch. GitHub scheduled runs can be delayed or dropped under load, and
+public-repository schedules can disable after 60 days without activity. A
+successful wrapper dispatch would mean only that GitHub accepted a request,
+not that the prune ran or deleted rows.
+
+Before considering an activation change, measure the eligible arrivals and
+delete rate separately for broker and Player over multiple representative
+days. Record the durable per-source `sweep_cutoff`, cursor, `deleted_rows`,
+`completed_sweeps`, and oldest eligible age alongside exact disk free bytes,
+`pg_database_size`, source/index size, dead tuples, autovacuum, cluster WAL,
+replica lag, waiting locks, and deposit latency. The current 15-minute media
+sample is too sparse to establish a latency baseline on its own. Prove a full
+first and subsequent sweep for both sources, sustained deletion above arrival,
+an acceptable catch-up period, and a physical page-reuse or reclaim plan.
+Set a separate failure and no-progress alert before activation; a completed
+dispatch job does not monitor the downstream workflow. Keep the 32 MiB
+cluster-wide WAL/run and 11 GiB SQL-plus-workflow pilot limits until a
+separately reviewed capacity change. Ordinary `DELETE` and `VACUUM` do not
+promise to reduce provisioned disk, and current default autovacuum thresholds
+can leave substantial dead tuples before cleanup. A cap increase requires
+measured free space, backup/restore and replica-lag checks, and database
+function migration review; changing only the workflow limit cannot raise the
+SQL function's 11 GiB stop.
+
+Before activation, privately verify current filesystem free bytes, storage
+quota, billing and spend-cap eligibility, and projected WAL and table growth.
+Treat any unresolved capacity or service-restriction alert as a stop. Do not
+activate recurring deletion or raise its caps until a protected read-only
+preflight and the Owner's capacity decision establish operating headroom.
+
+The closed full-history fingerprint backfill draft (#1181) was superseded by
+this atomic mirror-plus-delete path: a live row retains its immutable source
+replay key, and an eligible row is covered by its permanent compact key in the
+same transaction before deletion. The live insert mirrors cover new rows. No
+production full-history backfill from that draft was run. Do not revive or
+merge it into a retention rollout without a new capacity and route review.
+
+## Index-build failure recovery
+
 If `CREATE INDEX CONCURRENTLY` fails, stop. The build can leave an index with
 the expected name but `pg_index.indisvalid=false`; both workflows refuse it.
 Inspect `pg_index` and `pg_class` to confirm the named index belongs to

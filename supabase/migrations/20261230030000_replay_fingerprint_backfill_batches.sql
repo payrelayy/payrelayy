@@ -1,6 +1,6 @@
 -- Backfill the fail-closed fingerprints introduced in 20261230020000.
 -- One operator call scans at most 250 source rows. No full replay row is changed or deleted.
--- The fixed 11 GiB database ceiling is intentionally below projected full
+-- The fixed 11 GiB pilot checkpoint is intentionally below projected full
 -- backfill size. Raising it requires a separate capacity review and migration.
 begin;
 set local search_path = pg_catalog;

@@ -46,7 +46,7 @@ concurrency:
 env:
   PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr
   PRODUCTION_DATABASE_POOLER_HOST: aws-0-eu-west-1.pooler.supabase.com
-  MAX_DATABASE_BYTES: '11811160064' # 11 GiB; deliberately stops before projected full sweep.
+  MAX_DATABASE_BYTES: '11811160064' # 11 GiB pilot checkpoint; stops before projected full sweep.
   MAX_RUN_WAL_BYTES: '33554432' # 32 MiB of cluster-wide LSN growth.
   PREFLIGHT_MIN_FREE_BYTES: '6442450944' # 6 GiB of filesystem headroom.
   IN_RUN_MIN_FREE_BYTES: '5368709120' # Stop if filesystem headroom falls below 5 GiB.

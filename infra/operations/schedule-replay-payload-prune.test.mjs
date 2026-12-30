@@ -186,6 +186,6 @@ test('no scheduled workflow exists, policy is off, and manual safety gates remai
   assert.match(manualWorkflow, /group: supabase-production-release/u);
   assert.match(manualWorkflow, /environment: production/u);
   assert.match(manualWorkflow, /MAX_RUN_WAL_BYTES: '33554432'/u);
-  assert.match(manualWorkflow, /MAX_DATABASE_BYTES: '11811160064'/u);
+  assert.match(manualWorkflow, /MAX_DATABASE_BYTES: '15032385536'/u);
   assert.match(manualWorkflow, /require-production-ci\.mjs/u);
 });

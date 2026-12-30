@@ -46,7 +46,7 @@ concurrency:
 env:
   PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr
   PRODUCTION_DATABASE_POOLER_HOST: aws-0-eu-west-1.pooler.supabase.com
-  MAX_DATABASE_BYTES: '11811160064' # 11 GiB pilot checkpoint, not a rolling-retention cap.
+  MAX_DATABASE_BYTES: '15032385536' # 14 GiB checkpoint, below the 24 GB disk and 6/5 GiB reserves.
   MAX_RUN_WAL_BYTES: '33554432' # 32 MiB of cluster-wide LSN growth.
   PREFLIGHT_MIN_FREE_BYTES: '6442450944' # 6 GiB of filesystem headroom.
   IN_RUN_MIN_FREE_BYTES: '5368709120' # Stop if filesystem headroom falls below 5 GiB.
@@ -290,10 +290,18 @@ jobs:
           ready="$(psql_scalar "select
             (select count(*) = 1 from supabase_migrations.schema_migrations
               where version = '20261230040000')
+            and (select count(*) = 1 from supabase_migrations.schema_migrations
+              where version = '20261230112806')
             and to_regprocedure('app.prune_routine_telebirr_replay_payload_batch(integer)')
               is not null
             and to_regprocedure('app.prune_telegram_player_validation_poll_payload_batch(integer)')
               is not null
+            and (select count(*) = 2 from pg_proc
+              where oid in (
+                'app.prune_routine_telebirr_replay_payload_batch(integer)'::regprocedure,
+                'app.prune_telegram_player_validation_poll_payload_batch(integer)'::regprocedure)
+                and regexp_count(prosrc, '15032385536') = 1
+                and regexp_count(prosrc, '11811160064') = 0)
             and has_table_privilege('postgres',
               'app.replay_payload_retention_progress', 'SELECT')
             and has_table_privilege('postgres',

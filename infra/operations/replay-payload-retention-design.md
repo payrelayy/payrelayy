@@ -39,8 +39,9 @@ counts or a reason to broaden the predicate. The production broker source has
 three foreign keys pointing into it. Broker already has a partial
 `(certificate_id, completed_at DESC)` lease index, which can support a bounded
 age cursor by walking the three current certificates. Player has no age
-index; a partial `(received_at, request_id)` B-tree would require a separate
-reviewed `CREATE INDEX CONCURRENTLY` with live disk/WAL and latency gates.
+index; a partial `(received_at)` B-tree with a request-ID cursor tie-breaker
+would require a separate reviewed `CREATE INDEX CONCURRENTLY` with live
+disk/WAL and latency gates.
 This design does not build that index or authorize a sweep.
 
 Other replay payload tables remain outside this first scope. In particular,

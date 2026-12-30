@@ -2,7 +2,6 @@ import { Client, type ClientConfig } from 'pg';
 import { readFileSync } from 'node:fs';
 
 const expectedHost = 'postgres';
-const expectedStagingRehearsalHost = 'staging-ledger-postgres';
 const expectedPostCutoverHost = 'post-cutover-postgres';
 const expectedMode = 'local-disposable';
 const expectedMigrationsDirectory = '/workspace/supabase/migrations';
@@ -43,7 +42,6 @@ export interface SqlIntegrationEnvironment {
   readonly administratorPassword: typeof expectedPostgresPassword;
   readonly host: typeof expectedHost;
   readonly migrationsDirectory: typeof expectedMigrationsDirectory;
-  readonly stagingRehearsalHost: typeof expectedStagingRehearsalHost;
   readonly postCutoverHost: typeof expectedPostCutoverHost;
 }
 
@@ -66,12 +64,6 @@ export function readSqlIntegrationEnvironment(
     throw new Error('SQL integration must use only the internal postgres hostname.');
   }
 
-  if (
-    environment.SQL_INTEGRATION_STAGING_REHEARSAL_POSTGRES_HOST !== expectedStagingRehearsalHost
-  ) {
-    throw new Error('Staging rehearsal must use only its internal disposable postgres hostname.');
-  }
-
   if (environment.SQL_INTEGRATION_POST_CUTOVER_POSTGRES_HOST !== expectedPostCutoverHost) {
     throw new Error('Post-cutover SQL integration must use its internal disposable hostname.');
   }
@@ -88,17 +80,13 @@ export function readSqlIntegrationEnvironment(
     administratorPassword: expectedPostgresPassword,
     host: expectedHost,
     migrationsDirectory: expectedMigrationsDirectory,
-    stagingRehearsalHost: expectedStagingRehearsalHost,
     postCutoverHost: expectedPostCutoverHost,
   };
 }
 
 export function createSqlIntegrationClient(
   environment: SqlIntegrationEnvironment,
-  host:
-    | typeof expectedHost
-    | typeof expectedStagingRehearsalHost
-    | typeof expectedPostCutoverHost = expectedHost,
+  host: typeof expectedHost | typeof expectedPostCutoverHost = expectedHost,
 ): Client {
   const config: ClientConfig = {
     application_name: 'fetanagent_sql_integration',

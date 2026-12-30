@@ -160,7 +160,7 @@ menu now lists `/start`, `/menu`, `/deposit`, `/deposit_status`, and `/help` wit
 deposit wording. See the [cloud release evidence](telegram-deposit-cloud-release-2026-09-03.md).
 
 The Owner requested continuous availability on 2026-09-03. The former 2026-09-04 shutdown policy
-is superseded by the [continuous-availability procedure](../infra/staging-continuous-availability.md):
+was superseded by a historical continuous-availability procedure:
 four non-expiring application login lifetimes plus a disabled/absent expiry timer, verified together.
 Continuous availability is separate from production and real-money readiness.
 
@@ -940,12 +940,6 @@ run URLs, and redacted outcome states as evidence.
   private Android pairing/replay/heartbeat/evidence persistence boundary and guarded lifecycle.
 - [`../infra/telebirr-device-pilot.md`](../infra/telebirr-device-pilot.md) — no-money three-service
   Compose isolation, guarded files, exact gateway/DNS sequence, health evidence, and rollback.
-- [`../.github/workflows/staging-telebirr-broker-readiness.yml`](../.github/workflows/staging-telebirr-broker-readiness.yml)
-  — manual exact-commit redacted Supabase readiness inspection with no provisioning mode.
-- [`../.github/workflows/staging-telebirr-broker-emergency-disable.yml`](../.github/workflows/staging-telebirr-broker-emergency-disable.yml)
-  — staging-only role de-credentialing, exact membership normalization, and session termination
-  followed by the full redacted readiness postcondition; it cannot enable a financial feature or
-  provision a runtime.
 - [`../packages/telebirr-reference-opening/README.md`](../packages/telebirr-reference-opening/README.md)
   — provider/purpose-scoped protected-reference opening contract.
 - [`../android/telebirr-verifier/README.md`](../android/telebirr-verifier/README.md) — Android

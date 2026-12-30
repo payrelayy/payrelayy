@@ -430,7 +430,6 @@ Run before review and again after rebasing onto the final route merge:
 
 ```text
 node infra/test-telebirr-gateway-routing.mjs fetanagent-gateway:ci
-node infra/verify-telebirr-device-pilot-deployment.mjs
 node infra/verify-shared-telebirr-ingress-helper-bridge-v18.mjs
 node infra/verify-staging-telebirr-route-helper-bridge-v19.mjs
 node infra/verify-h19-canonical-cap-guard-bridge-v20.mjs

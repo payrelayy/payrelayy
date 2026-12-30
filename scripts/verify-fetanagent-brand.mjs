@@ -11,7 +11,6 @@ const legacyPattern = new RegExp(legacyNames.join('|'), 'i');
 const legacyTransitionFiles = new Set([
   'infra/operations/fetanagent-vm-transition.sh',
   'infra/operations/fetanagent-vm-transition.md',
-  'infra/verify-fetanagent-vm-transition.mjs',
 ]);
 
 // The product download uses the repository's existing, externally assigned owner/name. This is

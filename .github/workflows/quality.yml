@@ -46,7 +46,6 @@ jobs:
         shell: bash
         run: |
           node --test infra/operations/require-production-ci.test.mjs
-          node --test infra/staging-migration-gap-guard.test.mjs
           node --test infra/operations/verify-postgres-scram-secret.test.mjs
           node --test infra/operations/production-live-telebirr-network-binding-recovery-workflow.test.mjs
           node --test infra/operations/production-live-telebirr-network-binding-observe-workflow.test.mjs
@@ -77,7 +76,7 @@ jobs:
         run: |
           python3 -I infra/operations/test_fetanagent_telebirr_shadow_verifier_image_archive_validator.py
 
-      - name: Verify staging beta infrastructure contract
+      - name: Verify production infrastructure contract
         shell: bash
         run: |
           pnpm test:infra
@@ -172,34 +171,6 @@ jobs:
           sudo visudo -cf infra/operations/fetanagent-production-trusted-telebirr-verifier-standby-helper.sudoers
           bash -n infra/operations/fetanagent-production-trusted-telebirr-verifier-handoff.sh
           node infra/verify-production-trusted-telebirr-verifier-handoff.mjs
-          bash -n infra/operations/fetanagent-staging-direct-database-tunnel.sh
-          FETANAGENT_IMAGE_TAG=ci \
-          FETANAGENT_VCS_REF="${GITHUB_SHA}" \
-          FETANAGENT_STAGING_OWNER_CONTROL_DATABASE_URL_FILE=/dev/null \
-          FETANAGENT_STAGING_OWNER_CONTROL_SUPABASE_PUBLISHABLE_KEY_FILE=/dev/null \
-          FETANAGENT_STAGING_CUSTOMER_WEB_DATABASE_URL_FILE=/dev/null \
-          FETANAGENT_STAGING_CUSTOMER_WEB_SUPABASE_PUBLISHABLE_KEY_FILE=/dev/null \
-          FETANAGENT_STAGING_CUSTOMER_WEB_RATE_LIMIT_HMAC_FILE=/dev/null \
-          FETANAGENT_STAGING_BETA_ADMISSION_DATABASE_URL_FILE=/dev/null \
-          FETANAGENT_STAGING_BETA_ADMISSION_TRANSPORT_HMAC_FILE=/dev/null \
-          FETANAGENT_STAGING_BETA_ADMISSION_PAYLOAD_HMAC_FILE=/dev/null \
-          FETANAGENT_STAGING_PLAYER_ACTION_DATABASE_URL_FILE=/dev/null \
-          FETANAGENT_STAGING_API_PLAYER_ACTION_TRANSPORT_HMAC_FILE=/dev/null \
-          FETANAGENT_STAGING_API_PLAYER_ACTION_PAYLOAD_HMAC_FILE=/dev/null \
-          FETANAGENT_STAGING_API_PLAYER_ACTION_CAPABILITY_HMAC_FILE=/dev/null \
-          FETANAGENT_STAGING_API_PLAYER_ACTION_SEMANTIC_HMAC_FILE=/dev/null \
-          FETANAGENT_STAGING_CBE_DEPOSIT_REFERENCE_ENCRYPTION_KEY_FILE=/dev/null \
-          FETANAGENT_STAGING_CBE_DEPOSIT_REFERENCE_FINGERPRINT_KEY_FILE=/dev/null \
-          FETANAGENT_STAGING_CBE_DEPOSIT_REFERENCE_KEY_PROFILE_FILE=/dev/null \
-          FETANAGENT_STAGING_DEPOSIT_PROOF_REFERENCE_ENCRYPTION_MASTER_FILE=/dev/null \
-          FETANAGENT_STAGING_DEPOSIT_PROOF_REFERENCE_FINGERPRINT_MASTER_FILE=/dev/null \
-          FETANAGENT_STAGING_DEPOSIT_PROOF_REFERENCE_PROFILE_FILE=/dev/null \
-          FETANAGENT_STAGING_SUPABASE_CA_CERTIFICATE_FILE=/dev/null \
-          FETANAGENT_STAGING_BOT_TOKEN_FILE=/dev/null \
-          FETANAGENT_STAGING_BOT_TRANSPORT_HMAC_FILE=/dev/null \
-          FETANAGENT_STAGING_BOT_PLAYER_ACTION_TRANSPORT_HMAC_FILE=/dev/null \
-            docker compose --env-file /dev/null --file infra/compose.staging-beta.yaml \
-              --profile staging-manual --profile public-domain config --quiet
           FETANAGENT_IMAGE_TAG=ci \
           FETANAGENT_VCS_REF="${GITHUB_SHA}" \
           FETANAGENT_TELEBIRR_SUPABASE_CA_CERTIFICATE_FILE=/dev/null \

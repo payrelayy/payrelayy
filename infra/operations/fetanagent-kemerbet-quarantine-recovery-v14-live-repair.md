@@ -1,5 +1,8 @@
 # KemerBet H14 live mount-order repair
 
+Historical incident record. The staging project and workflows named below have been retired;
+the commands are no longer executable from the current repository and must not be dispatched.
+
 This runbook is for one observed, interrupted H14 quarantine recovery on the
 staging DigitalOcean Droplet. It is not a general recovery procedure. It does
 not create a new H14 release, supersede H14 evidence, authorize a provider

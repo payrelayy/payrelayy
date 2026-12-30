@@ -405,6 +405,8 @@ const playerActionConnectionHeadroomMigrationName =
 const keepAuditedTelebirrProofsDuringRetentionMigrationName =
   '20261229234500_keep_audited_telebirr_proofs_during_retention.sql';
 const preparePlayerIdleProbeV2MigrationName = '20261230131410_prepare_player_idle_probe_v2.sql';
+const activatePlayerIdleProbeV2BridgeGrantMigrationName =
+  '20261230230000_activate_player_idle_probe_v2_bridge_grant.sql';
 const compactReplayKeyMirrorsMigrationName = '20261230010000_compact_replay_key_mirrors.sql';
 const compactReplayFingerprintsMigrationName = '20261230020000_compact_replay_fingerprints.sql';
 const atomicReplayPayloadRetentionMigrationName =
@@ -888,6 +890,9 @@ describe('disposable SQL migration baseline', () => {
     expect(Number(routineBrokerIdleProbePreparationMigrationName.slice(0, 14))).toBeGreaterThan(
       20261230140000,
     );
+    expect(Number(activatePlayerIdleProbeV2BridgeGrantMigrationName.slice(0, 14))).toBeGreaterThan(
+      Number(routineBrokerIdleProbePreparationMigrationName.slice(0, 14)),
+    );
   });
 
   it('applies historical migrations in lexical filename order', async () => {
@@ -959,6 +964,7 @@ describe('disposable SQL migration baseline', () => {
         name !== playerActionConnectionHeadroomMigrationName &&
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
         name !== preparePlayerIdleProbeV2MigrationName &&
+        name !== activatePlayerIdleProbeV2BridgeGrantMigrationName &&
         name !== compactReplayKeyMirrorsMigrationName &&
         name !== compactReplayFingerprintsMigrationName &&
         name !== atomicReplayPayloadRetentionMigrationName &&
@@ -11752,6 +11758,7 @@ describe('production deposit policy cutovers', () => {
         name !== boundTelegramReviewNoticeScanMigrationName &&
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
         name !== preparePlayerIdleProbeV2MigrationName &&
+        name !== activatePlayerIdleProbeV2BridgeGrantMigrationName &&
         name !== compactReplayKeyMirrorsMigrationName &&
         name !== compactReplayFingerprintsMigrationName &&
         name !== atomicReplayPayloadRetentionMigrationName &&

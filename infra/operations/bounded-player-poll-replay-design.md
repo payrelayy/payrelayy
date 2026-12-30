@@ -2,9 +2,11 @@
 
 PR #1200 added a default-off Companion client path and a separate bridge route.
 Migration `20261230131410_prepare_player_idle_probe_v2.sql` installs the probe
-function and v1 namespace guard without a bridge grant. The grant in
-`infra/sql/draft-activate-player-validation-idle-probe-v2-grant.sql` remains a
-review draft outside migrations. Existing v1 poll and submit routes, permanent replay
+function and v1 namespace guard without a bridge grant. The separate
+`20261230230000_activate_player_idle_probe_v2_bridge_grant.sql` migration must
+be released only after the compatible bridge is deployed, old bridge instances
+are drained, and its exact runtime-role catalog preflight is healthy. A grant
+alone does not turn on the optional Companion client flag. Existing v1 poll and submit routes, permanent replay
 fingerprints, one-use assignments, and financial fences remain authoritative.
 
 ## Why this is needed
@@ -93,11 +95,16 @@ pending request age during the canary.
    migration first, with the v2 function still ungranted. Disposable tests and
    CI must pass. Old bridge instances must remain compatible with that
    intermediate catalog or be drained before applying it.
-2. Deploy the compatible bridge with the v2 route still dormant. Verify the
+2. Deploy the compatible bridge with the v2 route unused by clients. Verify the
    fourteen-function preflight, then the ungranted fifteenth-function
-   preflight. Grant EXECUTE on only the exact v2 function after old bridge
-   instances are drained, and verify all catalog checks with the actual
-   runtime role. A grant alone must not enable traffic.
+   preflight. Drain old bridge instances. Only then merge and apply the
+   separate exact-function bridge grant migration through the guarded production
+   release. Its preflight pins the prepared SECURITY DEFINER function body to
+   the production `pg_get_functiondef` digest; any body change needs separate
+   review and a new grant migration. Verify all catalog checks with the actual runtime role and confirm
+   `anon`, `authenticated`, and `service_role` cannot execute the probe.
+   Check project health, waiting locks, replay arrivals, financial switches,
+   claims, and execution attempts before a Companion opt-in.
 3. On the Kamatera production Windows host, identify the installed package's
    `RELEASE_SHA`, its protected PowerShell launcher command, and the current
    routine Player Find setting without reading Companion secrets. Confirm the
@@ -122,10 +129,13 @@ pending request age during the canary.
    service rollback with a real paired device. Keep financial switches
    unchanged. After a stable observation window, opt in other Companions.
 4. Roll back by disabling the Companion flag first; all requests return to
-   v1. The v2 route and function can stay dormant. Never delete existing v1
-   replay keys or financial records as part of rollback. Each Companion still
-   makes a v1 poll on startup and after work, so monitor residual idle-key
-   growth rather than assuming it becomes exactly zero.
+   v1. If the bridge must return to an older exact-surface release, revoke only
+   the v2 probe EXECUTE grant from `fetanagent_companion_device_bridge` after
+   clients are back on v1; verify the runtime preflight and project health
+   before restarting that older bridge. The prepared function can stay dormant.
+   Never delete existing v1 replay keys or financial records as part of rollback.
+   Each Companion still makes a v1 poll on startup and after work, so monitor
+   residual idle-key growth rather than assuming it becomes exactly zero.
 
 The preparation migration grants no bridge access and does not enable the
 Companion flag. Activation still needs a compatible bridge release, the

@@ -3615,7 +3615,8 @@ for (const sql of [companionTrust, companionLogin]) {
   assert.match(sql, /xzztugbgtulptnbpoelr/u);
   assert.match(sql, /begin transaction isolation level serializable/u);
   assert.match(sql, /financial_features_safe/u);
-  assert.doesNotMatch(sql, /staging|spzpiyxheappsfyswewl|supabase_admin/u);
+  assert.doesNotMatch(sql, /staging|supabase_admin/u);
+  assert.doesNotMatch(sql, /db\.(?!xzztugbgtulptnbpoelr\b)[a-z0-9]{20}\.supabase\.co/u);
 }
 assert.match(companionTrust, /companion-server-production-v1/u);
 assert.match(companionTrust, /exact_safe_replay/u);
@@ -3637,7 +3638,14 @@ assert.match(companionLogin, /not membership\.set_option/u);
 assert.match(companionLogin, /role\.rolvaliduntil = 'infinity'::timestamptz/u);
 
 await import('./verify-production-rollback.mjs');
-await import('./verify-production-hosted-staging-retirement.mjs');
+await import('./verify-production-deploy-helper-v2-rollback.mjs');
+
+const productionIngressGuard = await read('infra/operations/fetanagent-production-ingress-h19.sh');
+assert.equal(
+  createHash('sha256').update(productionIngressGuard).digest('hex'),
+  '73f447a25ff1c0c242a16ff04d0c0fd572fb78b20e55cec082659c8b760fd9d3',
+  'the installed H19 audit guard source must remain the reviewed production version',
+);
 
 console.log(
   'Production runtime verified: production-only target binding, permanent least-privilege logins, sealed secrets, non-root web and Android enrollment services, fail-closed financial authority, atomic public cutover, and rollback.',

@@ -4,15 +4,6 @@ import { existsSync, readFileSync } from 'node:fs';
 const legacyNames = ['pay' + 'replayy', 'pay' + 'relayy', 'pay' + 'relay'];
 const legacyPattern = new RegExp(legacyNames.join('|'), 'i');
 
-// These exact files form the reviewed, one-time transition boundary and must
-// name the legacy host identity in order to inspect and retire it safely. The
-// exception is intentionally content-only; legacy branding remains forbidden
-// in every path and in every other tracked file.
-const legacyTransitionFiles = new Set([
-  'infra/operations/fetanagent-vm-transition.sh',
-  'infra/operations/fetanagent-vm-transition.md',
-]);
-
 // The product download uses the repository's existing, externally assigned owner/name. This is
 // an exact URL exception, not permission to reintroduce the former product name into UI copy.
 const repositorySlug = ['pay', 'relayy'].join('');
@@ -71,10 +62,6 @@ for (const file of files) {
 
   if (legacyPattern.test(normalizedFile)) {
     violations.push(`${normalizedFile}: legacy brand in path`);
-  }
-
-  if (legacyTransitionFiles.has(normalizedFile)) {
-    continue;
   }
 
   const contents = readFileSync(file);

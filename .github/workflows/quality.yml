@@ -82,14 +82,6 @@ jobs:
           pnpm test:infra
           node infra/verify-cbe-bank-production-release.mjs
           node infra/verify-receipt-runtime-retirement.mjs
-          node --test infra/verify-hosted-stage-assets-retirement.mjs
-          bash -n infra/operations/fetanagent-hosted-stage-assets-retirement-v1.sh
-          node --test infra/verify-hosted-stage-authority-retirement.mjs
-          bash -n infra/operations/fetanagent-hosted-stage-authority-retirement-v1.sh
-          node --test infra/verify-stage-legacy-helper-retirement.mjs
-          node --test infra/verify-stage-payload-retirement.mjs
-          bash -n infra/operations/fetanagent-stage-payload-retirement-v1.sh
-          bash -n infra/operations/fetanagent-stage-legacy-helper-retirement-v1.sh
           pnpm verify:routine-deposits
           node infra/verify-production-companion-execution-activation-status.mjs
           node infra/verify-production-live-telebirr-receipt-shape-diagnostic-retry.mjs
@@ -169,39 +161,10 @@ jobs:
           bash -n infra/operations/fetanagent-production-helper-rotation-v2.sh
           node infra/verify-production-helper-rotation.mjs
           bash -n infra/operations/fetanagent-production-operator-ssh-bootstrap.sh
-          bash -n infra/operations/fetanagent-telebirr-device-pilot-helper.sh
-          bash -n infra/operations/install-fetanagent-telebirr-device-pilot-helper-v2.sh
-          bash -n infra/operations/install-fetanagent-telebirr-device-pilot-helper-v3.sh
-          bash -n infra/operations/install-fetanagent-telebirr-device-pilot-helper-v4.sh
-          bash -n infra/operations/install-fetanagent-telebirr-device-pilot-helper-v5.sh
-          bash -n infra/operations/fetanagent-telebirr-shadow-verifier-helper.sh
           bash -n infra/operations/fetanagent-production-trusted-telebirr-verifier-standby-helper.sh
           sudo visudo -cf infra/operations/fetanagent-production-trusted-telebirr-verifier-standby-helper.sudoers
           bash -n infra/operations/fetanagent-production-trusted-telebirr-verifier-handoff.sh
           node infra/verify-production-trusted-telebirr-verifier-handoff.mjs
-          FETANAGENT_IMAGE_TAG=ci \
-          FETANAGENT_VCS_REF="${GITHUB_SHA}" \
-          FETANAGENT_TELEBIRR_SUPABASE_CA_CERTIFICATE_FILE=/dev/null \
-          FETANAGENT_TELEBIRR_ASSIGNMENT_SIGNER_PUBLIC_KEY_FILE=/dev/null \
-          FETANAGENT_TELEBIRR_DEVICE_BRIDGE_RUNTIME_MANIFEST_FILE=/dev/null \
-          FETANAGENT_TELEBIRR_ASSIGNMENT_DATABASE_URL_FILE=/dev/null \
-          FETANAGENT_TELEBIRR_REFERENCE_OPENING_KEY_FILE=/dev/null \
-          FETANAGENT_TELEBIRR_ASSIGNMENT_RUNTIME_MANIFEST_FILE=/dev/null \
-          FETANAGENT_TELEBIRR_ASSIGNMENT_SIGNER_PRIVATE_KEY_FILE=/dev/null \
-          FETANAGENT_TELEBIRR_DEVICE_STATE_DATABASE_URL_FILE=/dev/null \
-          FETANAGENT_TELEBIRR_DEVICE_BRIDGE_SERVER_SIGNER_PRIVATE_KEY_FILE=/dev/null \
-            docker compose --env-file /dev/null \
-              --file infra/compose.telebirr-device-pilot.yaml \
-              --profile telebirr-device-pilot config --quiet
-          FETANAGENT_IMAGE_TAG=ci \
-          FETANAGENT_VCS_REF="${GITHUB_SHA}" \
-          FETANAGENT_COMPANION_SUPABASE_CA_CERTIFICATE_FILE=/dev/null \
-          FETANAGENT_COMPANION_DEVICE_BRIDGE_RUNTIME_MANIFEST_FILE=/dev/null \
-          FETANAGENT_COMPANION_DEVICE_BRIDGE_DATABASE_URL_FILE=/dev/null \
-          FETANAGENT_COMPANION_DEVICE_BRIDGE_SIGNER_PRIVATE_KEY_FILE=/dev/null \
-            docker compose --env-file /dev/null \
-              --file infra/compose.companion-device-pairing.yaml \
-              --profile companion-device-pairing config --quiet
           production_contract_dir="$(mktemp -d)"
           trap 'rm -rf -- "$production_contract_dir"' EXIT
           for file in \

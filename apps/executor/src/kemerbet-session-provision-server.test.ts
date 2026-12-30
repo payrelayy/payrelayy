@@ -4669,32 +4669,6 @@ describe('private KemerBet session provision server', () => {
     }
   });
 
-  it('requires the private checkpoint before any exact-five recheck state advances', () => {
-    const helper = readFileSync(
-      new URL('../../../infra/operations/fetanagent-staging-deploy-helper.sh', import.meta.url),
-      'utf8',
-    );
-    expect(helper).toContain('path: "/v1/session/checkpoint"');
-    expect(helper).toContain('response.statusCode !== 201');
-    expect(helper).toContain('request.setTimeout(125000, () => request.destroy())');
-    expect(helper).toContain(
-      'keys !== "checkpointed,identifiersRedacted,moneyMoved,providerSessionFresh,transferDisabled"',
-    );
-    const checkpoint = helper.indexOf(
-      'checkpoint_kemerbet_session_for_recheck "$session_container"',
-    );
-    const journal = helper.indexOf('record_kemerbet_recheck_promotion_journal', checkpoint);
-    const retireFailure = helper.indexOf('owner_kemerbet_cohort_marker remove-failed', checkpoint);
-    const promote = helper.indexOf('promote_owner_staged_kemerbet_player_ids', checkpoint);
-    expect(checkpoint).toBeGreaterThan(-1);
-    expect(journal).toBeGreaterThan(checkpoint);
-    expect(retireFailure).toBeGreaterThan(journal);
-    expect(promote).toBeGreaterThan(retireFailure);
-    expect(helper.slice(checkpoint, journal)).toContain(
-      "die 'a freshly authenticated private KemerBet session is required before recheck'",
-    );
-  });
-
   it('exposes only an aggregate one-time readiness seal on the current signed-in page', () => {
     const source = readFileSync(
       new URL('./kemerbet-session-provision-server.ts', import.meta.url),

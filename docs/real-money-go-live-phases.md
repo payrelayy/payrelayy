@@ -1,8 +1,15 @@
 ﻿# FetanAgent real-money go-live phases
 
-This document is the single progress map for taking FetanAgent from the current financially
-disabled release to a Telegram-first, supervised five-account real-money pilot and, only after that
-pilot succeeds, to a separate public Telegram real-money launch.
+> **Archived planning record (September 2026).** This phase map records the original pilot plan
+> and is not a deployment runbook or a statement of current production status. The staging
+> Supabase project, Droplet, and GitHub environment described below have been retired. Do not
+> recreate or deploy to them. Check the current Owner controls and the reviewed
+> [production runtime workflow](../.github/workflows/production-runtime.yml) for live
+> state and deployment authority. Legacy profile and confirmation identifiers in source remain
+> compatible with production and are not instructions to restore staging.
+
+This document was the original progress map from a financially disabled release to a
+Telegram-first, supervised five-account pilot and, only after that pilot, a separate public launch.
 
 It is written for the Owner as well as engineers. Each phase has one purpose, concrete work, a
 visible result, and an exit gate. A later phase must not be treated as complete because an earlier
@@ -147,7 +154,7 @@ Telegram bot reachable
   -> customer app/web later
 ```
 
-## Current truthful status — 2026-09-04
+## Historical status snapshot — 2026-09-04
 
 The verified application/image baseline is
 `8e46eabb770680cd4885a09815df7f8e0aec73e1`. The private proof-status migration is installed,
@@ -191,14 +198,14 @@ to operate a KemerBet account.
 | Windows companion v0.1.10 release                     | **IMPLEMENTED — PACKAGE NEXT**      | The release adds twelve-hour human-operated pairing and exact-five windows while retaining just-in-time one-use claim requests, the signed exact-five worker, DPAPI crash ledger, strict fixed-path request gate, stale-result/assignment binding, and updated no-money launcher text; publish the exact tagged GitHub Actions package after this commit passes every required check                                                                                                                                               |
 | Local KemerBet identity and device pairing            | **COMPLETE — LOCAL, NO-MONEY**      | The exact `/agents` identity boundary, absent visible login/CAPTCHA state, stable reviewed account header, DPAPI CurrentUser identity/key protection, and server-signed enrollment certificate are verified on the dedicated Windows profile; the v0.1.10 package reuses this protected pairing                                                                                                                                                                                                                                    |
 | Signed exact-five companion lookup                    | **IMPLEMENTED — DEPLOY/PROVE NEXT** | Owner issuance/status, twelve-hour exact-five immutable member snapshot, one-use HTTP replay ledger, signed bridge poll/result routes, local sequential Find-only execution, signed redacted result acceptance, and no-calendar-expiry runtime deployment are wired; apply the migration, deploy the v2 no-money bridge and Owner gateway, install v0.1.10, then capture one live redacted completion proof                                                                                                                        |
-| TeleBirr receiver/profile/signer/device               | **NEXT — DEPLOY/PAIR**              | The authenticated Owner package issuer migration is applied, its reviewed signer ID is merged into the staging Owner composition, and the signed one-signer/v2/fingerprint-verified Android 0.5.4 pairing-only prerelease is published; deploy the latest Owner composition, provision the bounded broker roles/files and three-service stack, publish DNS only after healthy negative smokes, then install and pair the dedicated phone; evidence mode and every money gate remain disabled                                       |
+| TeleBirr receiver/profile/signer/device               | **HISTORICAL PLAN**                 | The authenticated Owner package issuer migration is applied, its reviewed signer ID is merged into the staging Owner composition, and the signed one-signer/v2/fingerprint-verified Android 0.5.4 pairing-only prerelease is published; these were planned pilot steps, not current deployment instructions                                                                                                                                                                                                                        |
 | Payment verification, settlement, and execution       | **BLOCKED — disabled**              | All financial/provider/private-pilot switches remain disabled                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Public real-money processing                          | **BLOCKED**                         | No public customer has authority to claim a payment or cause a KemerBet credit                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
-The current release is still financially disabled. In particular,
+At the time of this snapshot, financial execution was disabled. In particular,
 `FINANCIAL_ACTIONS_MODE=dry_run`, `KEMERBET_EXECUTOR_ENABLED=false`,
 `KEMERBET_FINAL_ACTION_ENABLED=false`, `KEMERBET_PRIVATE_LIVE_DEPOSIT_PILOT_ENABLED=false`, and
-`INTERNAL_KEMERBET_EXECUTION_RUNTIME_ENABLED=false` remain required. Public reachability, a visible
+`INTERNAL_KEMERBET_EXECUTION_RUNTIME_ENABLED=false` were required. Public reachability, a visible
 Owner screen, a launched companion, or a historical lookup is not evidence of real-money readiness.
 
 ## Supervised Phase 5 transition — 2026-09-17
@@ -255,7 +262,9 @@ remains disabled. Customer website/app development is deferred.
 
 ### Required work
 
-1. Deploy one exact reviewed GitHub `main` commit to the staging Supabase project and Droplet.
+1. Historically, this phase deployed one reviewed GitHub `main` commit to the former staging
+   Supabase project and Droplet. That target is retired; use only the current production release
+   workflow for a separately reviewed deployment.
 2. Keep the API, Owner control, required admission service, Telegram bot, and HTTPS gateway healthy.
    The existing customer web service is not a new Telegram launch deliverable.
 3. Verify exact image revision, health, TLS, DNS, firewall, bot identity, zero bot restarts, and the
@@ -539,17 +548,17 @@ logs, screenshots, or ordinary database columns.
    receiver revision in that page. Never use chat, ad-hoc SQL, a copied bearer token, or Git.
 2. Create the receiver profile binding the exact normalized credited-party name, parser version,
    policy, receiver revision, and configuration digest.
-3. The independent P-256 assignment and bridge signers are generated in the protected GitHub
-   staging environment, and the exact immutable assignment signer is active and unrevoked in
-   PostgreSQL. Keep both private keys out of Android, source, logs, and the public bridge.
-4. The TeleBirr/reference-opening scoped child-key document is generated and protected in the
-   staging environment. Provision only that document to the assignment broker during the guarded
-   three-service deployment. Never provision the encryption or fingerprint master to the broker.
+3. The original pilot used independent P-256 assignment and bridge signers in a protected GitHub
+   staging environment. That environment is retired; this record is not authority to generate,
+   recover, or provision signing material. Keep private keys out of Android, source, logs, and the
+   public bridge.
+4. The original pilot protected a TeleBirr/reference-opening scoped child-key document in that
+   environment. Do not recover or reuse its secrets for a new deployment. The encryption and
+   fingerprint masters must never be provisioned to an assignment broker.
 5. The reviewed migrations, strict secret/config loader, singleton direct verify-full PostgreSQL
    composition, exact two-function catalog preflight, fail-closed application lifecycle, no-port
-   image target, and redacted staging readiness inspection exist. Run that read-only inspection;
-   only after it reports a protected active receiver plus a matching open pilot/profile, generate
-   the bounded dedicated runtime `LOGIN` and provision only the guarded files outside Git.
+   image target, and redacted historical readiness inspection existed. This archived inspection
+   does not authorize a runtime `LOGIN` or guarded-file provisioning today.
 6. The canonical fixed assignment and device-state Unix-socket servers, bridge adapters, all three
    guarded fail-closed lifecycles, and all three independent image targets exist in source.
    Provision and deploy the two private brokers plus the database-free bridge on private networks
@@ -562,10 +571,11 @@ logs, screenshots, or ordinary database columns.
    bounded foreground operation, expiry, and signed revocation responses. The authenticated Owner
    package issuer is implemented with a high-level database routine, exact retry reconciliation,
    and no browser persistence of package material. Its migration is applied, the reviewed public
-   assignment-signer ID is merged into staging composition, and the signed
+   assignment-signer ID was merged into the former pilot composition, and the signed
    0.5.0 pairing-only prerelease is published at GitHub tag
-   `android-telebirr-pairing-v0.5.0`. Deploy that composition and finish the physical-device
-   pairing/heartbeat refusal matrix before treating this item as complete.
+   `android-telebirr-pairing-v0.5.0`. That composition is historical; do not deploy it to the
+   retired staging environment. A future pairing change needs a current production plan and
+   physical-device refusal checks.
 8. Generate the device identity in Android Keystore and enroll only its public identity.
 9. Compose the trusted verifier as a separate dedicated service with its pinned signer/device public
    keys, direct verify-full PostgreSQL connection, singleton behavior, bounded role validity, and no
@@ -692,8 +702,8 @@ Prove exactly-once financial accounting before permitting an external KemerBet c
 
 ### Required work
 
-1. Apply one reviewed forward-only staging activation migration for the exact pilot revision and
-   configuration digest.
+1. The original pilot called for a reviewed forward-only activation migration tied to its exact
+   revision and configuration digest. This historical step does not authorize a new migration.
 2. Enable only the minimum verification/claim/settlement gates needed for the pilot.
 3. Keep KemerBet execution and final action disabled.
 4. Submit one new 25 ETB proof for one allowlisted Player.

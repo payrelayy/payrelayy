@@ -18,7 +18,7 @@ const [
   providerRoute,
   bridgeConfig,
   bridgeApplication,
-  bridgePostgresRuntime,
+  bridgeCatalogPreflight,
   bridgeServer,
   caddyfile,
   productionCompose,
@@ -60,7 +60,7 @@ const [
   read('apps/windows-companion/src/provider-route.ts'),
   read('apps/companion-device-bridge/src/config.ts'),
   read('apps/companion-device-bridge/src/application.ts'),
-  read('apps/companion-device-bridge/src/postgres-runtime.ts'),
+  read('apps/companion-device-bridge/src/catalog-preflight.ts'),
   read('apps/companion-device-bridge/src/server.ts'),
   read('infra/gateway/Caddyfile'),
   read('infra/compose.production.yaml'),
@@ -344,12 +344,26 @@ assert.match(bridgeApplication, /createCompanionExecutionPostgresRuntime/u);
 assert.match(bridgeApplication, /executionState\.claimExecutionAssignment/u);
 assert.doesNotMatch(bridgeApplication, /state\.claimExecutionAssignment/u);
 assert.match(
-  bridgePostgresRuntime,
+  bridgeCatalogPreflight,
   /const EXECUTION_ALLOWED_FUNCTIONS = \[\s*CLAIM_EXECUTION_ASSIGNMENT_FUNCTION/u,
 );
 assert.doesNotMatch(
-  bridgePostgresRuntime,
+  bridgeCatalogPreflight,
   /const EXECUTION_ALLOWED_FUNCTIONS = \[\s*\.\.\.BASELINE_ALLOWED_FUNCTIONS/u,
+);
+// The optional Player probe may be absent. A NULL to_regprocedure entry must
+// never hide an unexpected reachable routine in either catalog deny check.
+assert.match(
+  bridgeCatalogPreflight,
+  /const BASELINE_ALLOWED_FUNCTIONS = \[[\s\S]*?PROBE_PLAYER_VALIDATION_IDLE_V2_FUNCTION[\s\S]*?\] as const;/u,
+);
+assert.equal(
+  [
+    ...bridgeCatalogPreflight.matchAll(
+      /from pg_catalog\.unnest\(array\[\$\{allowedFunctionsSql\}\]\) allowed\(oid\)\s*where allowed\.oid = routine\.oid/gu,
+    ),
+  ].length,
+  2,
 );
 for (const path of [
   '/v2/companion/device/execution-assignments:poll',

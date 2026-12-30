@@ -79,7 +79,7 @@ export function registerBoundedPlayerIdleProbeSqlTests(
         `select routine.pronargs = 10
            and routine.pronargdefaults = 0
            and routine.proretset
-           and routine.prorettype = 'pg_catalog.record'::regtype::oid
+           and routine.prorettype = 'pg_catalog.text'::regtype::oid
            and pg_catalog.lower(pg_catalog.pg_get_function_result(routine.oid)) =
              'table(probe_state text)' as pinned_contract
          from pg_catalog.pg_proc routine
@@ -92,9 +92,7 @@ export function registerBoundedPlayerIdleProbeSqlTests(
       expect(ungranted.no_reachable_unallowlisted_security_definer).toBe(true);
       expect(ungranted.allowed_functions_hardened).toBe(true);
       expect(ungranted.allowed_functions_execution_private).toBe(true);
-      expect(ungranted.allowed_function_contracts_exact).toBe(
-        baseline.allowed_function_contracts_exact,
-      );
+      expect(ungranted.allowed_function_contracts_exact).toBe(true);
       await client.query('begin');
       try {
         await client.query(`grant execute on function ${probeSignature} to ${capabilityGroup}`);
@@ -103,9 +101,7 @@ export function registerBoundedPlayerIdleProbeSqlTests(
         expect(granted.no_reachable_unallowlisted_security_definer).toBe(true);
         expect(granted.allowed_functions_hardened).toBe(true);
         expect(granted.allowed_functions_execution_private).toBe(true);
-        expect(granted.allowed_function_contracts_exact).toBe(
-          baseline.allowed_function_contracts_exact,
-        );
+        expect(granted.allowed_function_contracts_exact).toBe(true);
       } finally {
         await client.query('rollback');
       }

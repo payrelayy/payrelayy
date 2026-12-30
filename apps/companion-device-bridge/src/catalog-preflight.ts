@@ -123,7 +123,7 @@ const BASELINE_CONTRACT_ROWS_SQL = `
         (pg_catalog.to_regprocedure('${ACCEPT_LOOKUP_RESULT_FUNCTION}'), 16, true,
           'pg_catalog.record', 'table(accepted boolean, replayed boolean)'),
         (pg_catalog.to_regprocedure('${PROBE_PLAYER_VALIDATION_IDLE_V2_FUNCTION}'), 10, true,
-          'pg_catalog.record', 'table(probe_state text)'),
+          'pg_catalog.text', 'table(probe_state text)'),
         (pg_catalog.to_regprocedure('${CLAIM_PLAYER_VALIDATION_FUNCTION}'), 10, true,
           'pg_catalog.record',
           'table(claim_state text, assignment_body jsonb, signed_assignment jsonb)'),

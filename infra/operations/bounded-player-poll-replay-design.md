@@ -1,9 +1,10 @@
-# Stateless Player validation idle probe (review draft)
+# Stateless Player validation idle probe
 
-This branch adds a default-off Companion client path, a separate bridge route,
-and `infra/sql/draft-player-validation-idle-probe-v2.sql` for review. The SQL is
-not a migration and grants no bridge access. Do not apply or enable it in
-production as written. Existing v1 poll and submit routes, permanent replay
+PR #1200 added a default-off Companion client path and a separate bridge route.
+Migration `20261230131410_prepare_player_idle_probe_v2.sql` installs the probe
+function and v1 namespace guard without a bridge grant. The grant in
+`infra/sql/draft-activate-player-validation-idle-probe-v2-grant.sql` remains a
+review draft outside migrations. Existing v1 poll and submit routes, permanent replay
 fingerprints, one-use assignments, and financial fences remain authoritative.
 
 ## Why this is needed
@@ -59,7 +60,7 @@ conservative false positive is safe for Player actions but limits the storage
 benefit until that stuck request is resolved. Monitor fallback rate and
 pending request age during the canary.
 
-## Proof in this draft
+## Proof
 
 - Disposable PostgreSQL tests cover valid and duplicate idle probes, a new
   pending Player request appearing between repeat probes, simultaneous reads,
@@ -77,12 +78,11 @@ pending request age during the canary.
 
 ## Activation and rollback
 
-1. Review the exact production catalog, live migration history, v1 receiver
-   function, and bridge grant boundary. Turn the draft SQL into an additive
-   migration that installs the `pv2_` v1 rejection and v2 read-only function
-   first, with the v2 function still ungranted. Disposable tests and CI must
-   pass. Old bridge instances must remain compatible with that intermediate
-   catalog or be drained before applying it.
+1. Review the exact production catalog, live migration history, v1 Player
+   claim function, and bridge grant boundary. Apply the additive preparation
+   migration first, with the v2 function still ungranted. Disposable tests and
+   CI must pass. Old bridge instances must remain compatible with that
+   intermediate catalog or be drained before applying it.
 2. Deploy the compatible bridge with the v2 route still dormant. Verify the
    fourteen-function preflight, then the ungranted fifteenth-function
    preflight. Grant EXECUTE on only the exact v2 function after old bridge
@@ -116,7 +116,8 @@ pending request age during the canary.
    replay keys or financial records as part of rollback. Only after all
    Companions have left the v1 idle path will new Player idle key growth stop.
 
-The SQL draft has no bridge grant or activation switch. The release still
-needs an ordered migration, actual runtime-role catalog preflights, one-device
-canary evidence, and rollback rehearsal. No production deployment or
-financial switch change is included in this PR.
+The preparation migration grants no bridge access and does not enable the
+Companion flag. Activation still needs a compatible bridge release, the
+separately reviewed grant migration, actual runtime-role catalog preflights,
+one-device canary evidence, and rollback rehearsal. No financial switch changes
+are part of this preparation.

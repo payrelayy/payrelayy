@@ -18,7 +18,7 @@ export function registerBoundedPlayerIdleProbeSqlTests(
   getRepositoryRoot: () => string,
   createSecondClient: () => Client,
 ): void {
-  describe('review-draft bounded Player idle probe SQL', () => {
+  describe('prepared bounded Player idle probe SQL', () => {
     const probeSignature =
       'app.probe_telegram_player_validation_idle_v2(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,text)';
     const runtimeRole = 'fetanagent_companion_device_bridge_runtime';
@@ -68,10 +68,16 @@ export function registerBoundedPlayerIdleProbeSqlTests(
       expect(baseline.exact_reachable_function_surface_allowed).toBe(true);
       expect(baseline.no_reachable_unallowlisted_security_definer).toBe(true);
       const sql = await readFile(
-        join(getRepositoryRoot(), 'infra/sql/draft-player-validation-idle-probe-v2.sql'),
+        join(
+          getRepositoryRoot(),
+          'supabase/migrations/20261230131410_prepare_player_idle_probe_v2.sql',
+        ),
         'utf8',
       );
       await client.query(sql);
+      await client.query(`insert into sql_integration.applied_migrations(filename) values($1)`, [
+        '20261230131410_prepare_player_idle_probe_v2.sql',
+      ]);
       expect(
         (
           await client.query('select pg_catalog.to_regprocedure($1) is not null as present', [

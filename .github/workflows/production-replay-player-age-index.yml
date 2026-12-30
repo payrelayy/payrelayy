@@ -148,11 +148,6 @@ jobs:
             echo '::error::The protected postgres operator connection is required.' >&2
             exit 1
           }
-          [[ "$(psql_scalar "select count(*) from supabase_migrations.schema_migrations
-            where version = '20261230040000'")" == '1' ]] || {
-            echo '::error::The reviewed replay retention migration must be live first.' >&2
-            exit 1
-          }
           index_status_sql="select case
             when to_regclass('app.telegram_player_validation_poll_retention_age_request_idx')
               is null then 'missing'
@@ -191,6 +186,11 @@ jobs:
             "$CONFIRMED_MODE" "$index_status" "$database_bytes" \
             "$available_bytes" "$provisioned_bytes" >>"$GITHUB_STEP_SUMMARY"
           [[ "$CONFIRMED_MODE" == 'build_index' ]] || exit 0
+          [[ "$(psql_scalar "select count(*) from supabase_migrations.schema_migrations
+            where version = '20261230040000'")" == '1' ]] || {
+            echo '::error::The reviewed replay retention migration must be live before an index build.' >&2
+            exit 1
+          }
           [[ "$index_status" == 'missing' ]] || {
             echo '::error::The Player age index is already valid; no build is needed.' >&2
             exit 1

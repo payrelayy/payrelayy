@@ -1,5 +1,5 @@
--- REVIEW DRAFT ONLY. This SQL is deliberately outside supabase/migrations.
--- No runtime grant, route activation, or production apply is authorized by this file.
+-- Additive, dormant broker v2 preparation. The new function is not granted
+-- to the runtime here, and no route, Companion flag, or financial switch moves.
 -- A probe never leases, cancels, fences, reconciles, or writes a replay row.
 -- Its one-row, throttled heartbeat replaces the liveness signal otherwise
 -- supplied by permanent v1 idle lease records.
@@ -8,6 +8,38 @@ begin;
 set local search_path = pg_catalog;
 set local lock_timeout = '1s';
 set local statement_timeout = '30s';
+
+-- V1's command request ID is UUID at the HTTP decoder, SQL gate, and replay
+-- primary key. Pin the SQL/catalog boundary before adding bk2_ beside it.
+-- This avoids a new per-insert check or lock on the large financial replay
+-- table while making namespace drift fail the migration closed.
+do $v1_namespace_guard$
+begin
+  if current_user <> 'postgres' or session_user <> 'postgres'
+    or not exists (
+      select 1 from pg_catalog.pg_proc routine
+      where routine.oid =
+        'app.execute_agent_platform_routine_deposit_command(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,text,text,text,jsonb)'::pg_catalog.regprocedure
+        and routine.proowner = 'postgres'::pg_catalog.regrole
+        and routine.prosecdef
+        and routine.prorettype = 'pg_catalog.jsonb'::pg_catalog.regtype
+        and routine.proconfig = array['search_path=pg_catalog']::text[]
+        and pg_catalog.strpos(routine.prosrc,
+          'or coalesce(p_command ->> ''requestId'' !~') > 0
+        and pg_catalog.strpos(routine.prosrc,
+          'command_request_id := (p_command ->> ''requestId'')::uuid;') > 0
+    ) or not exists (
+      select 1 from pg_catalog.pg_attribute attribute
+      where attribute.attrelid =
+        'app.routine_telebirr_broker_requests'::pg_catalog.regclass
+        and attribute.attname = 'request_id'
+        and attribute.atttypid = 'pg_catalog.uuid'::pg_catalog.regtype
+        and attribute.attnum > 0 and not attribute.attisdropped
+    ) then
+    raise exception 'The v1 broker UUID request boundary changed.';
+  end if;
+end;
+$v1_namespace_guard$;
 
 create table app.routine_telebirr_worker_heartbeat_v2 (
   singleton boolean primary key default true check (singleton),

@@ -30,17 +30,10 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
       await client.query('begin');
       try {
         const source = await readFile(
-          join(
-            getMigrationsDirectory(),
-            '..',
-            '..',
-            'infra',
-            'sql',
-            'draft-routine-broker-idle-probe-v2.sql',
-          ),
+          join(getMigrationsDirectory(), '20261230132000_prepare_routine_broker_idle_probe_v2.sql'),
           'utf8',
         );
-        // Strip the review draft's transaction wrapper so the entire fixture
+        // Strip the preparation migration's transaction wrapper so the entire fixture
         // remains rollback-only in the disposable post-cutover database.
         const sql = source.replace(/^begin;\s*$/mu, '').replace(/^commit;\s*$/mu, '');
         expect(sql).not.toBe(source);
@@ -159,6 +152,24 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
             (value) => value === true,
           ),
         ).toBe(true);
+        await client.query('savepoint altered_v1_request_boundary');
+        await client.query(`alter function
+          app.execute_agent_platform_routine_deposit_command(
+            text,text,text,text,text,text,timestamptz,timestamptz,
+            timestamptz,text,text,text,jsonb
+          ) set search_path = public`);
+        await expect(client.query(sql)).rejects.toThrow(
+          'The v1 broker UUID request boundary changed.',
+        );
+        await client.query('rollback to savepoint altered_v1_request_boundary');
+        await client.query('release savepoint altered_v1_request_boundary');
+        expect(
+          (
+            await client.query<{ absent: boolean }>(
+              "select pg_catalog.to_regclass('app.routine_telebirr_worker_heartbeat_v2') is null as absent",
+            )
+          ).rows,
+        ).toEqual([{ absent: true }]);
         await client.query('savepoint altered_v1_liveness_acl');
         await client.query(`grant execute on function
           app.routine_telebirr_signed_worker_recent(interval)
@@ -217,8 +228,28 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
             (value) => value === true,
           ),
         ).toBe(true);
-        await client.query(`grant execute on function ${signature}
-          to fetanagent_routine_deposit_broker`);
+        const grantSource = await readFile(
+          join(
+            getMigrationsDirectory(),
+            '..',
+            '..',
+            'infra',
+            'sql',
+            'draft-routine-broker-idle-probe-v2-grant.sql',
+          ),
+          'utf8',
+        );
+        const grantSql = grantSource.replace(/^begin;\s*$/mu, '').replace(/^commit;\s*$/mu, '');
+        expect(grantSql).not.toBe(grantSource);
+        await client.query('savepoint altered_probe_grant_target');
+        await client.query(`alter function ${signature}
+          set statement_timeout = '1s'`);
+        await expect(client.query(grantSql)).rejects.toThrow(
+          'The reviewed bounded broker probe grant is unavailable.',
+        );
+        await client.query('rollback to savepoint altered_probe_grant_target');
+        await client.query('release savepoint altered_probe_grant_target');
+        await client.query(grantSql);
         const granted = await client.query<{ allowed: boolean }>(
           `select pg_catalog.has_function_privilege(
             'fetanagent_routine_deposit_broker_runtime', $1::text, 'execute') as allowed`,
@@ -301,6 +332,45 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
         const before = await client.query<{ count: number }>(
           'select count(*)::integer as count from app.routine_telebirr_broker_requests',
         );
+        const jobsBeforeV1Namespace = await client.query<{ count: number }>(
+          'select count(*)::integer as count from app.deposit_jobs',
+        );
+        await client.query('savepoint v2_id_on_v1_command');
+        const v1Command = {
+          contractVersion: 1,
+          protocolMode: 'windows_companion_routine_deposit_execution_v1',
+          capability: 'kemerbet.deposit.submit.verified_receipt_amount.routine.v1',
+          operation: 'lease',
+          requestId,
+          workerInstanceId: command.workerInstanceId,
+          expectedPlatformAgentAccountId: policy.accountId,
+        };
+        const v1Call = `select app.execute_agent_platform_routine_deposit_command(
+          $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,
+          $7::timestamptz,$8::timestamptz,$9::timestamptz,
+          $10::text,$11::text,$12::text,$13::jsonb
+        )`;
+        await client.query(`set local session authorization
+          'fetanagent_routine_deposit_broker_runtime'`);
+        await expect(
+          client.query(v1Call, [...args.slice(0, 12), JSON.stringify(v1Command)]),
+        ).rejects.toThrow('The routine broker command is invalid.');
+        await client.query('rollback to savepoint v2_id_on_v1_command');
+        await client.query('release savepoint v2_id_on_v1_command');
+        expect(
+          (
+            await client.query<{ count: number }>(
+              'select count(*)::integer as count from app.routine_telebirr_broker_requests',
+            )
+          ).rows,
+        ).toEqual(before.rows);
+        expect(
+          (
+            await client.query<{ count: number }>(
+              'select count(*)::integer as count from app.deposit_jobs',
+            )
+          ).rows,
+        ).toEqual(jobsBeforeV1Namespace.rows);
         const replayTable = await client.query<{ present: boolean }>(
           "select pg_catalog.to_regclass('app.routine_telebirr_broker_replay_keys') is not null as present",
         );

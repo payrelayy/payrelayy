@@ -71,10 +71,15 @@ own guarded workflow and must pass its live capacity gate.
 ## Capacity and run envelope
 
 The production database was about 10.5 GB when compact mirrors were enabled;
-the provisioned disk was about 18 GB. These observations are not a current
-capacity authorization. Full compact history was projected at ~2.71 GB, and
-the phase-1 SHA mirrors continue to grow at roughly 100 MB/day at the sampled
-~158,000 new replay rows/day. Pruning full payloads may free reusable heap
+the provisioned disk was about 18 GB. The Owner approved a 24 GB gp3 disk on
+December 30. When applied through the guarded production release, migration
+`20261230112806` raises the two operator prune function checkpoints from
+11 GiB to 14 GiB (15,032,385,536 bytes). These observations are not a
+current capacity authorization: every run still needs fresh measured free
+space and WAL. Full compact history was projected at ~2.71 GB. Migration
+`20261230050000` stopped new writes to the phase-1 full SHA mirrors, but new
+compact fingerprints still grow at roughly 37–45 MB/day at the sampled
+~140,000–158,000 new replay rows/day. Pruning full payloads may free reusable heap
 pages, but ordinary `DELETE` and `VACUUM` do not reliably reduce physical or
 billed disk. Supabase's `pg_repack` guidance calls for free disk about twice
 the target table plus indexes. At today's sizes that is roughly 12.9 GB for
@@ -123,8 +128,8 @@ passing exact-main CI, protected `production` environment, and an explicit
 prune phrase. One run chooses one source. Its first prune run for that source
 is exactly one 250-row batch; the hard maximum is 50 batches. The SQL
 functions themselves also reject a limit above 250, set a three-second lock
-timeout and a 20-second statement timeout, and stop at an 11 GiB **pilot**
-database-size ceiling. The workflow requires the existing broker index or the
+timeout and a 20-second statement timeout, and stop at a 14 GiB
+**capacity checkpoint**. The workflow requires the existing broker index or the
 new Player age-cursor index for the selected source, and Supabase disk-utilization API
 filesystem data, at least 6 GiB free before and 5 GiB throughout, zero
 waiting locks, and less than 32 MiB **cluster-wide** WAL growth from its
@@ -134,9 +139,9 @@ zero-waiting-lock check, and the count and p95 elapsed seconds for up to 200
 recent completed Telegram media-intake jobs before and after. That media metric
 is a narrow latency proxy and does not represent all deposit or external-credit
 latency; inspect the live deposit dashboard and logs as well. The prune
-workflow also reports its slowest SQL batch. This 11 GiB cap cannot complete
-projected full mirror work and
-must not be raised without fresh capacity review.
+workflow also reports its slowest SQL batch. The 14 GiB checkpoint and
+filesystem reserves may still stop cleanup before the backlog is cleared.
+It is not a steady-state capacity policy.
 
 At 250 selected rows per batch, merely keeping pace with ~158,000 new rows/day
 needs **more than 632 batches/day** if all new rows eventually become eligible.
@@ -158,7 +163,7 @@ row deletion rate above arrivals before enabling a rolling retention schedule.
    the protected live available/provisioned filesystem bytes. Once the
    disk, WAL, backup, lock, replication, and deposit-latency gates pass, use
    `build_index`. It uses one top-level `CREATE INDEX
-CONCURRENTLY`, outside the migration runner, and monitors the 11 GiB pilot
+CONCURRENTLY`, outside the migration runner, and monitors its original 11 GiB pilot
    database ceiling, 6/5 GiB free-disk reserve, 1 GiB cluster-wide WAL, and
    waiting locks. Verify `pg_index.indisvalid` and `indisready`, index size,
    build WAL, replication lag, and deposit latency. A failed build can leave
@@ -222,13 +227,13 @@ first and subsequent sweep for both sources, sustained deletion above arrival,
 an acceptable catch-up period, and a physical page-reuse or reclaim plan.
 Set a separate failure and no-progress alert before activation; a completed
 dispatch job does not monitor the downstream workflow. Keep the 32 MiB
-cluster-wide WAL/run and 11 GiB SQL-plus-workflow pilot limits until a
+cluster-wide WAL/run and the revised 14 GiB SQL-plus-workflow checkpoint until a
 separately reviewed capacity change. Ordinary `DELETE` and `VACUUM` do not
 promise to reduce provisioned disk, and current default autovacuum thresholds
-can leave substantial dead tuples before cleanup. A cap increase requires
-measured free space, backup/restore and replica-lag checks, and database
-function migration review; changing only the workflow limit cannot raise the
-SQL function's 11 GiB stop.
+can leave substantial dead tuples before cleanup. Any later cap increase
+requires measured free space, backup/restore and replica-lag checks, and
+database function migration review; changing only the workflow limit cannot
+raise the SQL function's 14 GiB stop.
 
 Before activation, privately verify current filesystem free bytes, storage
 quota, billing and spend-cap eligibility, and projected WAL and table growth.

@@ -403,6 +403,8 @@ const compactReplayKeyMirrorsMigrationName = '20261230010000_compact_replay_key_
 const compactReplayFingerprintsMigrationName = '20261230020000_compact_replay_fingerprints.sql';
 const atomicReplayPayloadRetentionMigrationName =
   '20261230040000_atomic_replay_payload_retention_batches.sql';
+const replayRetentionCapacityCheckpointMigrationName =
+  '20261230112806_raise_replay_retention_capacity_checkpoint.sql';
 const retiredFullReplayKeyMirrorsMigrationName =
   '20261230050000_retire_full_replay_key_mirror_writes.sql';
 
@@ -946,6 +948,7 @@ describe('disposable SQL migration baseline', () => {
         name !== compactReplayKeyMirrorsMigrationName &&
         name !== compactReplayFingerprintsMigrationName &&
         name !== atomicReplayPayloadRetentionMigrationName &&
+        name !== replayRetentionCapacityCheckpointMigrationName &&
         name !== retiredFullReplayKeyMirrorsMigrationName &&
         name !== restoreDepositTransportMigrationName &&
         name !== ownerFullPaymentIdentifiersMigrationName &&
@@ -11728,6 +11731,7 @@ describe('production deposit policy cutovers', () => {
         name !== compactReplayKeyMirrorsMigrationName &&
         name !== compactReplayFingerprintsMigrationName &&
         name !== atomicReplayPayloadRetentionMigrationName &&
+        name !== replayRetentionCapacityCheckpointMigrationName &&
         name !== retiredFullReplayKeyMirrorsMigrationName,
     );
     const applied = await postCutoverClient.query<{ filename: string }>(

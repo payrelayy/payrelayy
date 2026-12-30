@@ -37,6 +37,14 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
         'insert into sql_integration.applied_migrations(filename) values($1)',
         [migrationName],
       );
+      const capacityMigrationName = '20261230112806_raise_replay_retention_capacity_checkpoint.sql';
+      await getClient().query(
+        await readFile(join(getMigrationsDirectory(), capacityMigrationName), 'utf8'),
+      );
+      await getClient().query(
+        'insert into sql_integration.applied_migrations(filename) values($1)',
+        [capacityMigrationName],
+      );
       // Player needs a separate index; broker must use its production-existing
       // certificate-and-age index, so never add a broker shortcut in tests.
       await getClient().query(
@@ -44,6 +52,40 @@ export function registerAtomicReplayPayloadRetentionSqlTests(
           on app.telegram_player_validation_http_replays (received_at)
           where canonical_path = '/v1/companion/device/player-validations:poll'`,
       );
+    });
+
+    it('raises only the two postgres-only prune checkpoints to 14 GiB', async () => {
+      const result = await getClient().query<{
+        name: string;
+        revised: number;
+        former: number;
+        security_definer: boolean;
+        acl: string;
+      }>(`select p.proname as name,
+          regexp_count(p.prosrc, '15032385536') as revised,
+          regexp_count(p.prosrc, '11811160064') as former,
+          p.prosecdef as security_definer, p.proacl::text as acl
+        from pg_proc p
+        where p.oid in (
+          'app.prune_routine_telebirr_replay_payload_batch(integer)'::regprocedure,
+          'app.prune_telegram_player_validation_poll_payload_batch(integer)'::regprocedure)
+        order by p.proname`);
+      expect(result.rows).toEqual([
+        {
+          name: 'prune_routine_telebirr_replay_payload_batch',
+          revised: 1,
+          former: 0,
+          security_definer: true,
+          acl: '{postgres=X/postgres}',
+        },
+        {
+          name: 'prune_telegram_player_validation_poll_payload_batch',
+          revised: 1,
+          former: 0,
+          security_definer: true,
+          acl: '{postgres=X/postgres}',
+        },
+      ]);
     });
 
     it('mirrors an old broker row before pruning and rejects a real replay without another attempt', async () => {

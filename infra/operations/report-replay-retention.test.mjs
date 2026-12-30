@@ -13,7 +13,7 @@ const GIB = 2 ** 30;
 const policy = {
   expected_active: false,
   minimum_free_bytes: 6 * GIB,
-  maximum_database_bytes: 11 * GIB,
+  maximum_database_bytes: 14 * GIB,
 };
 
 function source(sourceName) {
@@ -102,7 +102,7 @@ test('accepts a fresh PostgreSQL statistics collector with no reported database 
 
 test('flags both capacity guards and waiting locks while scheduler is dormant', () => {
   const data = snapshot();
-  data.database_bytes = 11 * GIB;
+  data.database_bytes = 14 * GIB;
   data.waiting_locks = 2;
   data.sources[0].progress_updated_at = '2026-12-01T00:00:00Z';
   const result = assessTelemetry({
@@ -112,7 +112,7 @@ test('flags both capacity guards and waiting locks while scheduler is dormant', 
     nowMs: NOW,
   });
   assert.equal(result.alerts.length, 3);
-  assert.ok(result.alerts.some((message) => message.includes('manual prune pilot')));
+  assert.ok(result.alerts.some((message) => message.includes('Manual replay pruning')));
   assert.ok(result.alerts.every((message) => !message.includes('progress is older')));
 });
 
@@ -171,6 +171,14 @@ test('new workflow remains manual, protected, and read only', () => {
     readFileSync(new URL('./replay-retention-monitor-policy.json', import.meta.url), 'utf8'),
   );
   assert.deepEqual(checkedInPolicy, policy);
+  const pruneWorkflow = readFileSync(
+    new URL('../../.github/workflows/production-replay-payload-prune.yml', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    pruneWorkflow,
+    new RegExp(`MAX_DATABASE_BYTES: '${checkedInPolicy.maximum_database_bytes}'`, 'u'),
+  );
   assert.match(workflow, /workflow_dispatch:/u);
   assert.doesNotMatch(workflow, /^\s+schedule:/mu);
   assert.match(workflow, /environment: production/u);

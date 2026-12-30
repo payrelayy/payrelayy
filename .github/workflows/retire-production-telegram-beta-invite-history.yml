@@ -45,7 +45,6 @@ jobs:
           [[ "$GITHUB_REF" == 'refs/heads/main' ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$CONFIRMED_MAIN_COMMIT" == "$GITHUB_SHA" ]]
           [[ "$CONFIRMED_PROJECT" == 'xzztugbgtulptnbpoelr' ]]
-          [[ "$CONFIRMED_PROJECT" != 'spzpiyxheappsfyswewl' ]]
           [[ "$CONFIRMED_RELEASE" == 'b734cd12c235c05b48d64ce308fb0fa1e0d595c4' ]]
           [[ "$CONFIRMED_OPERATION" == 'PURGE PRODUCTION TELEGRAM BETA INVITE HISTORY' ]]
 

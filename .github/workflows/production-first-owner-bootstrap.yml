@@ -37,7 +37,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  STAGING_PROJECT_REF: spzpiyxheappsfyswewl
   PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr
   PRODUCTION_POOLER_HOST: aws-0-eu-west-1.pooler.supabase.com
 
@@ -70,9 +69,7 @@ jobs:
             exit 1
           fi
 
-          if [[ "$PRODUCTION_PROJECT_REF" == "$STAGING_PROJECT_REF" ||
-                "$CONFIRMED_PRODUCTION_PROJECT_REF" != "$PRODUCTION_PROJECT_REF" ||
-                "$CONFIRMED_PRODUCTION_PROJECT_REF" == "$STAGING_PROJECT_REF" ]]; then
+          if [[ "$CONFIRMED_PRODUCTION_PROJECT_REF" != "$PRODUCTION_PROJECT_REF" ]]; then
             echo '::error::The exact production target was not confirmed.'
             exit 1
           fi

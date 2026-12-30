@@ -6,10 +6,9 @@ on:
       deployment_target:
         description: Select the exact protected environment and database trust target
         required: true
-        default: staging
+        default: production
         type: choice
         options:
-          - staging
           - production
       confirm_deployment_target:
         description: Type the selected deployment target again
@@ -44,9 +43,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  STAGING_PROJECT_REF: spzpiyxheappsfyswewl
   PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr
-  STAGING_POOLER_HOST: aws-1-eu-west-1.pooler.supabase.com
   PRODUCTION_POOLER_HOST: aws-0-eu-west-1.pooler.supabase.com
 
 jobs:
@@ -69,17 +66,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == 'refs/heads/main' ]]
-          [[ "$DEPLOYMENT_TARGET" == 'staging' || "$DEPLOYMENT_TARGET" == 'production' ]]
+          [[ "$DEPLOYMENT_TARGET" == 'production' ]]
           [[ "$CONFIRMED_DEPLOYMENT_TARGET" == "$DEPLOYMENT_TARGET" ]]
           [[ "$REQUESTED_MODE" == 'inspect' || "$REQUESTED_MODE" == 'provision' ]]
-          [[ "$STAGING_PROJECT_REF" != "$PRODUCTION_PROJECT_REF" ]]
-          if [[ "$DEPLOYMENT_TARGET" == 'staging' ]]; then
-            [[ "$CONFIRMED_PROJECT_REF" == "$STAGING_PROJECT_REF" ]]
-            [[ "$CONFIRMED_PROJECT_REF" != "$PRODUCTION_PROJECT_REF" ]]
-          else
-            [[ "$CONFIRMED_PROJECT_REF" == "$PRODUCTION_PROJECT_REF" ]]
-            [[ "$CONFIRMED_PROJECT_REF" != "$STAGING_PROJECT_REF" ]]
-          fi
+          [[ "$CONFIRMED_PROJECT_REF" == "$PRODUCTION_PROJECT_REF" ]]
           [[ "$CONFIRMED_MAIN_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$CONFIRMED_MAIN_COMMIT_SHA" == "$GITHUB_SHA" ]]
           if [[ "$REQUESTED_MODE" == 'inspect' ]]; then
@@ -236,15 +226,9 @@ jobs:
           PGPASSFILE: /dev/null
         run: |
           set -euo pipefail
-          if [[ "$DEPLOYMENT_TARGET" == 'staging' ]]; then
-            target_project_ref="$STAGING_PROJECT_REF"
-            target_pooler_host="$STAGING_POOLER_HOST"
-          elif [[ "$DEPLOYMENT_TARGET" == 'production' ]]; then
-            target_project_ref="$PRODUCTION_PROJECT_REF"
-            target_pooler_host="$PRODUCTION_POOLER_HOST"
-          else
-            exit 1
-          fi
+          [[ "$DEPLOYMENT_TARGET" == 'production' ]]
+          target_project_ref="$PRODUCTION_PROJECT_REF"
+          target_pooler_host="$PRODUCTION_POOLER_HOST"
           export PGHOST="$target_pooler_host"
           export PGUSER="postgres.$target_project_ref"
 

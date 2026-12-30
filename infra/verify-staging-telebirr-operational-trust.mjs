@@ -57,9 +57,10 @@ for (const workflow of [trustWorkflow, androidWorkflow, androidEvidenceWorkflow]
   assert.match(workflow, /telebirr-assignment-\$DEPLOYMENT_TARGET-v1/);
   assert.match(workflow, /telebirr-bridge-\$DEPLOYMENT_TARGET-v1/);
 }
-for (const workflow of [trustWorkflow, androidWorkflow]) {
+for (const workflow of [androidWorkflow]) {
   assert.match(workflow, /options:\s*\r?\n\s+- staging\s*\r?\n\s+- production/);
 }
+assert.match(trustWorkflow, /options:\s*\r?\n\s+- production/);
 assert.match(androidEvidenceWorkflow, /options:\s*\r?\n\s+- production/);
 
 for (const workflow of [androidWorkflow, androidEvidenceWorkflow]) {
@@ -70,13 +71,11 @@ for (const workflow of [androidWorkflow, androidEvidenceWorkflow]) {
   assert.match(workflow, /VERIFIER_DEPLOYMENT_TARGET/);
 }
 
-assert.match(trustWorkflow, /STAGING_PROJECT_REF: spzpiyxheappsfyswewl/);
 assert.match(trustWorkflow, /PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr/);
-assert.match(trustWorkflow, /STAGING_POOLER_HOST: aws-1-eu-west-1\.pooler\.supabase\.com/);
 assert.match(trustWorkflow, /PRODUCTION_POOLER_HOST: aws-0-eu-west-1\.pooler\.supabase\.com/);
 assert.match(trustWorkflow, /confirm_project_ref:/);
-assert.match(trustWorkflow, /CONFIRMED_PROJECT_REF.*STAGING_PROJECT_REF/s);
 assert.match(trustWorkflow, /CONFIRMED_PROJECT_REF.*PRODUCTION_PROJECT_REF/s);
+assert.doesNotMatch(trustWorkflow, /STAGING_PROJECT_REF|STAGING_POOLER_HOST/u);
 assert.match(trustWorkflow, /--set=deployment_target="\$DEPLOYMENT_TARGET"/);
 assert.match(trustWorkflow, /provision-trust-only-no-pilot/);
 assert.match(trustWorkflow, /openssl pkey -inform DER/g);

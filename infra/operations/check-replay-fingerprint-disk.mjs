@@ -65,8 +65,8 @@ export function parseDatabaseFilesystemMetrics(body, projectRef, provisionedByte
     throw new Error('Exactly one provisioned database filesystem must be identified.');
   }
   const disk = candidates[0];
-  if (disk.node_filesystem_readonly !== undefined && disk.node_filesystem_readonly !== 0) {
-    throw new Error('Database filesystem is read-only.');
+  if (disk.node_filesystem_readonly !== 0) {
+    throw new Error('Database filesystem writable status is unavailable or read-only.');
   }
   if (disk.node_filesystem_avail_bytes > disk.node_filesystem_size_bytes) {
     throw new Error('Available database disk exceeds provisioned size.');

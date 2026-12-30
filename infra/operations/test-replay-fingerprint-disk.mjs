@@ -29,6 +29,7 @@ test('fails closed for missing, ambiguous, read-only, or wrong-sized disks', () 
   const available = metric('node_filesystem_avail_bytes', 7 * 2 ** 30);
   const provisioned = metric('node_filesystem_size_bytes', size);
   assert.throws(() => parseDatabaseFilesystemMetrics(available, project, size));
+  assert.throws(() => parseDatabaseFilesystemMetrics(available + provisioned, project, size));
   assert.throws(() =>
     parseDatabaseFilesystemMetrics(
       available +

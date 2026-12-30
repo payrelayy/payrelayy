@@ -52,8 +52,8 @@ transaction, leaving its cursor unchanged. An enabled live mirror is required
 on every call. Source rows remain immutable. Resuming a batch is safe even if
 some keys were inserted earlier by a live trigger.
 
-Every function call also stops at 11 GiB of database size. This is a first
-checkpoint, deliberately below the projected ~12.3 GiB database size after
+Every function call also stops at 11 GiB of database size. This is a **pilot
+checkpoint**, deliberately below the projected ~12.3 GiB database size after
 a full backfill. Raising it requires a new reviewed migration and measured
 physical/WAL headroom.
 
@@ -81,8 +81,10 @@ at 32 MiB of cluster-wide WAL growth or below 5 GiB available. It checks all
 gates again after the last batch. Metrics API failure, ambiguous disk metrics,
 missing token scope, stale/missing migration, or malformed results fail closed.
 The [published metric sample](https://github.com/supabase/supabase-grafana/blob/main/docs/metrics.md)
-contains `node_filesystem_avail_bytes` and `node_filesystem_size_bytes` for
-the database service. Supabase says the scrape refreshes about once per minute,
+contains `node_filesystem_avail_bytes`, `node_filesystem_size_bytes`, and
+`node_filesystem_readonly` for the database service. The parser requires the
+read-only metric to be present and exactly zero. Supabase says the scrape
+refreshes about once per minute,
 so the large free-disk buffer and tiny committed batches remain essential.
 The Metrics API token needs project Logs read permission; the disk-config API
 also needs `infra_disk_config_read`.
@@ -98,7 +100,7 @@ If repeated pilot runs remain healthy, a separately reviewed cap increase to
 keys and 28 MB of expected WAL, still below the measured 32 MiB run gate.
 The full 10.10 million-row backlog would then require about 169 such runs.
 Seven runs/day implies about 24 days, 12/day about 14 days, **only if** disk
-headroom and latency allow every run. The fixed 11 GiB checkpoint will stop
+headroom and latency allow every run. The fixed 11 GiB pilot checkpoint will stop
 well before completion unless separately raised after a capacity review.
 
 ## Rollback and physical reclaim

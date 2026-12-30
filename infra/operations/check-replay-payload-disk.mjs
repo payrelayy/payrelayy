@@ -1,91 +1,76 @@
-// A read-only, fail-closed disk preflight for the manual replay payload prune.
-// Supabase metrics are refreshed about once a minute; every batch is still
-// bounded independently by the SQL function and the workflow's WAL budget.
-const numeric = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
-const metricLine =
-  /^(node_filesystem_(?:avail_bytes|size_bytes|readonly))\{([^}]*)\}\s+([^\s]+)(?:\s+\d+)?$/u;
-const labelPart = /([a-zA-Z_][a-zA-Z0-9_]*)="((?:\\.|[^"\\])*)"(?:,|$)/guy;
+// Read-only, fail-closed filesystem preflight for manual replay retention.
+// Use Supabase's project disk-utilization API, whose timestamp and filesystem
+// byte counters come from the same response and require only Disk config: Read.
+const gib = 2 ** 30;
+const maxResponseLength = 16_384;
+const utcTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|\+00:00)$/u;
 
-function parseLabels(raw) {
-  const labels = {};
-  let offset = 0;
-  while (offset < raw.length) {
-    labelPart.lastIndex = offset;
-    const match = labelPart.exec(raw);
-    if (!match) throw new Error('Malformed database filesystem metric labels.');
-    if (Object.hasOwn(labels, match[1])) throw new Error('Duplicate metric label.');
-    labels[match[1]] = match[2].replace(/\\(.)/gu, '$1');
-    offset = labelPart.lastIndex;
+export function parseDatabaseDiskUtilization(body, nowMs = Date.now()) {
+  if (typeof body !== 'string' || body.length > maxResponseLength || !Number.isSafeInteger(nowMs)) {
+    throw new Error('Invalid database disk-utilization response.');
   }
-  return labels;
-}
-
-export function parseDatabaseFilesystemMetrics(body, projectRef, provisionedBytes) {
+  let payload;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    throw new Error('Invalid database disk-utilization JSON.');
+  }
+  const timestamp = payload?.timestamp;
+  if (typeof timestamp !== 'string' || !utcTimestamp.test(timestamp)) {
+    throw new Error('Database disk-utilization timestamp is unavailable or not UTC.');
+  }
+  const observedMs = Date.parse(timestamp);
   if (
-    typeof body !== 'string' ||
-    body.length > 8_000_000 ||
-    !/^[a-z0-9]{20}$/u.test(projectRef) ||
-    !Number.isSafeInteger(provisionedBytes) ||
-    provisionedBytes < 8 * 2 ** 30
+    !Number.isFinite(observedMs) ||
+    observedMs > nowMs + 60_000 ||
+    nowMs - observedMs > 5 * 60_000
   ) {
-    throw new Error('Invalid database metrics preflight input.');
+    throw new Error('Database disk-utilization measurement is stale or in the future.');
   }
-  const devices = new Map();
-  for (const line of body.split(/\r?\n/u)) {
-    if (!line.startsWith('node_filesystem_')) continue;
-    const match = metricLine.exec(line);
-    if (!match) continue;
-    const labels = parseLabels(match[2]);
-    if (labels.supabase_project_ref !== projectRef || labels.service_type !== 'db') {
-      continue;
-    }
-    if (!labels.mountpoint?.startsWith('/') || !labels.device || !labels.fstype) continue;
-    if (['tmpfs', 'devtmpfs', 'overlay'].includes(labels.fstype)) continue;
-    if (!numeric.test(match[3])) throw new Error('Invalid database disk metric value.');
-    const value = Number(match[3]);
-    if (!Number.isSafeInteger(value) || value < 0) {
-      throw new Error('Invalid database disk metric magnitude.');
-    }
-    const deviceKey = [labels.device, labels.fstype, labels.mountpoint].join('|');
-    const metrics = devices.get(deviceKey) ?? {};
-    if (Object.hasOwn(metrics, match[1])) {
-      throw new Error('Duplicate database disk metric.');
-    }
-    metrics[match[1]] = value;
-    devices.set(deviceKey, metrics);
+  const sizeBytes = payload?.metrics?.fs_size_bytes;
+  const availableBytes = payload?.metrics?.fs_avail_bytes;
+  const usedBytes = payload?.metrics?.fs_used_bytes;
+  if (
+    !Number.isSafeInteger(sizeBytes) ||
+    sizeBytes < 8 * gib ||
+    sizeBytes > 65_536 * gib ||
+    !Number.isSafeInteger(availableBytes) ||
+    availableBytes < 0 ||
+    !Number.isSafeInteger(usedBytes) ||
+    usedBytes < 0 ||
+    availableBytes > sizeBytes ||
+    usedBytes > sizeBytes ||
+    availableBytes + usedBytes > sizeBytes
+  ) {
+    throw new Error('Database disk-utilization byte counters are inconsistent.');
   }
-  const candidates = [...devices.values()].filter(
-    (metrics) =>
-      Number.isSafeInteger(metrics.node_filesystem_avail_bytes) &&
-      Number.isSafeInteger(metrics.node_filesystem_size_bytes) &&
-      metrics.node_filesystem_size_bytes >= provisionedBytes * 0.8 &&
-      metrics.node_filesystem_size_bytes <= provisionedBytes * 1.2,
-  );
-  if (candidates.length !== 1) {
-    throw new Error('Exactly one provisioned database filesystem must be identified.');
-  }
-  const disk = candidates[0];
-  if (disk.node_filesystem_readonly !== 0) {
-    throw new Error('Database filesystem writable status is unavailable or read-only.');
-  }
-  if (disk.node_filesystem_avail_bytes > disk.node_filesystem_size_bytes) {
-    throw new Error('Available database disk exceeds provisioned size.');
-  }
-  return {
-    availableBytes: disk.node_filesystem_avail_bytes,
-    sizeBytes: disk.node_filesystem_size_bytes,
-  };
+  return { availableBytes, sizeBytes };
 }
 
-async function fetchText(url, token) {
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error(`Supabase disk preflight returned HTTP ${response.status}.`);
+async function fetchDiskUtilization(projectRef, token) {
+  const url = `https://api.supabase.com/v1/projects/${projectRef}/config/disk/util`;
+  let response;
+  try {
+    response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new Error('Supabase disk-utilization request failed.');
+  }
+  if (!response.ok) {
+    const scope = response.status === 403 ? ' Check Disk config: Read only permission.' : '';
+    throw new Error(`Supabase disk-utilization endpoint returned HTTP ${response.status}.${scope}`);
+  }
   const length = Number(response.headers.get('content-length') ?? 0);
-  if (length > 8_000_000) throw new Error('Supabase disk response was too large.');
-  return response.text();
+  if (!Number.isSafeInteger(length) || length < 0 || length > maxResponseLength) {
+    throw new Error('Supabase disk-utilization response was too large.');
+  }
+  const body = await response.text();
+  if (body.length > maxResponseLength) {
+    throw new Error('Supabase disk-utilization response was too large.');
+  }
+  return body;
 }
 
 async function main() {
@@ -96,25 +81,11 @@ async function main() {
     !/^[a-z0-9]{20}$/u.test(projectRef ?? '') ||
     !token ||
     !Number.isSafeInteger(minimumFree) ||
-    minimumFree < 5 * 2 ** 30
+    minimumFree < 5 * gib
   ) {
     throw new Error('Protected disk preflight configuration is incomplete.');
   }
-  const base = `https://api.supabase.com/v1/projects/${projectRef}`;
-  const [diskConfigBody, metricsBody] = await Promise.all([
-    fetchText(`${base}/config/disk`, token),
-    fetchText(`${base}/analytics/metrics`, token),
-  ]);
-  const diskConfig = JSON.parse(diskConfigBody);
-  const sizeGb = diskConfig?.attributes?.size_gb;
-  if (!Number.isFinite(sizeGb) || sizeGb < 8 || sizeGb > 65_536) {
-    throw new Error('Supabase provisioned disk size is unavailable.');
-  }
-  const disk = parseDatabaseFilesystemMetrics(
-    metricsBody,
-    projectRef,
-    Math.round(sizeGb * 2 ** 30),
-  );
+  const disk = parseDatabaseDiskUtilization(await fetchDiskUtilization(projectRef, token));
   if (process.env.REPLAY_DISK_REPORT_ONLY !== '1' && disk.availableBytes < minimumFree) {
     throw new Error('Database filesystem is below the free-disk reserve.');
   }

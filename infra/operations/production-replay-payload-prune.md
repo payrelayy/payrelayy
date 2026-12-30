@@ -101,7 +101,7 @@ extrapolation to roughly five million rows is about 112 MB of index and
 equal-timestamp group could make incremental sort slower; the 20-second SQL
 batch timeout must fail closed without advancing the cursor.
 The live filesystem available bytes are not exposed by the read-only
-connector and must be measured by the protected Metrics API preflight. A BRIN
+connector and must be measured by the protected [Supabase disk-utilization API](https://supabase.com/docs/reference/api/v1-get-disk-utilization) preflight. Its `config/disk/util` endpoint needs `Disk config: Read only` permission (`infra_disk_config_read`) and returns the filesystem size, available bytes, and timestamp together. Measurements older than five minutes fail closed. A BRIN
 alternative would need its own bounded, tie-safe lookup proof before use.
 Read-only preflight reports the measured bytes and whether the six GiB reserve
 is met even if it is below the reserve; build and prune modes still fail closed
@@ -121,7 +121,7 @@ is exactly one 250-row batch; the hard maximum is 50 batches. The SQL
 functions themselves also reject a limit above 250, set a three-second lock
 timeout and a 20-second statement timeout, and stop at an 11 GiB **pilot**
 database-size ceiling. The workflow requires the existing broker index or the
-new Player age-cursor index for the selected source, and Supabase Metrics API
+new Player age-cursor index for the selected source, and Supabase disk-utilization API
 filesystem data, at least 6 GiB free before and 5 GiB throughout, zero
 waiting locks, and less than 32 MiB **cluster-wide** WAL growth from its
 initial LSN. Missing or changed metrics fail closed. It measures again after
@@ -161,7 +161,7 @@ CONCURRENTLY`, outside the migration runner, and monitors the 11 GiB pilot
    an invalid index and must be repaired under a new review. The Player prune
    function fails closed until the exact index exists. Verify that the
    existing broker index remains valid before its pilot.
-3. Inspect a current backup/restore point and live Metrics API disk values.
+3. Inspect a current backup/restore point and live disk-utilization API values.
    Run `production-replay-payload-prune.yml` in `preflight_only` for each
    source. Confirm zero waiting locks and that recent deposit latency and
    replication lag are normal.

@@ -1,0 +1,118 @@
+name: Production replay retention read-only monitor
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production_project_ref:
+        description: Exact production Supabase project ref
+        required: true
+        type: string
+      confirm_main_commit_sha:
+        description: Exact reviewed main commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-production-release
+  cancel-in-progress: false
+
+env:
+  PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr
+  PRODUCTION_DATABASE_POOLER_HOST: aws-0-eu-west-1.pooler.supabase.com
+
+jobs:
+  validate:
+    name: Require exact production project and reviewed main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CONFIRMED_PROJECT: ${{ inputs.confirm_production_project_ref }}
+      CONFIRMED_COMMIT: ${{ inputs.confirm_main_commit_sha }}
+    steps:
+      - name: Validate read-only target
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == 'refs/heads/main' ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$CONFIRMED_COMMIT" == "$GITHUB_SHA" ]]
+          [[ "$CONFIRMED_PROJECT" == "$PRODUCTION_PROJECT_REF" ]]
+
+  report:
+    name: Measure retention, filesystem and recent prune runs
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out reviewed main without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Require passing exact-main production CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node infra/operations/require-production-ci.mjs
+
+      - name: Collect read-only database and filesystem snapshot
+        shell: bash
+        env:
+          SUPABASE_DISK_READ_TOKEN: ${{ secrets.SUPABASE_DISK_READ_TOKEN }}
+          SUPABASE_CA_CERTIFICATE_PEM: ${{ secrets.SUPABASE_CA_CERTIFICATE_PEM }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: '5432'
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_replay_retention_monitor
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=20000 -c lock_timeout=1000'
+          REPLAY_DISK_REPORT_ONLY: '1'
+          REPLAY_MIN_FREE_BYTES: '6442450944'
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$SUPABASE_DISK_READ_TOKEN" && -n "$SUPABASE_CA_CERTIFICATE_PEM" && -n "$PGPASSWORD" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          protected="$(mktemp -d "$RUNNER_TEMP/replay-retention-monitor.XXXXXX")"
+          cleanup() {
+            local status=$?
+            trap - EXIT INT TERM
+            if [[ -d "$protected" && ! -L "$protected" && "$(realpath -- "$protected")" == "$protected" ]]; then
+              rm -f -- "$protected/ca.crt" "$protected/sql.json" "$protected/disk.txt"
+              rmdir -- "$protected" || status=1
+            else
+              status=1
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          printf '%s\n' "$SUPABASE_CA_CERTIFICATE_PEM" >"$protected/ca.crt"
+          chmod 0600 "$protected/ca.crt"
+          openssl x509 -in "$protected/ca.crt" -noout -checkend 0 >/dev/null
+          export PGSSLROOTCERT="$protected/ca.crt"
+          export REPLAY_SQL_SNAPSHOT_PATH="$protected/sql.json"
+          export REPLAY_DISK_COUNTERS_PATH="$protected/disk.txt"
+          timeout --signal=TERM --kill-after=5s 35s \
+            node infra/operations/check-replay-payload-disk.mjs >"$REPLAY_DISK_COUNTERS_PATH"
+          timeout --signal=TERM --kill-after=5s 35s \
+            psql -X --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+              --file=infra/sql/production-replay-retention-telemetry.sql >"$REPLAY_SQL_SNAPSHOT_PATH"
+          node infra/operations/report-replay-retention.mjs

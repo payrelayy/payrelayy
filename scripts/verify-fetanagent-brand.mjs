@@ -29,6 +29,14 @@ const exactRepositoryIdentityLines = new Map([
     new Set([`const REPOSITORY = '${repositorySlug}/${repositorySlug}';`]),
   ],
   [
+    'infra/operations/report-replay-retention.mjs',
+    new Set([`const REPOSITORY = '${repositorySlug}/${repositorySlug}';`]),
+  ],
+  [
+    'infra/operations/report-replay-retention.test.mjs',
+    new Set([`    repository: { full_name: '${repositorySlug}/${repositorySlug}' },`]),
+  ],
+  [
     'infra/operations/start-activation-diagnostic-receiver.mjs',
     new Set([`const REPOSITORY = '${repositorySlug}/${repositorySlug}';`]),
   ],

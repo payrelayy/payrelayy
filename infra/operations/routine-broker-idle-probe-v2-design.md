@@ -2,7 +2,7 @@
 
 This is an inactive implementation and disposable test fixture. The additive
 preparation SQL is in
-`supabase/migrations/20261230132000_prepare_routine_broker_idle_probe_v2.sql`.
+`supabase/migrations/20261230141000_prepare_routine_broker_idle_probe_v2.sql`.
 It installs no runtime grant. The server route and Companion consumer exist behind separate
 default-off `INTERNAL_COMPANION_ROUTINE_IDLE_PROBE_V2_ENABLED` flags in their
 respective protected environments; there is no production grant or deployment. The current

@@ -1,10 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
 
-import { createPairedDevice } from './companion-exact-five-lookup.suite.js';
+import {
+  claimSql,
+  createPairedDevice,
+  idlePollValues,
+  retireLegacyProfiles,
+} from './companion-exact-five-lookup.suite.js';
 
 const draftSql = new URL(
   '../../../infra/operations/draft-companion-poll-replay-retention.sql',
@@ -97,6 +103,7 @@ export function registerCompanionPollReplayRetentionProofSqlTests(
   getClient: () => Client,
   getOwnerAdminId: () => string,
   getOwnerAuthUserId: () => string,
+  createPeerClient: () => Client,
 ): void {
   describe('disabled Companion poll replay retention proof', () => {
     it('preserves Owner last-seen and all three keys while deleting only old polls', async () => {
@@ -261,5 +268,152 @@ export function registerCompanionPollReplayRetentionProofSqlTests(
         await client.query('rollback');
       }
     });
+
+    it('keeps a future-dated poll out of Owner status until its timestamp arrives', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await disablePairingSwitchesInDisposableTransaction(client);
+        const paired = await createPairedDevice(client, getOwnerAdminId());
+        const certificateId = String(paired.certificateBody.certificateId);
+        await client.query(await readFile(draftSql, 'utf8'));
+        const futureAt = new Date(Date.now() + 5_000);
+        const futurePoll = replay(pollPath, futureAt);
+        await insertReplay(client, certificateId, futurePoll);
+
+        expect(await ownerLastSeen(client, getOwnerAuthUserId())).toBeNull();
+        expect(
+          (
+            await client.query(
+              `select count(*)::integer as count
+                from app.agent_platform_companion_poll_last_seen
+                where certificate_id = $1::uuid`,
+              [certificateId],
+            )
+          ).rows,
+        ).toEqual([{ count: 0 }]);
+
+        await delay(Math.max(0, futureAt.getTime() - Date.now() + 100));
+        expect((await ownerLastSeen(client, getOwnerAuthUserId()))?.getTime()).toBe(
+          futureAt.getTime(),
+        );
+        expect(
+          (
+            await client.query(
+              `select count(*)::integer as count
+                from app.agent_platform_companion_poll_last_seen
+                where certificate_id = $1::uuid`,
+              [certificateId],
+            )
+          ).rows,
+        ).toEqual([{ count: 0 }]);
+      } finally {
+        await client.query('rollback');
+      }
+    }, 15_000);
+
+    it('rejects a real signed-poll SQL handler racing an uncommitted old-poll prune', async () => {
+      const client = getClient();
+      let paired!: Awaited<ReturnType<typeof createPairedDevice>>;
+      let oldPoll!: Replay;
+      await client.query('begin');
+      try {
+        await disablePairingSwitchesInDisposableTransaction(client);
+        paired = await createPairedDevice(client, getOwnerAdminId());
+        await retireLegacyProfiles(client);
+        const certificateId = String(paired.certificateBody.certificateId);
+        const originalRequest = idlePollValues(paired);
+        oldPoll = {
+          replayIdentity: String(originalRequest[0]),
+          bodyDigest: String(originalRequest[1]),
+          requestId: String(originalRequest[2]),
+          path: pollPath,
+          receivedAt: new Date(Date.now() - 8 * 24 * 60 * 60_000),
+        };
+        oldPoll.receivedAt.setMilliseconds(0);
+        await insertReplay(client, certificateId, oldPoll);
+        await client.query(await readFile(draftSql, 'utf8'));
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback');
+        throw error;
+      }
+
+      const peer = createPeerClient();
+      await peer.connect();
+      let pruneTransactionOpen = false;
+      try {
+        const peerPid = (await peer.query<{ pid: number }>('select pg_backend_pid() as pid'))
+          .rows[0]!.pid;
+        await client.query('begin');
+        pruneTransactionOpen = true;
+        expect(
+          (
+            await client.query(`select app.prune_agent_platform_companion_poll_replay_batch(1)
+                as count`)
+          ).rows,
+        ).toEqual([{ count: 1 }]);
+
+        const repeatedReplayIdentity = idlePollValues(paired);
+        repeatedReplayIdentity[0] = oldPoll.replayIdentity;
+        const pending = peer.query(claimSql, repeatedReplayIdentity).then(
+          (result) => ({ result, error: null }),
+          (error: unknown) => ({ result: null, error }),
+        );
+        let waitedForUncommittedDelete = false;
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          const activity = await client.query<{ wait_event_type: string | null }>(
+            `select wait_event_type from pg_stat_activity where pid = $1::integer`,
+            [peerPid],
+          );
+          if (activity.rows[0]?.wait_event_type === 'Lock') {
+            waitedForUncommittedDelete = true;
+            break;
+          }
+          await delay(50);
+        }
+        expect(waitedForUncommittedDelete).toBe(true);
+        await client.query('commit');
+        pruneTransactionOpen = false;
+        const raced = await pending;
+        expect(raced.error).toBeNull();
+        expect(raced.result?.rows).toEqual([]);
+
+        for (const [index, reusedValue] of [
+          [1, oldPoll.bodyDigest],
+          [2, oldPoll.requestId],
+        ] as const) {
+          const repeated = idlePollValues(paired);
+          repeated[index] = reusedValue;
+          expect((await peer.query(claimSql, repeated)).rows).toEqual([]);
+        }
+        expect((await peer.query(claimSql, idlePollValues(paired))).rows[0]).toMatchObject({
+          claim_state: 'none',
+        });
+        expect(
+          (
+            await client.query(
+              `select count(*)::integer as count
+                from app.agent_platform_companion_http_request_replays
+                where replay_identity = $1`,
+              [oldPoll.replayIdentity],
+            )
+          ).rows,
+        ).toEqual([{ count: 0 }]);
+        expect(
+          (
+            await client.query(
+              `select count(*)::integer as count
+                from app.agent_platform_companion_http_replay_fingerprints
+                where replay_identity = $1::uuid`,
+              [oldPoll.replayIdentity.slice(7, 39)],
+            )
+          ).rows,
+        ).toEqual([{ count: 1 }]);
+      } finally {
+        if (pruneTransactionOpen) await client.query('rollback');
+        await peer.end();
+      }
+    }, 15_000);
   });
 }

@@ -12353,11 +12353,6 @@ describe('production deposit policy cutovers', () => {
         user: 'fetanagent_routine_deposit_broker_runtime',
       }),
   );
-  registerCompanionPollReplayRetentionProofSqlTests(
-    () => postCutoverClient,
-    () => postCutoverOwnerAdminId,
-    () => ownerAuthUserId,
-  );
   registerAtomicReplayPayloadRetentionSqlTests(
     () => postCutoverClient,
     () => postCutoverOwnerAdminId,
@@ -12390,5 +12385,11 @@ describe('production deposit policy cutovers', () => {
         ssl: false,
         user: 'fetanagent_routine_deposit_broker_runtime',
       }),
+  );
+  registerCompanionPollReplayRetentionProofSqlTests(
+    () => postCutoverClient,
+    () => postCutoverOwnerAdminId,
+    () => ownerAuthUserId,
+    () => createSqlIntegrationClient(environment, environment.postCutoverHost),
   );
 });

@@ -30,9 +30,10 @@ The replacement immutable trigger rechecks age, path, all keys, summary, and
 the absence of incoming foreign keys. A result submit, missing or conflicting
 key, unexpected foreign key, or non-operator caller fails closed. The source
 table retains its immutable update and truncate protection. The disposable
-proof exercises last-seen continuity, fresh and result-submit exclusions,
-all three duplicate keys, direct-delete rejection, key conflict rollback,
-and batch limits.
+proof exercises last-seen continuity, future-dated poll timing, fresh and
+result-submit exclusions, all three duplicate keys through both direct
+inserts and the real signed-poll SQL intake, a concurrent uncommitted prune
+race, direct-delete rejection, key conflict rollback, and batch limits.
 
 Before any release, independently review the SQL privileges and live foreign
 key inventory; measure the Companion table and index sizes, insert latency,

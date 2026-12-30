@@ -16,8 +16,7 @@ const policy = {
   maximum_batches: { broker: 1, player_validation: 1 },
 };
 
-function snapshot(observedAt, brokerInserts, playerInserts, brokerPruned = 0,
-  playerPruned = 0) {
+function snapshot(observedAt, brokerInserts, playerInserts, brokerPruned = 0, playerPruned = 0) {
   return {
     observed_at: observedAt,
     session_user: 'postgres',
@@ -52,23 +51,34 @@ test('compares three days of protected counters without claiming a seven-day swe
   const result = estimateReplayRetentionCapacity({ earlier, later, policy });
   assert.equal(result.representativeWindow, true);
   assert.equal(result.scheduleEnabled, false);
-  assert.deepEqual(result.results.map((row) => ({
-    source: row.source,
-    insertsPerDay: row.sampledAllSourceInsertsPerDay,
-    durablePrunesPerDay: row.durablePrunesPerDay,
-    requiredBatches: row.batchesPerDayForSampledInserts,
-    proposedCapacity: row.proposedRowsPerDay,
-    coversSample: row.proposedCapacityCoversSampledInserts,
-  })), [
-    {
-      source: 'broker', insertsPerDay: 2_000, durablePrunesPerDay: 666,
-      requiredBatches: 8, proposedCapacity: 6_000, coversSample: true,
-    },
-    {
-      source: 'player_validation', insertsPerDay: 10_000, durablePrunesPerDay: 333,
-      requiredBatches: 40, proposedCapacity: 6_000, coversSample: false,
-    },
-  ]);
+  assert.deepEqual(
+    result.results.map((row) => ({
+      source: row.source,
+      insertsPerDay: row.sampledAllSourceInsertsPerDay,
+      durablePrunesPerDay: row.durablePrunesPerDay,
+      requiredBatches: row.batchesPerDayForSampledInserts,
+      proposedCapacity: row.proposedRowsPerDay,
+      coversSample: row.proposedCapacityCoversSampledInserts,
+    })),
+    [
+      {
+        source: 'broker',
+        insertsPerDay: 2_000,
+        durablePrunesPerDay: 666,
+        requiredBatches: 8,
+        proposedCapacity: 6_000,
+        coversSample: true,
+      },
+      {
+        source: 'player_validation',
+        insertsPerDay: 10_000,
+        durablePrunesPerDay: 333,
+        requiredBatches: 40,
+        proposedCapacity: 6_000,
+        coversSample: false,
+      },
+    ],
+  );
   const report = renderReplayRetentionCapacity(result);
   assert.match(report, /Checked-in prune schedule enabled: no/u);
   assert.match(report, /sampled rates, not a future traffic limit/u);
@@ -84,9 +94,15 @@ test('treats a short post-cutover window as an estimate, never schedule evidence
   const result = estimateReplayRetentionCapacity({ earlier, later, policy });
   assert.equal(result.representativeWindow, false);
   assert.match(renderReplayRetentionCapacity(result), /shorter than three days/u);
-  assert.throws(() => estimateReplayRetentionCapacity({
-    earlier, later: { ...later, observed_at: '2026-12-30T21:30:00Z' }, policy,
-  }), /one hour through fourteen days/u);
+  assert.throws(
+    () =>
+      estimateReplayRetentionCapacity({
+        earlier,
+        later: { ...later, observed_at: '2026-12-30T21:30:00Z' },
+        policy,
+      }),
+    /one hour through fourteen days/u,
+  );
 });
 
 test('observed prune rate never rounds a rare deletion up to one per day', () => {
@@ -101,38 +117,74 @@ test('observed prune rate never rounds a rare deletion up to one per day', () =>
 test('refuses changed stats reset, reversed counters, or malformed protected snapshots', () => {
   const earlier = snapshot('2026-12-30T21:00:00Z', 5_000_000, 5_000_000);
   const later = snapshot('2027-01-01T21:00:00Z', 5_001_000, 5_002_000);
-  assert.throws(() => estimateReplayRetentionCapacity({
-    earlier, later: { ...later, database_stats_reset: '2026-12-31T00:00:00Z' }, policy,
-  }), /statistics were reset/u);
+  assert.throws(
+    () =>
+      estimateReplayRetentionCapacity({
+        earlier,
+        later: { ...later, database_stats_reset: '2026-12-31T00:00:00Z' },
+        policy,
+      }),
+    /statistics were reset/u,
+  );
   const decreased = structuredClone(later);
   decreased.sources[0].rows_inserted_since_stats_reset -= 2_000;
-  assert.throws(() => estimateReplayRetentionCapacity({ earlier, later: decreased, policy }),
-    /counters moved backward/u);
-  assert.throws(() => estimateReplayRetentionCapacity({
-    earlier: { ...earlier, transaction_read_only: 'off' }, later, policy,
-  }), /protected read-only/u);
-  assert.throws(() => estimateReplayRetentionCapacity({
-    earlier, later: { ...later, sources: [later.sources[0], later.sources[0]] }, policy,
-  }), /invalid source counters/u);
+  assert.throws(
+    () => estimateReplayRetentionCapacity({ earlier, later: decreased, policy }),
+    /counters moved backward/u,
+  );
+  assert.throws(
+    () =>
+      estimateReplayRetentionCapacity({
+        earlier: { ...earlier, transaction_read_only: 'off' },
+        later,
+        policy,
+      }),
+    /protected read-only/u,
+  );
+  assert.throws(
+    () =>
+      estimateReplayRetentionCapacity({
+        earlier,
+        later: { ...later, sources: [later.sources[0], later.sources[0]] },
+        policy,
+      }),
+    /invalid source counters/u,
+  );
   const missingFingerprint = structuredClone(later);
   missingFingerprint.sources[0].fingerprint_exists = false;
-  assert.throws(() => estimateReplayRetentionCapacity({
-    earlier, later: missingFingerprint, policy,
-  }), /invalid source counters/u);
+  assert.throws(
+    () =>
+      estimateReplayRetentionCapacity({
+        earlier,
+        later: missingFingerprint,
+        policy,
+      }),
+    /invalid source counters/u,
+  );
   const unsafe = structuredClone(later);
   unsafe.sources[1].rows_inserted_since_stats_reset = Number.MAX_SAFE_INTEGER + 1;
-  assert.throws(() => estimateReplayRetentionCapacity({ earlier, later: unsafe, policy }),
-    /invalid source counters/u);
+  assert.throws(
+    () => estimateReplayRetentionCapacity({ earlier, later: unsafe, policy }),
+    /invalid source counters/u,
+  );
 });
 
 test('requires a checked-in bounded schedule policy but never activates it', () => {
   const earlier = snapshot('2026-12-30T21:00:00Z', 1, 1);
   const later = snapshot('2027-01-01T21:00:00Z', 2, 2);
-  assert.throws(() => estimateReplayRetentionCapacity({
-    earlier, later, policy: { enabled: true, maximum_batches: { broker: 26, player_validation: 1 } },
-  }), /invalid checked-in schedule policy/u);
+  assert.throws(
+    () =>
+      estimateReplayRetentionCapacity({
+        earlier,
+        later,
+        policy: { enabled: true, maximum_batches: { broker: 26, player_validation: 1 } },
+      }),
+    /invalid checked-in schedule policy/u,
+  );
   const result = estimateReplayRetentionCapacity({
-    earlier, later, policy: { ...policy, maximum_batches: { broker: 25, player_validation: 25 } },
+    earlier,
+    later,
+    policy: { ...policy, maximum_batches: { broker: 25, player_validation: 25 } },
   });
   assert.equal(result.results[0].proposedRowsPerDay, 150_000);
   assert.equal(result.scheduleEnabled, false);
@@ -147,9 +199,10 @@ test('operator can compare two private SQL snapshots without echoing unrelated f
   const earlierPath = join(scratch, 'earlier.json');
   const laterPath = join(scratch, 'later.json');
   await writeFile(earlierPath, JSON.stringify(earlier));
-  await writeFile(laterPath,
-    JSON.stringify(snapshot('2027-01-02T21:00:00Z', 7_000, 8_000)));
-  const calculator = fileURLToPath(new URL('./estimate-replay-retention-capacity.mjs', import.meta.url));
+  await writeFile(laterPath, JSON.stringify(snapshot('2027-01-02T21:00:00Z', 7_000, 8_000)));
+  const calculator = fileURLToPath(
+    new URL('./estimate-replay-retention-capacity.mjs', import.meta.url),
+  );
   const estimate = spawnSync(process.execPath, [calculator, earlierPath, laterPath], {
     encoding: 'utf8',
   });
@@ -159,13 +212,17 @@ test('operator can compare two private SQL snapshots without echoing unrelated f
   assert.doesNotMatch(estimate.stdout, /FT-PRIVATE|PRIVATE-PLAYER|payment_reference|player_id/u);
   const malformedPath = join(scratch, 'malformed.json');
   await writeFile(malformedPath, '{"payment_reference":"FT-PRIVATE-TEST-VALUE",');
-  const malformed = spawnSync(process.execPath,
-    [calculator, malformedPath, laterPath], { encoding: 'utf8' });
+  const malformed = spawnSync(process.execPath, [calculator, malformedPath, laterPath], {
+    encoding: 'utf8',
+  });
   assert.equal(malformed.status, 1);
   assert.match(malformed.stderr, /invalid private snapshot JSON/u);
   assert.doesNotMatch(malformed.stderr, /FT-PRIVATE-TEST-VALUE/u);
-  assert.deepEqual((await readdir(scratch)).sort(),
-    ['earlier.json', 'later.json', 'malformed.json']);
+  assert.deepEqual((await readdir(scratch)).sort(), [
+    'earlier.json',
+    'later.json',
+    'malformed.json',
+  ]);
 });
 
 test('daily monitor stays read-only without publishing a new rate artifact or activating prune', () => {

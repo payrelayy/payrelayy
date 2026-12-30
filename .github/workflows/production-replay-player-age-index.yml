@@ -34,7 +34,7 @@ concurrency:
 env:
   PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr
   PRODUCTION_DATABASE_POOLER_HOST: aws-0-eu-west-1.pooler.supabase.com
-  MAX_DATABASE_BYTES: '11811160064' # 11 GiB pilot checkpoint.
+  MAX_DATABASE_BYTES: '15032385536' # 14 GiB checkpoint, aligned with the 24 GB disk prune pilot.
   MAX_INDEX_WAL_BYTES: '1073741824' # 1 GiB cluster-wide WAL budget.
   PREFLIGHT_MIN_FREE_BYTES: '6442450944' # 6 GiB before the build.
   IN_RUN_MIN_FREE_BYTES: '5368709120' # 5 GiB throughout the build.

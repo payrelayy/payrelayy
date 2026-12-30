@@ -88,9 +88,9 @@ concurrent growth and replay fingerprints. Those are not presently proven to
 fit. Repacking must use measured post-prune relation/live-row sizes, peak
 space, lock, WAL, replica-lag, and off-peak deposit-latency gates in a separate
 maintenance plan. No repack or `VACUUM FULL` is part of this workflow.
-The phase-1 full SHA mirror insert triggers also require a separately reviewed
-retirement step after proving every old and live independent key remains
-protected by a source or compact row; this pilot does not stop their growth.
+The phase-1 full SHA mirror insert triggers were retired by migration
+`20261230050000` after proving every old and live independent key remains
+protected by a source or compact row. Existing full-key rows remain immutable.
 
 An existing 5.2-million-row broker partial `(certificate_id, completed_at)`
 index occupies about 379 MB and is reused without another broker index. The
@@ -160,11 +160,12 @@ row deletion rate above arrivals before enabling a rolling retention schedule.
    guard triggers, function ACLs, and unchanged financial switches before any
    prune invocation. Do not bundle an unreviewed migration in the same apply.
 2. Run `production-replay-player-age-index.yml` in `preflight_only` and record
-   the protected live available/provisioned filesystem bytes. Once the
-   disk, WAL, backup, lock, replication, and deposit-latency gates pass, use
-   `build_index`. It uses one top-level `CREATE INDEX
-CONCURRENTLY`, outside the migration runner, and monitors its original 11 GiB pilot
-   database ceiling, 6/5 GiB free-disk reserve, 1 GiB cluster-wide WAL, and
+   the protected live available/provisioned filesystem bytes. If the exact
+   index is already valid and ready, skip `build_index`. If it is missing,
+   use `build_index` only after the disk, WAL, backup, lock, replication, and
+   deposit-latency gates pass. It uses one top-level
+   `CREATE INDEX CONCURRENTLY`, outside the migration runner, and monitors the 14 GiB database
+   checkpoint, 6/5 GiB free-disk reserve, 1 GiB cluster-wide WAL, and
    waiting locks. Verify `pg_index.indisvalid` and `indisready`, index size,
    build WAL, replication lag, and deposit latency. A failed build can leave
    an invalid index and must be repaired under a new review. The Player prune

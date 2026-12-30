@@ -181,6 +181,10 @@ test('no scheduled workflow exists, policy is off, and manual safety gates remai
     new URL('../../.github/workflows/production-replay-payload-prune.yml', import.meta.url),
     'utf8',
   );
+  const indexWorkflow = await readFile(
+    new URL('../../.github/workflows/production-replay-player-age-index.yml', import.meta.url),
+    'utf8',
+  );
   assert.equal(policy.enabled, false);
   assert.deepEqual(policy.maximum_batches, { broker: 1, player_validation: 1 });
   assert.match(manualWorkflow, /group: supabase-production-release/u);
@@ -188,4 +192,9 @@ test('no scheduled workflow exists, policy is off, and manual safety gates remai
   assert.match(manualWorkflow, /MAX_RUN_WAL_BYTES: '33554432'/u);
   assert.match(manualWorkflow, /MAX_DATABASE_BYTES: '15032385536'/u);
   assert.match(manualWorkflow, /require-production-ci\.mjs/u);
+  assert.match(indexWorkflow, /MAX_DATABASE_BYTES: '15032385536'/u);
+  assert.match(indexWorkflow, /MAX_INDEX_WAL_BYTES: '1073741824'/u);
+  assert.match(indexWorkflow, /PREFLIGHT_MIN_FREE_BYTES: '6442450944'/u);
+  assert.match(indexWorkflow, /IN_RUN_MIN_FREE_BYTES: '5368709120'/u);
+  assert.match(indexWorkflow, /require-production-ci\.mjs/u);
 });

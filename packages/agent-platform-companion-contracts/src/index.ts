@@ -5,6 +5,10 @@ import {
   type KeyObject,
 } from 'node:crypto';
 import { isProxy } from 'node:util/types';
+export {
+  boundedPlayerPollRequestIdMatchesIssuedAt,
+  encodeBoundedPlayerPollRequestId,
+} from './bounded-player-poll-request-id.js';
 
 /**
  * Provider-neutral security contracts for a locally operated companion.

@@ -7,6 +7,7 @@ import {
   AGENT_PLATFORM_COMPANION_SESSION_STATUS_PATH,
   AGENT_PLATFORM_COMPANION_LOOKUP_RESULT_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
+  AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
 } from '@fetanagent/agent-platform-companion-contracts';
 import {
@@ -213,6 +214,8 @@ export async function startCompanionDeviceBridgeApplication(
       now: dependencies.now ?? (() => new Date().toISOString()),
       claimAssignment: (certificate, request, replayIdentity, assessedAt) =>
         state.claimPlayerValidationAssignment(certificate, request, replayIdentity, assessedAt),
+      probeIdle: (certificate, request, replayIdentity, assessedAt) =>
+        state.probePlayerValidationIdle(certificate, request, replayIdentity, assessedAt),
       completeAssignment: (bodyDigest, assignment) =>
         state.completePlayerValidationAssignment(bodyDigest, assignment),
       releaseAssignment: (assignmentId) => state.releasePlayerValidationAssignment(assignmentId),
@@ -358,6 +361,7 @@ export async function startCompanionDeviceBridgeApplication(
         : request.path === AGENT_PLATFORM_COMPANION_KEMERBET_SIGNIN_PATH
           ? signinHandler(request)
           : request.path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH ||
+              request.path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH ||
               request.path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH
             ? playerValidationHandler(request)
             : request.path === AGENT_PLATFORM_COMPANION_LOOKUP_POLL_PATH ||

@@ -179,6 +179,15 @@ export const CLAIM_COMPANION_PLAYER_VALIDATION_ASSIGNMENT_SQL = `
     )
 `;
 
+export const PROBE_COMPANION_PLAYER_VALIDATION_IDLE_SQL = `
+  select probe_state
+    from app.probe_telegram_player_validation_idle_v2(
+      $1::text, $2::text, $3::text, $4::text, $5::text,
+      $6::text, $7::timestamptz, $8::timestamptz,
+      $9::timestamptz, $10::text
+    )
+`;
+
 export const COMPLETE_COMPANION_PLAYER_VALIDATION_ASSIGNMENT_SQL = `
   select app.complete_telegram_player_validation_assignment(
     $1::text, $2::jsonb
@@ -667,6 +676,37 @@ export class PostgresCompanionDeviceState {
         return Object.freeze({ kind: 'completed', assignment });
       }
       throw new CompanionDeviceStateUnavailableError();
+    } catch (error) {
+      if (error instanceof CompanionDeviceStateUnavailableError) throw error;
+      throw new CompanionDeviceStateUnavailableError();
+    }
+  }
+
+  async probePlayerValidationIdle(
+    certificate: SignedCompanionEnrollmentCertificate,
+    request: SignedCompanionHttpRequest,
+    httpReplayIdentity: string,
+    assessedAt: string,
+  ): Promise<'none' | 'work_available' | undefined> {
+    try {
+      const result = await this.database.query(PROBE_COMPANION_PLAYER_VALIDATION_IDLE_SQL, [
+        httpReplayIdentity,
+        request.bodyDigest,
+        request.body.requestId,
+        certificate.body.certificateId,
+        certificate.body.deviceId,
+        certificate.body.deviceKeyId,
+        request.body.issuedAt,
+        request.body.expiresAt,
+        assessedAt,
+        this.signerKeyId,
+      ]);
+      if (result.rows.length !== 1) return undefined;
+      const row = rowObject(result.rows[0]);
+      if (!exactKeys(row, ['probe_state'])) throw new CompanionDeviceStateUnavailableError();
+      return row.probe_state === 'none' || row.probe_state === 'work_available'
+        ? row.probe_state
+        : undefined;
     } catch (error) {
       if (error instanceof CompanionDeviceStateUnavailableError) throw error;
       throw new CompanionDeviceStateUnavailableError();

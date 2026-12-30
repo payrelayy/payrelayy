@@ -28,6 +28,8 @@ const ACCEPT_LOOKUP_RESULT_FUNCTION =
   'app.accept_agent_platform_companion_lookup_result(text,text,text,text,text,text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,jsonb,jsonb)';
 const CLAIM_PLAYER_VALIDATION_FUNCTION =
   'app.claim_telegram_player_validation_assignment(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,text)';
+const PROBE_PLAYER_VALIDATION_IDLE_V2_FUNCTION =
+  'app.probe_telegram_player_validation_idle_v2(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz,text)';
 const COMPLETE_PLAYER_VALIDATION_FUNCTION =
   'app.complete_telegram_player_validation_assignment(text,jsonb)';
 const RELEASE_PLAYER_VALIDATION_FUNCTION =
@@ -63,6 +65,7 @@ const BASELINE_ALLOWED_FUNCTIONS = [
   RELEASE_LOOKUP_FUNCTION,
   ACCEPT_LOOKUP_RESULT_FUNCTION,
   CLAIM_PLAYER_VALIDATION_FUNCTION,
+  PROBE_PLAYER_VALIDATION_IDLE_V2_FUNCTION,
   COMPLETE_PLAYER_VALIDATION_FUNCTION,
   RELEASE_PLAYER_VALIDATION_FUNCTION,
   ACCEPT_PLAYER_VALIDATION_FUNCTION,
@@ -128,6 +131,8 @@ const BASELINE_CONTRACT_ROWS_SQL = `
           'pg_catalog.bool', 'boolean'),
         (pg_catalog.to_regprocedure('${ACCEPT_LOOKUP_RESULT_FUNCTION}'), 16, true,
           'pg_catalog.record', 'table(accepted boolean, replayed boolean)'),
+        (pg_catalog.to_regprocedure('${PROBE_PLAYER_VALIDATION_IDLE_V2_FUNCTION}'), 10, true,
+          'pg_catalog.record', 'table(probe_state text)'),
         (pg_catalog.to_regprocedure('${CLAIM_PLAYER_VALIDATION_FUNCTION}'), 10, true,
           'pg_catalog.record',
           'table(claim_state text, assignment_body jsonb, signed_assignment jsonb)'),
@@ -171,6 +176,18 @@ function catalogPreflightSql(
   contractRowsSql: string,
   expectedFunctionCount: 7 | 14,
 ): string {
+  // The v2 probe is intentionally optional while its SQL function and exact
+  // bridge grant are staged. A 15th function is accepted only if it is the
+  // pinned probe contract and no other reachable procedure is granted.
+  const allowedCount = expectedFunctionCount === 14 ? 'in (14, 15)' : '= 7';
+  const mandatoryFunctionsPresent =
+    expectedFunctionCount === 14
+      ? BASELINE_ALLOWED_FUNCTIONS.filter(
+          (signature) => signature !== PROBE_PLAYER_VALIDATION_IDLE_V2_FUNCTION,
+        )
+          .map((signature) => `pg_catalog.to_regprocedure('${signature}') is not null`)
+          .join(' and ')
+      : 'true';
   const runtimeExpiryPredicate =
     runtimeRole === COMPANION_DEVICE_BRIDGE_EXECUTION_DATABASE_ROLE
       ? `role.rolvaliduntil > pg_catalog.clock_timestamp()
@@ -351,7 +368,7 @@ function catalogPreflightSql(
         )
     ) as no_non_system_base_object_access,
     (
-      select count(*) = ${expectedFunctionCount}
+      select count(*) ${allowedCount}
       from pg_catalog.pg_proc routine
       join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
       where namespace.nspname not in ('pg_catalog', 'information_schema')
@@ -359,7 +376,7 @@ function catalogPreflightSql(
         and pg_catalog.has_schema_privilege(current_user, namespace.oid, 'USAGE')
         and pg_catalog.has_function_privilege(current_user, routine.oid, 'EXECUTE')
         and routine.oid in (${allowedFunctionsSql})
-    ) and not exists (
+    ) and (${mandatoryFunctionsPresent}) and not exists (
       select 1 from pg_catalog.pg_proc routine
       join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
       where namespace.nspname not in ('pg_catalog', 'information_schema')
@@ -378,7 +395,7 @@ function catalogPreflightSql(
         and routine.prosecdef and routine.oid not in (${allowedFunctionsSql})
     ) as no_reachable_unallowlisted_security_definer,
     (
-      select count(*) = ${expectedFunctionCount} and pg_catalog.bool_and(
+      select count(*) ${allowedCount} and (${mandatoryFunctionsPresent}) and pg_catalog.bool_and(
         routine.prosecdef and routine.prokind = 'f'
         and routine.proconfig = array['search_path=pg_catalog']::text[]
         and owner.rolname = 'postgres'
@@ -388,7 +405,7 @@ function catalogPreflightSql(
       where routine.oid in (${allowedFunctionsSql})
     ) as allowed_functions_hardened,
     (
-      select count(*) = ${expectedFunctionCount} and pg_catalog.bool_and(
+      select count(*) ${allowedCount} and (${mandatoryFunctionsPresent}) and pg_catalog.bool_and(
         routine.pronargs = expected.argument_count
         and routine.pronargdefaults = 0
         and routine.proretset = expected.returns_set

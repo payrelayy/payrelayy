@@ -24,6 +24,7 @@ export interface WindowsCompanionConfig {
   readonly routineDepositsEnabled: boolean;
   readonly playerValidationEnabled: boolean;
   readonly routinePlayerValidationEnabled: boolean;
+  readonly playerValidationIdleProbeV2Enabled: boolean;
   readonly routineExpectedPlatformAgentAccountId?: string;
   readonly routineNoMoneyPreflight?: {
     readonly playerId: string;
@@ -118,6 +119,18 @@ export function loadWindowsCompanionConfig(
   if (routinePlayerValidationEnabled && !routineDepositsEnabled) {
     throw new Error('FetanAgent Companion routine Player validation requires the routine queue.');
   }
+  const idleProbeFlag = environment.INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED;
+  if (idleProbeFlag !== undefined && idleProbeFlag !== 'true') {
+    throw new Error('FetanAgent Companion Player idle-probe feature state is invalid.');
+  }
+  const playerValidationIdleProbeV2Enabled = idleProbeFlag === 'true';
+  if (
+    playerValidationIdleProbeV2Enabled &&
+    !playerValidationEnabled &&
+    !routinePlayerValidationEnabled
+  ) {
+    throw new Error('FetanAgent Companion Player idle-probe requires Player validation.');
+  }
   const executionV2ExpectedPlatformAgentAccountId =
     environment.FETANAGENT_COMPANION_EXECUTION_PLATFORM_AGENT_ACCOUNT_ID;
   if (
@@ -170,6 +183,7 @@ export function loadWindowsCompanionConfig(
     routineDepositsEnabled,
     playerValidationEnabled,
     routinePlayerValidationEnabled,
+    playerValidationIdleProbeV2Enabled,
     ...(routineExpectedPlatformAgentAccountId === undefined
       ? {}
       : { routineExpectedPlatformAgentAccountId }),
@@ -200,6 +214,7 @@ export function redactedWindowsCompanionConfig(config: WindowsCompanionConfig) {
     routineDepositsEnabled: config.routineDepositsEnabled,
     playerValidationEnabled: config.playerValidationEnabled,
     routinePlayerValidationEnabled: config.routinePlayerValidationEnabled,
+    playerValidationIdleProbeV2Enabled: config.playerValidationIdleProbeV2Enabled,
     routineExpectedAccountConfigured: config.routineExpectedPlatformAgentAccountId !== undefined,
     routineNoMoneyPreflight: config.routineNoMoneyPreflight !== undefined,
     expectedAgentIdentityProvided: config.expectedAgentIdentityProvided,

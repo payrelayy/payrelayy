@@ -521,6 +521,7 @@ export async function runWindowsCompanion(): Promise<void> {
               signal: lookupAbort.signal,
               report: reportPlayerValidation,
               reportTiming: reportPlayerValidationTiming,
+              boundedIdleProbe: config.playerValidationIdleProbeV2Enabled,
             }),
           );
         }
@@ -546,6 +547,7 @@ export async function runWindowsCompanion(): Promise<void> {
                 signal: lookupAbort.signal,
                 report: reportPlayerValidation,
                 reportTiming: reportPlayerValidationTiming,
+                boundedIdleProbe: config.playerValidationIdleProbeV2Enabled,
               })
             : undefined;
           const queue = startRoutineDepositQueue({

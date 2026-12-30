@@ -27,6 +27,7 @@ import {
   AGENT_PLATFORM_COMPANION_PAIRING_PATH,
   AGENT_PLATFORM_COMPANION_KEMERBET_SIGNIN_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
+  AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_TRANSCRIPT_VERSION,
   AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
@@ -34,6 +35,7 @@ import {
   AGENT_PLATFORM_COMPANION_SIGNATURE_ALGORITHM,
   AGENT_PLATFORM_COMPANION_SIGNATURE_ENCODING,
   canonicalCompanionHttpRequestSignatureBytes,
+  encodeBoundedPlayerPollRequestId,
   canonicalCompanionPairingSignatureBytes,
   canonicalKemerBetExactFiveLookupResultSignatureBytes,
   canonicalKemerBetPlayerValidationResultSignatureBytes,
@@ -952,6 +954,7 @@ export type CompanionDeviceRequestPath =
   | CompanionLookupRequestPath
   | typeof AGENT_PLATFORM_COMPANION_SESSION_STATUS_PATH
   | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH
+  | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH
   | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH
   | typeof AGENT_PLATFORM_COMPANION_KEMERBET_SIGNIN_PATH
   | CompanionExecutionRequestPath
@@ -974,6 +977,7 @@ export interface CompanionDeviceSigningRuntime {
   readonly sessionStatusEndpoint: string;
   readonly resultEndpoint: string;
   readonly playerValidationPollEndpoint: string;
+  readonly playerValidationIdleProbeEndpoint?: string;
   readonly playerValidationResultEndpoint: string;
   readonly execution?: CompanionExecutionSigningRuntime;
   createSignedLaunchProof(
@@ -1173,6 +1177,7 @@ export async function loadCompanionDeviceSigningRuntime(
         path !== AGENT_PLATFORM_COMPANION_SESSION_STATUS_PATH &&
         path !== AGENT_PLATFORM_COMPANION_LOOKUP_RESULT_PATH &&
         path !== AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH &&
+        path !== AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH &&
         path !== AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH &&
         path !== AGENT_PLATFORM_COMPANION_KEMERBET_SIGNIN_PATH &&
         path !== COMPANION_EXECUTION_POLL_PATH &&
@@ -1201,10 +1206,15 @@ export async function loadCompanionDeviceSigningRuntime(
     } finally {
       nonce.fill(0);
     }
+    const requestId =
+      path === AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH
+        ? encodeBoundedPlayerPollRequestId(issuedAtIso, randomBytes(16))
+        : randomUUID();
+    if (!requestId) fail('FETANAGENT_DEVICE_ENROLLMENT_UNAVAILABLE');
     const body: CompanionHttpRequestBody = Object.freeze({
       contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
       protocolMode: AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
-      requestId: randomUUID(),
+      requestId,
       certificateId: certificate.body.certificateId,
       deviceId: certificate.body.deviceId,
       deviceKeyId: certificate.body.deviceKeyId,
@@ -1599,6 +1609,10 @@ export async function loadCompanionDeviceSigningRuntime(
     playerValidationPollEndpoint: endpointFor(
       enrollment.endpoint,
       AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
+    ),
+    playerValidationIdleProbeEndpoint: endpointFor(
+      enrollment.endpoint,
+      AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
     ),
     playerValidationResultEndpoint: endpointFor(
       enrollment.endpoint,

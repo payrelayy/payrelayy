@@ -171,6 +171,36 @@ describe('Windows companion configuration', () => {
     ).toThrow('requires the routine queue');
   });
 
+  it('keeps the bounded Player idle probe default-off until explicitly paired with validation', () => {
+    const base = {
+      NODE_ENV: 'test',
+      FETANAGENT_COMPANION_DATA_ROOT: 'D:\\FetanAgent Companion Test',
+    };
+    expect(loadWindowsCompanionConfig({ ...base }).playerValidationIdleProbeV2Enabled).toBe(false);
+    expect(() =>
+      loadWindowsCompanionConfig({
+        ...base,
+        INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED: 'true',
+      }),
+    ).toThrow('requires Player validation');
+    const enabled = loadWindowsCompanionConfig({
+      ...base,
+      INTERNAL_COMPANION_PLAYER_VALIDATION_ENABLED: 'true',
+      INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED: 'true',
+    });
+    expect(enabled.playerValidationIdleProbeV2Enabled).toBe(true);
+    expect(redactedWindowsCompanionConfig(enabled).playerValidationIdleProbeV2Enabled).toBe(true);
+    for (const invalid of ['', 'false', 'TRUE', '1']) {
+      expect(() =>
+        loadWindowsCompanionConfig({
+          ...base,
+          INTERNAL_COMPANION_PLAYER_VALIDATION_ENABLED: 'true',
+          INTERNAL_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_V2_ENABLED: invalid,
+        }),
+      ).toThrow('idle-probe feature state is invalid');
+    }
+  });
+
   it('accepts only a complete, redacted no-money preflight in the protected routine lane', () => {
     const base = {
       NODE_ENV: 'test',

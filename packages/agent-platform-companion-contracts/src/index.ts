@@ -33,6 +33,9 @@ export const AGENT_PLATFORM_COMPANION_LOOKUP_RESULT_PATH =
   '/v1/companion/device/lookup-results:submit' as const;
 export const AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH =
   '/v1/companion/device/player-validations:poll' as const;
+/** Candidate signed probe route; no client uses this path by default. */
+export const AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH =
+  '/v2/companion/device/player-validations:idle-probe' as const;
 export const AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH =
   '/v1/companion/device/player-validations:submit' as const;
 export const AGENT_PLATFORM_COMPANION_KEMERBET_SIGNIN_PATH =

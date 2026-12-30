@@ -7,6 +7,7 @@ import {
   AGENT_PLATFORM_COMPANION_HTTP_TRANSCRIPT_VERSION,
   AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
+  AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_TRANSCRIPT_VERSION,
   AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
@@ -24,6 +25,7 @@ import {
   digestCompanionPlayerValidationPollContent,
   digestCompanionPlayerValidationResultContent,
   digestKemerBetPlayerValidationResultBody,
+  encodeBoundedPlayerPollRequestId,
   verifySignedKemerBetPlayerValidationAssignment,
   type CompanionEnrollmentCertificateBody,
   type CompanionHttpRequestBody,
@@ -156,9 +158,11 @@ function fixture() {
   function signedHttpRequest(
     path:
       | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH
+      | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH
       | typeof AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
     contentDigest: string,
     requestId: string,
+    issuedAt = '2026-10-16T12:00:05.000Z',
   ): SignedCompanionHttpRequest {
     const body: CompanionHttpRequestBody = Object.freeze({
       contractVersion: AGENT_PLATFORM_COMPANION_CONTRACT_VERSION,
@@ -172,8 +176,8 @@ function fixture() {
       queryDigest: digestCompanionLookupEmptyQuery(),
       contentDigest,
       nonceDigest: sha('4'),
-      issuedAt: '2026-10-16T12:00:05.000Z',
-      expiresAt: '2026-10-16T12:00:35.000Z',
+      issuedAt,
+      expiresAt: new Date(Date.parse(issuedAt) + 30_000).toISOString(),
       ...safe,
     });
     return Object.freeze({
@@ -197,6 +201,25 @@ function fixture() {
       'validation-poll-http-0001',
     );
     return bridgeRequest(AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH, {
+      certificate,
+      httpRequest,
+    });
+  }
+
+  function probeRequest(
+    requestId = encodeBoundedPlayerPollRequestId(
+      '2026-10-16T12:00:05.000Z',
+      Buffer.alloc(16, 0x35),
+    )!,
+    issuedAt?: string,
+  ): CompanionBridgeHttpRequest {
+    const httpRequest = signedHttpRequest(
+      AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
+      digestCompanionPlayerValidationPollContent(certificate.bodyDigest)!,
+      requestId,
+      issuedAt,
+    );
+    return bridgeRequest(AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH, {
       certificate,
       httpRequest,
     });
@@ -261,7 +284,15 @@ function fixture() {
       signedResult: result,
     });
   }
-  return { assignmentBody, certificate, pollRequest, resultRequest, signedResult, signer };
+  return {
+    assignmentBody,
+    certificate,
+    pollRequest,
+    probeRequest,
+    resultRequest,
+    signedResult,
+    signer,
+  };
 }
 
 function dependencies(
@@ -291,6 +322,50 @@ async function issuedAssignment(value: ReturnType<typeof fixture>) {
 }
 
 describe('Telegram Player validation bridge handler (dormant)', () => {
+  it('keeps the v2 idle probe unavailable without an installed SQL boundary', async () => {
+    const value = fixture();
+    const response = await createCompanionPlayerValidationHandler(dependencies(value))(
+      value.probeRequest(),
+    );
+    expect(response.statusCode).toBe(503);
+    expect(parsed(response)).toEqual({ code: 'temporarily_unavailable' });
+  });
+
+  it('returns 204 only for a bound signed idle probe and 200 only as a work hint', async () => {
+    const value = fixture();
+    const probeIdle = vi.fn(async (): Promise<'none' | 'work_available'> => 'none');
+    const claimAssignment = vi.fn();
+    const handler = createCompanionPlayerValidationHandler(
+      dependencies(value, { probeIdle, claimAssignment }),
+    );
+    const idle = await handler(value.probeRequest());
+    expect(idle.statusCode).toBe(204);
+    expect(idle.body.byteLength).toBe(0);
+    expect(claimAssignment).not.toHaveBeenCalled();
+    probeIdle.mockImplementationOnce(async () => 'work_available' as const);
+    const work = await handler(
+      value.probeRequest(
+        encodeBoundedPlayerPollRequestId('2026-10-16T12:00:05.000Z', Buffer.alloc(16, 0x36))!,
+      ),
+    );
+    expect(work.statusCode).toBe(200);
+    expect(parsed(work)).toEqual({ workAvailable: true });
+    expect(claimAssignment).not.toHaveBeenCalled();
+  });
+
+  it('rejects a freshly re-signed old v2 ID before SQL admission', async () => {
+    const value = fixture();
+    const probeIdle = vi.fn();
+    const oldId = encodeBoundedPlayerPollRequestId(
+      '2026-10-16T12:00:05.000Z',
+      Buffer.alloc(16, 0x37),
+    )!;
+    const response = await createCompanionPlayerValidationHandler(
+      dependencies(value, { probeIdle }),
+    )(value.probeRequest(oldId, '2026-10-16T12:00:06.000Z'));
+    expect(response.statusCode).toBe(401);
+    expect(probeIdle).not.toHaveBeenCalled();
+  });
   it('returns only a fixed unavailable response until a state boundary is wired', async () => {
     const value = fixture();
     const response = await createDormantCompanionPlayerValidationHandler()(value.pollRequest());

@@ -9,6 +9,7 @@ import {
   AGENT_PLATFORM_COMPANION_PAIRING_CONTENT_TYPE,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_ASSIGNMENT_TRANSCRIPT_VERSION,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_POLL_PATH,
+  AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_PATH,
   AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_RESULT_TRANSCRIPT_VERSION,
   AGENT_PLATFORM_COMPANION_PROTOCOL_MODE,
@@ -300,7 +301,9 @@ describe('dormant Windows companion single-Player validation worker', () => {
     const controller = new AbortController();
     const reports = reporter(controller);
     const executeSingleLookup = vi.fn();
-    const fetchImplementation = vi.fn(async () => new Response(null, { status: 204 }));
+    const fetchImplementation = vi.fn(
+      async (_input: string | URL | Request) => new Response(null, { status: 204 }),
+    );
     const worker = await createCompanionPlayerValidationWorker({
       dataRoot: root,
       device: value.runtime,
@@ -316,6 +319,63 @@ describe('dormant Windows companion single-Player validation worker', () => {
     expect(fetchImplementation).toHaveBeenCalledOnce();
     expect(executeSingleLookup).not.toHaveBeenCalled();
     expect(reports.events.map(({ state }) => state)).toEqual(['waiting_for_assignment']);
+  });
+
+  it('uses only the signed v2 probe for no work when explicitly enabled', async () => {
+    const root = await temporaryRoot();
+    const value = runtimeFixture();
+    const controller = new AbortController();
+    const reports = reporter(controller);
+    const fetchImplementation = vi.fn(
+      async (_input: string | URL | Request) => new Response(null, { status: 204 }),
+    );
+    const worker = await createCompanionPlayerValidationWorker({
+      dataRoot: root,
+      device: {
+        ...value.runtime,
+        playerValidationIdleProbeEndpoint: `https://device.fetanagent.com${AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH}`,
+      },
+      session: { executeSingleLookup: vi.fn() },
+      signal: controller.signal,
+      report: reports.report,
+      fetch: fetchImplementation as unknown as typeof fetch,
+      now: () => new Date(now),
+      protector: protector(),
+      boundedIdleProbe: true,
+    });
+    await expect(worker.runOnce()).resolves.toBe('idle');
+    expect(fetchImplementation).toHaveBeenCalledOnce();
+    expect(fetchImplementation.mock.calls[0]![0]).toBe(
+      `https://device.fetanagent.com${AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH}`,
+    );
+  });
+
+  it('uses a fresh v1 poll when the v2 probe reports available work', async () => {
+    const root = await temporaryRoot();
+    const value = runtimeFixture();
+    const controller = new AbortController();
+    const reports = reporter(controller);
+    const fetchImplementation = vi
+      .fn(async (_input: string | URL | Request) => new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse({ workAvailable: true }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const worker = await createCompanionPlayerValidationWorker({
+      dataRoot: root,
+      device: {
+        ...value.runtime,
+        playerValidationIdleProbeEndpoint: `https://device.fetanagent.com${AGENT_PLATFORM_COMPANION_PLAYER_VALIDATION_IDLE_PROBE_PATH}`,
+      },
+      session: { executeSingleLookup: vi.fn() },
+      signal: controller.signal,
+      report: reports.report,
+      fetch: fetchImplementation as unknown as typeof fetch,
+      now: () => new Date(now),
+      protector: protector(),
+      boundedIdleProbe: true,
+    });
+    await expect(worker.runOnce()).resolves.toBe('idle');
+    expect(fetchImplementation).toHaveBeenCalledTimes(2);
+    expect(fetchImplementation.mock.calls[1]![0]).toBe(value.runtime.playerValidationPollEndpoint);
   });
 
   it('refuses a concurrent Find cycle even while its first poll is pending', async () => {

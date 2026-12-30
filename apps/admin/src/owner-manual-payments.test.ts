@@ -166,10 +166,9 @@ describe('Owner manual payment boundary', () => {
                       : status === 'rejected'
                         ? 'Payment not credited'
                         : 'Receipt lookup retrying',
-                  review_reason: status === 'pending' ? 'settlement_failed' : null,
+                  review_reason: status === 'pending' ? 'settlement_failed_resolvable' : null,
 
                   pause_review: false,
-                  can_resolve_settlement_failed: status === 'pending',
                   completed_at: status === 'pending' ? null : new Date('2026-12-23T10:01:00Z'),
                 },
               ],
@@ -213,7 +212,7 @@ describe('Owner manual payment boundary', () => {
       const service = new PostgresOwnerManualPayments({
         query: async (sql, values) => {
           expect(sql).toContain('app.resolve_owner_cbe_bank_submitted_payment');
-          expect(values).toEqual([actor, candidate, requestId, decision, true, false]);
+          expect(values).toEqual([actor, candidate, requestId, decision, true]);
           expect(JSON.stringify(values)).not.toContain('FT26001ABCDE');
           return { rows: [{ resolution: { resolutionId: ownerCase, status: decision } }] };
         },
@@ -227,20 +226,20 @@ describe('Owner manual payment boundary', () => {
     },
   );
 
-  it('passes a prior-credit assertion only for the explicitly confirmed bank resolution', async () => {
+  it('uses the existing five-argument bank dispatcher so old Owner preflight stays valid', async () => {
     const requestId = '77777777-7777-4777-8777-777777777777';
     const service = new PostgresOwnerManualPayments({
       query: async (sql, values) => {
-        expect(sql).toContain('$6::boolean');
-        expect(values).toEqual([actor, candidate, requestId, 'manually_credited', true, true]);
+        expect(sql).not.toContain('$6::boolean');
+        expect(values).toEqual([actor, candidate, requestId, 'approve', true]);
         return {
-          rows: [{ resolution: { resolutionId: ownerCase, status: 'manually_credited' } }],
+          rows: [{ resolution: { resolutionId: ownerCase, status: 'approve' } }],
         };
       },
     });
     await expect(
-      service.resolveCbeBankStoppedPayment(actor, candidate, requestId, 'manually_credited', true),
-    ).resolves.toEqual({ resolutionId: ownerCase, status: 'manually_credited' });
+      service.resolveCbeBankStoppedPayment(actor, candidate, requestId, 'approve'),
+    ).resolves.toEqual({ resolutionId: ownerCase, status: 'approve' });
   });
 
   it('passes a bank-history-confirmed amount to the terminal unavailable resolution only', async () => {

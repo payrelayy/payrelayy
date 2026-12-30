@@ -966,7 +966,9 @@ describe('disposable SQL migration baseline', () => {
         name !== restoreTelegramOwnerOffPreflightGrantMigrationName &&
         name !== telegramDepositReviewNoticeMigrationName &&
         name !== boundTelegramReviewNoticeScanMigrationName &&
+        name !== '20261230224628_emergency_restore_owner_control_function_allowlist_20261230.sql' &&
         name !== cbeBankSettlementFailedOwnerResolutionMigrationName &&
+        name !== '20261230235500_cbe_bank_failed_settlement_owner_compatible_route.sql' &&
         name !== playerActionConnectionHeadroomMigrationName &&
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
         name !== preparePlayerIdleProbeV2MigrationName &&
@@ -11762,7 +11764,9 @@ describe('production deposit policy cutovers', () => {
         name !== restoreTelegramOwnerOffPreflightGrantMigrationName &&
         name !== telegramDepositReviewNoticeMigrationName &&
         name !== boundTelegramReviewNoticeScanMigrationName &&
+        name !== '20261230224628_emergency_restore_owner_control_function_allowlist_20261230.sql' &&
         name !== cbeBankSettlementFailedOwnerResolutionMigrationName &&
+        name !== '20261230235500_cbe_bank_failed_settlement_owner_compatible_route.sql' &&
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
         name !== preparePlayerIdleProbeV2MigrationName &&
         name !== activatePlayerIdleProbeV2BridgeGrantMigrationName &&

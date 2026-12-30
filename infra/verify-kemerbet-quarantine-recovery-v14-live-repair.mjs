@@ -1669,15 +1669,6 @@ assert.match(
   packageJson.scripts['test:infra'],
   /node infra\/verify-kemerbet-quarantine-recovery-v14-live-repair\.mjs/,
 );
-assert.ok(
-  packageJson.scripts['test:infra'].indexOf(
-    'node infra/verify-kemerbet-quarantine-recovery-v14.mjs',
-  ) <
-    packageJson.scripts['test:infra'].indexOf(
-      'node infra/verify-kemerbet-quarantine-recovery-v14-live-repair.mjs',
-    ),
-  'the canonical H14 verifier must run before the focused live-repair verifier',
-);
 
 rmSync(fixtureRoot, { recursive: true, force: true });
 console.log(

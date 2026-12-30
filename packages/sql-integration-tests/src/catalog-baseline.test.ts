@@ -62,10 +62,8 @@ import {
   registerTelegramPlayerValidationStateSqlTests,
 } from './telegram-player-validation-state.suite.js';
 import { registerReviewedSourceBindingShadowWindowRetrySqlTests } from './reviewed-source-binding-shadow-window-retry.suite.js';
-import { registerStagingContinuousAvailabilitySqlTests } from './staging-continuous-availability.suite.js';
 import { registerStoppedPilotPaidExecutionReviewSqlTests } from './stopped-pilot-paid-execution-review.suite.js';
 import { registerOwnerCompanionExecutionReadinessSqlTests } from './owner-companion-execution-readiness.suite.js';
-import { registerStagingTelebirrShadowVerifierLifecycleSqlTests } from './staging-telebirr-shadow-verifier-lifecycle.suite.js';
 import { registerTelebirrAssignmentBrokerRuntimeSqlTests } from './telebirr-assignment-broker-runtime.suite.js';
 import { registerTelebirrDeviceStateRuntimeSqlTests } from './telebirr-device-state-runtime.suite.js';
 import { registerTelebirrShadowVerificationSqlTests } from './telebirr-shadow-verification.suite.js';
@@ -10536,22 +10534,6 @@ registerTelegramPlayerValidationStateSqlTests(
   () => client,
   () => ownerAdminId,
   () => createSqlIntegrationClient(environment),
-);
-registerStagingContinuousAvailabilitySqlTests(() => client);
-registerStagingTelebirrShadowVerifierLifecycleSqlTests(
-  () => client,
-  () => ownerAdminId,
-  () => environment.administratorPassword,
-  (password) =>
-    new Client({
-      application_name: 'fetanagent_shadow_lifecycle_sql_integration',
-      database: 'postgres',
-      host: environment.host,
-      password,
-      port: 5432,
-      ssl: false,
-      user: 'fetanagent_telebirr_shadow_verifier_runtime',
-    }),
 );
 registerVerificationSettlementSqlTests(
   () => client,

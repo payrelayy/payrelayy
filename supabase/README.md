@@ -8,50 +8,6 @@ Before deployment, review Supabase security advisors and test the migration in a
 environment. Do not commit database passwords, service-role keys, customer receipt files,
 or production exports.
 
-## Staging bootstrap
-
-The manually dispatched
-[`Supabase staging bootstrap`](../.github/workflows/supabase-staging-bootstrap.yml) workflow is the
-only repository automation for the separate staging database. It is restricted to `main`, uses the
-GitHub `staging` environment, and requires the operator to type the exact staging project ref
-`spzpiyxheappsfyswewl` and the exact full reviewed `main` commit SHA. The commit must be 40
-lowercase hexadecimal characters and must match the immutable workflow commit. The production ref
-`xzztugbgtulptnbpoelr` is hard-rejected before any database command.
-
-Configure exactly these GitHub environment secrets with staging-only values:
-
-- `SUPABASE_ACCESS_TOKEN`
-- `SUPABASE_DB_PASSWORD`
-
-Run `plan` first and enter the reviewed full SHA in `confirm_main_commit_sha`. Before `apply`, verify
-that `main` still points to that same reviewed commit, then dispatch `apply` from and confirm the
-same full SHA. Every dispatch verifies the checked-out commit and staging ref, lists migration
-state, and runs `supabase db push --linked --dry-run --include-all` so the preview includes older
-missing migrations without executing them. The guard requires the preview's filenames and order to
-match every pending canonical migration in the linked ledger. The `apply` mode performs that same
-complete plan before running the ordinary `supabase db push --linked --yes` and listing the resulting
-migration state. It intentionally does not use `--include-all` for the actual push: an older migration
-backlog remains a stop, not an authorization to replay it. The read-only migration-gap guard
-compares the linked ledger with every checked-out SQL file and fails `apply` before any push if
-an older migration is missing, any migration in the unrehearsed catch-up through
-`20261005180558` is pending, or the CLI listing or dry-run order cannot be reconciled. On 18 October
-2026, staging still had 87 applied and now had 185 pending canonical migrations, including four
-older than its latest applied version. A successful `plan` does not lift the apply guard. The
-reviewed sequence and remaining gates are in
-[`cbe-birr-staging-catch-up-plan.md`](../infra/operations/cbe-birr-staging-catch-up-plan.md).
-Review pending SQL effects, backup and restore readiness, and an explicit staged application path
-before changing that guard. The workflow
-never includes seed data, targets production, deploys an application, starts Telegram, or enables a
-payment flow. Review the staging project's security and performance advisors separately after the
-first successful apply.
-
-The disposable SQL integration suite separately replays a **staging-ledger-shaped** history in a
-fresh, internal-only PostgreSQL server: the 87 migrations listed as applied in the 18 October 2026
-read-only staging check, followed by its 185 pending migrations in filename order. The four older
-gaps are included in that pending phase. This tests ordering with synthetic CBE Birr history rows
-and switch settings; it does not copy staging schema or data, prove recovery from a backup, or
-authorize lifting the staging apply guard.
-
 ## Production database release
 
 The manually dispatched
@@ -119,20 +75,3 @@ Owner submitted-payments optimization was installed at hosted version
 `20261112133617`, also represented by a comment-only marker. The replay-safe
 canonical optimization at `20261112134500` applies the function change on a
 fresh database and returns without changes on the already-correct hosted one.
-
-## First staging Owner
-
-The manual
-[`Staging first Owner bootstrap`](../.github/workflows/staging-first-owner-bootstrap.yml) workflow
-is the only repository path for converting one existing, confirmed staging Auth user into the first
-active Owner. It hard-rejects production, non-`main` source, a mismatched commit, malformed Auth
-UUIDs, and any database where an active Owner already exists. It first runs a serializable read-only
-inspection and requires the bootstrap procedure to remain private and security-definer.
-
-Create the Auth user privately in the staging Supabase dashboard with a password stored in the
-Owner's password manager and confirm the email. Never paste the email or password into GitHub,
-Codex, a repository file, or a workflow input. Only the non-secret Auth user UUID is accepted by the
-workflow. Run `inspect` first. Then select `bootstrap` and type
-`bootstrap-first-staging-owner`; the guarded SQL takes a transaction advisory lock, calls the
-deployment-only procedure with no display name, and verifies exactly one active Owner and its audit
-event before commit. The action is intentionally one-time and has no delete/reset mode.

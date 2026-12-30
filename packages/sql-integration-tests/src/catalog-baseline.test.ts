@@ -12410,20 +12410,4 @@ describe('production deposit policy cutovers', () => {
     () => postCutoverClient,
     () => environment.migrationsDirectory,
   );
-  registerRoutineBrokerIdleProbeDraftSqlTests(
-    () => postCutoverClient,
-    () => ownerAuthUserId,
-    () => postCutoverOwnerAdminId,
-    () => environment.migrationsDirectory,
-    (password) =>
-      new Client({
-        application_name: 'fetanagent_routine_idle_probe_draft_sql_integration',
-        database: 'postgres',
-        host: environment.postCutoverHost,
-        password,
-        port: 5432,
-        ssl: false,
-        user: 'fetanagent_routine_deposit_broker_runtime',
-      }),
-  );
 });

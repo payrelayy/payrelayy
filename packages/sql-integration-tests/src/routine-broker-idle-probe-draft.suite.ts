@@ -44,6 +44,28 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
         // remains rollback-only in the disposable post-cutover database.
         const sql = source.replace(/^begin;\s*$/mu, '').replace(/^commit;\s*$/mu, '');
         expect(sql).not.toBe(source);
+        // The post-cutover compatibility fixture deliberately excludes this
+        // later production migration. Install it only in this rollback-only
+        // draft test so the v2 guard sees the current production v1 source.
+        const livenessSource = await readFile(
+          join(getMigrationsDirectory(), '20261223201500_routine_worker_liveness_index_cutoff.sql'),
+          'utf8',
+        );
+        const livenessSql = livenessSource
+          .replace(/^begin;\s*$/mu, '')
+          .replace(/^commit;\s*$/mu, '');
+        await client.query(livenessSql);
+        const reviewedSource =
+          /v_expected_source constant text := \$source\$([\s\S]*?)\$source\$;/u.exec(sql)?.[1];
+        expect(reviewedSource).toBeDefined();
+        const reviewedV1 = await client.query<{ source_match: boolean; acl: string | null }>(
+          `select routine.prosrc = $1::text as source_match, routine.proacl::text as acl
+           from pg_catalog.pg_proc routine
+           where routine.oid =
+             'app.routine_telebirr_signed_worker_recent(interval)'::pg_catalog.regprocedure`,
+          [reviewedSource],
+        );
+        expect(reviewedV1.rows).toEqual([{ source_match: true, acl: '{postgres=X/postgres}' }]);
         await client.query(`update app.feature_switches set mode = case
           when feature_key in ('payment_verification','deposit_execution')
             then 'live'::app.feature_mode
@@ -137,6 +159,25 @@ export function registerRoutineBrokerIdleProbeDraftSqlTests(
             (value) => value === true,
           ),
         ).toBe(true);
+        await client.query('savepoint altered_v1_liveness_acl');
+        await client.query(`grant execute on function
+          app.routine_telebirr_signed_worker_recent(interval)
+          to fetanagent_routine_deposit_broker_runtime`);
+        await expect(client.query(sql)).rejects.toThrow(
+          'The reviewed v1 signed-worker liveness definition or ACL changed.',
+        );
+        await client.query('rollback to savepoint altered_v1_liveness_acl');
+        await client.query('release savepoint altered_v1_liveness_acl');
+        await client.query('savepoint altered_v1_liveness_source');
+        await client.query(`create or replace function
+          app.routine_telebirr_signed_worker_recent(p_max_age interval)
+          returns boolean language sql volatile security invoker
+          set search_path = pg_catalog as $$ select false $$`);
+        await expect(client.query(sql)).rejects.toThrow(
+          'The reviewed v1 signed-worker liveness definition or ACL changed.',
+        );
+        await client.query('rollback to savepoint altered_v1_liveness_source');
+        await client.query('release savepoint altered_v1_liveness_source');
         await client.query(sql);
         const ungranted = await client.query<{ allowed: boolean; text_result: boolean }>(
           `select pg_catalog.has_function_privilege(

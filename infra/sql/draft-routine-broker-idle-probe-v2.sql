@@ -215,6 +215,48 @@ revoke all on function app.probe_routine_telebirr_broker_idle_v2(
 -- Preserve every v1 signed lease as a liveness signal. The bounded heartbeat
 -- is an additional signal only for the currently active, still-valid paired
 -- certificate. The supported age list remains exactly the v1 list.
+do $reviewed_v1_liveness$
+declare
+  v_expected_source constant text := $source$
+  select p_max_age in (interval '45 seconds', interval '90 seconds', interval '5 minutes')
+    and exists (
+      select 1
+      from app.routine_telebirr_runtime_events activation
+      join app.routine_telebirr_broker_requests request
+        on request.certificate_id = activation.certificate_id
+       and request.operation = 'lease'
+       and request.completed_at >= activation.recorded_at
+       and request.completed_at > pg_catalog.statement_timestamp() - p_max_age
+      where activation.event_sequence = (
+        select pg_catalog.max(latest.event_sequence)
+        from app.routine_telebirr_runtime_events latest
+      )
+        and activation.event_kind = 'activate'
+        and activation.valid_until > pg_catalog.statement_timestamp()
+    )
+$source$;
+begin
+  if not exists (
+    select 1 from pg_catalog.pg_proc routine
+    where routine.oid =
+      'app.routine_telebirr_signed_worker_recent(interval)'::pg_catalog.regprocedure
+      and routine.proowner = 'postgres'::pg_catalog.regrole
+      and routine.prorettype = 'pg_catalog.bool'::pg_catalog.regtype
+      and routine.prolang = (
+        select language.oid from pg_catalog.pg_language language
+        where language.lanname = 'sql'
+      )
+      and routine.provolatile = 'v'
+      and not routine.prosecdef
+      and routine.proconfig = array['search_path=pg_catalog']::text[]
+      and routine.prosrc = v_expected_source
+      and routine.proacl = array['postgres=X/postgres'::pg_catalog.aclitem]
+  ) then
+    raise exception 'The reviewed v1 signed-worker liveness definition or ACL changed.';
+  end if;
+end;
+$reviewed_v1_liveness$;
+
 create or replace function app.routine_telebirr_signed_worker_recent(p_max_age interval)
 returns boolean
 language sql

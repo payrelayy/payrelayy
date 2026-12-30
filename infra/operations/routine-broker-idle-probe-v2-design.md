@@ -99,9 +99,11 @@ reads and a bounded, throttled heartbeat update.
 3. Inspect the protected launcher on the Kamatera Windows host. A read-only
    Task Manager check found two Node processes from package `0888fd923e08`
    and a PowerShell launch with `-EnablePlayerIdFind`; no v2 flag was present.
-   Forward the default-off Companion
-   flag through that launcher without changing its current live arguments. Install the new
-   Companion release, then enable a single canary only after the server and
+   The reviewed source launcher now exposes `-EnableRoutineIdleProbeV2`,
+   validates the protected marker in its Node launcher, and forwards the
+   internal flag only for that explicit switch. Its ordinary command keeps
+   the broker probe off. Install the new Companion release, then enable a
+   single canary only after the server and
    grant are ready. The routine poll interval defaults to 500 ms. A job
    arriving just after an idle read waits for the next poll; a v2 timeout can
    add up to three seconds before fresh v1 fallback. Other network and browser

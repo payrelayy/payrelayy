@@ -40,6 +40,7 @@ const DIGEST = /^sha256:[0-9a-f]{64}$/u;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$/u;
 const ROUTINE_ENDPOINT = `https://device.fetanagent.com${ROUTINE_DEPOSIT_COMMAND_PATH}`;
 const IDLE_PROBE_ENDPOINT = `https://device.fetanagent.com${ROUTINE_DEPOSIT_IDLE_PROBE_PATH}`;
+const BUSY_TO_IDLE_EMPTY_LEASES = 10;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -229,6 +230,11 @@ export function createRoutineDepositHttpStore(
   let probeCount = 0;
   let workPossibleCount = 0;
   let fallbackCount = 0;
+  // Only a verified empty v1 lease arms the idle optimization. A real lease
+  // keeps subsequent polls on v1, so an active credit never pays the probe RTT.
+  let idleProbeReady = false;
+  let leaseGeneration = 0;
+  let emptyLeasesBeforeProbe = 0;
 
   function recordProbe(state: 'idle' | 'work_possible' | 'fallback'): void {
     probeCount += 1;
@@ -487,25 +493,48 @@ export function createRoutineDepositHttpStore(
     return unavailable();
   }
 
+  async function leaseThroughV1(observedGeneration: number): Promise<RoutineDepositLease | null> {
+    const request: RoutineDepositCommand = Object.freeze({
+      ...base(randomUUID(), workerInstanceId, 'lease'),
+      operation: 'lease',
+      expectedPlatformAgentAccountId: options.expectedPlatformAgentAccountId,
+    });
+    const result = await command(request);
+    if (result === null) {
+      // Concurrent polls must not re-arm probing after another poll found work.
+      if (leaseGeneration === observedGeneration) {
+        if (emptyLeasesBeforeProbe > 0) emptyLeasesBeforeProbe -= 1;
+        if (emptyLeasesBeforeProbe === 0) idleProbeReady = true;
+      }
+      return null;
+    }
+    const lease = result as RoutineDepositProtocolLease;
+    if (lease.platformAgentAccountId !== options.expectedPlatformAgentAccountId) {
+      return unavailable();
+    }
+    leaseGeneration += 1;
+    idleProbeReady = false;
+    // Brief gaps between payments continue on v1. At most ten authenticated
+    // empty leases are retained after the last real lease before v2 takes over.
+    emptyLeasesBeforeProbe = BUSY_TO_IDLE_EMPTY_LEASES;
+    return lease as RoutineDepositLease;
+  }
+
   return Object.freeze({
     async leaseNext(): Promise<RoutineDepositLease | null> {
-      if (options.idleProbeEnabled === true) {
+      const observedGeneration = leaseGeneration;
+      if (options.idleProbeEnabled === true && idleProbeReady) {
         const state = await probeIdle();
         recordProbe(state);
-        if (state === 'idle') return null;
+        if (state === 'idle' && idleProbeReady && leaseGeneration === observedGeneration)
+          return null;
+        // Work, a failed/late hint, or a concurrent real lease all require v1.
+        idleProbeReady = false;
+        // If that v1 request is empty, keep v1 for a bounded quiet window.
+        // Repeated probe failures must not add a timeout to every new credit.
+        emptyLeasesBeforeProbe = BUSY_TO_IDLE_EMPTY_LEASES;
       }
-      const request: RoutineDepositCommand = Object.freeze({
-        ...base(randomUUID(), workerInstanceId, 'lease'),
-        operation: 'lease',
-        expectedPlatformAgentAccountId: options.expectedPlatformAgentAccountId,
-      });
-      const result = await command(request);
-      if (result === null) return null;
-      const lease = result as RoutineDepositProtocolLease;
-      if (lease.platformAgentAccountId !== options.expectedPlatformAgentAccountId) {
-        return unavailable();
-      }
-      return lease as RoutineDepositLease;
+      return await leaseThroughV1(observedGeneration);
     },
     async fenceFinalAction(lease: RoutineDepositLease): Promise<RoutineDepositFence> {
       const request: RoutineDepositCommand = Object.freeze({

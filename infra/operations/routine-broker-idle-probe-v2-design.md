@@ -45,6 +45,19 @@ recent v1 leases. They also accept a heartbeat only when it matches the
 current activation and an active paired certificate. Owner Home's inline
 last-seen reader includes the same heartbeat and still shows v1 leases.
 
+The Companion starts on the unchanged signed v1 lease. Only an authenticated
+empty v1 result arms v2 probing. A real v1 lease keeps subsequent polls on v1,
+so a stream of credits never adds a probe request per job. While armed, a
+signed v2 `idle` result skips one v1 idle lease; any `work_possible`, invalid
+hint, timeout, or probe error immediately takes a fresh v1 lease. An empty
+v1 fallback may re-arm probing, while a real lease disarms it. After each real
+lease, ten authenticated empty v1 polls remain on the fast path. This covers
+brief gaps between frequent payments while bounding idle replay writes after
+a burst. A non-idle or failed v2 probe also starts this ten-empty-v1 window,
+so a degraded probe cannot add its timeout to each newly arriving payment. A
+failed or unverified v1 response never arms probing. Concurrent lease calls cannot let
+a delayed idle hint override another call that found work.
+
 Any potentially actionable attempt for the account yields `work_possible`.
 An isolated `review_required` attempt does not block the lane, matching the
 current v1 selector; an unisolated one does.
@@ -88,10 +101,11 @@ Also sample the probe query plan, heartbeat row size and update count, and
 database load: a 500 ms poll trades permanent replay writes for repeated
 reads and a bounded, throttled heartbeat update.
 
-1. Review the default-off signed handler and Companion consumer. They accept
-   `idle` only after signature, request binding, and timestamp checks; on
-   `work_possible`, timeout, invalid response, verification error, or v2 server
-   failure, they use a fresh unchanged v1 command.
+1. Review the default-off signed handler and Companion consumer. The latter
+   starts with v1 and enters idle probing only after a verified empty v1 lease.
+   They accept `idle` only after signature, request binding, and timestamp
+   checks; on `work_possible`, timeout, invalid response, verification error,
+   or v2 server failure, they use a fresh unchanged v1 command.
 2. Apply the guarded preparation migration, which adds the heartbeat table,
    probe function, v1-compatible liveness function, and Owner overview reader
    without a runtime grant.
@@ -121,8 +135,10 @@ reads and a bounded, throttled heartbeat update.
 5. Measure v1 broker request and fingerprint arrivals before and after a
    small cutover. Preserve the old v1 replay keys. A separate v2 Player idle
    probe is also required; changing only this broker leaves the Player poll
-   growth unbounded. Measure queue-to-lease latency as well; the probe adds a
-   network request for work-bearing polls and must not materially delay credit.
+   growth unbounded. Measure queue-to-lease latency as well; work arriving
+   during the idle-probe phase takes a probe plus fresh v1 lease once, then
+   continued work uses v1 directly. This transition must not materially delay
+   credit, even at high payment volume.
 6. Roll back the Companion flag first. The unchanged v1 lease remains safe,
    though its permanent replay-key growth resumes. Never delete financial
    claims, final-action fences, or v1 result-bearing requests as rollback.

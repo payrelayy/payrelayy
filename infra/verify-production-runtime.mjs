@@ -1204,42 +1204,65 @@ assert.match(
   helper,
   /check-rollback\)\s+[\s\S]*?validate_rollback_transition "\$sha" "\$release"/u,
 );
-const disableStagingBotToken = helper
-  .split('\ndisable_staging_bot_token() {')[1]
-  ?.split('\n}\n')[0];
-assert.ok(disableStagingBotToken, 'the staging Telegram token disable boundary must exist');
-for (const contract of [
-  /container_for "\$STAGING_PROJECT" bot/u,
-  /the staging Telegram bot must be stopped before disabling its token/u,
-  /10001:10001:400:1/u,
-  /telegram-disabled-until-separate-smoke/u,
-  /sync -f "\$STAGING_BOT_TOKEN"/u,
-]) {
-  assert.match(disableStagingBotToken, contract);
-}
+assert.doesNotMatch(
+  helper,
+  /STAGING_PROJECT|STAGING_BOT_TOKEN|disable_staging_bot_token|fetanagent-staging-beta/u,
+  'production releases must not depend on a hosted staging bot or secret',
+);
+assert.match(helper, /require_no_other_telegram_bot\(\) \{/u);
 assert.ok(
-  rollbackTransition.indexOf('stop_if_running "$(container_for "$STAGING_PROJECT" bot)"') <
-    rollbackTransition.indexOf('compose_release "$previous" up'),
-  'rollback must stop the staging poller before restoring a production predecessor',
+  rollbackTransition.indexOf('require_no_other_telegram_bot at-most-one') <
+    rollbackTransition.indexOf('compose_release "$release" down'),
+  'rollback must check for duplicate pollers before stopping the candidate',
 );
 assert.ok(
-  rollbackTransition.indexOf('mv -Tf -- "$CURRENT_LINK.next" "$CURRENT_LINK"') <
-    rollbackTransition.indexOf('disable_staging_bot_token'),
-  'rollback must restore production before disabling the staging token',
+  rollbackTransition.indexOf('compose_release "$release" down') <
+    rollbackTransition.indexOf('require_no_other_telegram_bot none') &&
+    rollbackTransition.indexOf('require_no_other_telegram_bot none') <
+      rollbackTransition.indexOf('compose_release "$previous" up'),
+  'rollback must prove the failed poller stopped before restoring its predecessor',
+);
+assert.ok(
+  rollbackTransition.indexOf('compose_release "$previous" up') <
+    rollbackTransition.indexOf('require_no_other_telegram_bot exactly-one') &&
+    rollbackTransition.indexOf('require_no_other_telegram_bot exactly-one') <
+      rollbackTransition.indexOf('mv -Tf -- "$CURRENT_LINK.next" "$CURRENT_LINK"'),
+  'rollback must prove exactly one production poller before switching the current link',
+);
+assert.ok(
+  rollbackTransition.indexOf('compose_release "$previous" up') <
+    rollbackTransition.indexOf('mv -Tf -- "$CURRENT_LINK.next" "$CURRENT_LINK"'),
+  'rollback must start the production predecessor before switching the current link',
+);
+assert.match(
+  rollbackTransition,
+  /else\s+rm -f -- "\$CURRENT_LINK"\s+printf '%s\\n' 'No production predecessor exists; the failed release remains stopped for explicit recovery\.'/u,
+  'rollback without a production predecessor must leave the failed release stopped',
 );
 const activateTransition = /\n  activate\)([\s\S]*?)\n    ;;/u.exec(helper)?.[1];
 assert.ok(activateTransition, 'production activation must exist');
+assert.equal(
+  count(activateTransition, /require_no_other_telegram_bot/gu),
+  3,
+  'production activation must check the bot singleton before transition, before polling, and afterward',
+);
+assert.match(
+  activateTransition,
+  /require_no_other_telegram_bot at-most-one\s+compose_release "\$release" up --detach --no-build --wait --wait-timeout 120 bot gateway\s+require_no_other_telegram_bot exactly-one/u,
+);
 assert.ok(
-  activateTransition.indexOf('stop_if_running "$(container_for "$STAGING_PROJECT" bot)"') <
+  activateTransition.indexOf('quiesce_legacy_telebirr_bridge "$sha"') <
     activateTransition.indexOf('up --detach --no-build --wait --wait-timeout 120 bot gateway'),
-  'every production activation must stop the staging poller before starting the production bot',
+  'production activation must quiesce the older device bridge before starting its bot',
 );
 const finalizeTransition = /\n  finalize\)([\s\S]*?)\n    ;;/u.exec(helper)?.[1];
 assert.ok(finalizeTransition, 'production finalization must exist');
-assert.ok(
-  finalizeTransition.indexOf('stop_if_running "$(container_for "$STAGING_PROJECT" bot)"') <
-    finalizeTransition.indexOf('disable_staging_bot_token'),
-  'production finalization must stop the staging poller before disabling its token',
+const statusTransition = /\n  status\)([\s\S]*?)\n    ;;/u.exec(helper)?.[1];
+assert.match(statusTransition, /require_no_other_telegram_bot exactly-one/u);
+assert.match(
+  finalizeTransition,
+  /for service in telebirr-device-bridge telebirr-device-state-broker telebirr-assignment-broker/u,
+  'production finalization must still retire the replaced device bridge',
 );
 assert.match(helper, /chown 10001:10001 "\$incoming\/secrets"\/\*/u);
 assert.match(helper, /'10001:10001:400'/u);
@@ -3616,6 +3639,7 @@ assert.match(companionLogin, /not membership\.set_option/u);
 assert.match(companionLogin, /role\.rolvaliduntil = 'infinity'::timestamptz/u);
 
 await import('./verify-production-rollback.mjs');
+await import('./verify-production-hosted-staging-retirement.mjs');
 
 console.log(
   'Production runtime verified: production-only target binding, permanent least-privilege logins, sealed secrets, non-root web and Android enrollment services, fail-closed financial authority, atomic public cutover, and rollback.',

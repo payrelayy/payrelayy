@@ -44,18 +44,11 @@ async function issueInternal(
   config: ApiConfig,
 ): Promise<TelegramCbeBirrDryRunInstructionPreview> {
   if (
-    !(
-      (config.financialActionsMode === 'dry_run' &&
-        config.telegramPlayerActionRuntime.enabled &&
-        config.telegramPlayerActionRuntime.deploymentTarget === 'staging' &&
-        config.telegramPlayerActionRuntime.cbeBirrBoundDryRunStagingEnabled) ||
-      (config.financialActionsMode === 'live' &&
-        config.telegramPlayerActionRuntime.enabled &&
-        config.telegramPlayerActionRuntime.deploymentTarget === 'production' &&
-        config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled)
-    ) ||
-    !config.telegramActionCapability.enabled ||
-    !config.telegramPlayerActionRuntime.enabled
+    config.financialActionsMode !== 'live' ||
+    !config.telegramPlayerActionRuntime.enabled ||
+    config.telegramPlayerActionRuntime.deploymentTarget !== 'production' ||
+    !config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled ||
+    !config.telegramActionCapability.enabled
   ) {
     throw new TelegramCbeBirrInstructionUnavailableError();
   }

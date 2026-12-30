@@ -90,11 +90,9 @@ export type ApiTelegramPlayerActionRuntimeConfig =
       readonly depositProofReferenceFingerprintMasterSecret: undefined;
       readonly depositProofReferenceProfileVersion: undefined;
       readonly telebirrReceiverReviewEnabled: false;
-      readonly routineTelebirrCandidateStagingEnabled: false;
       readonly routineTelebirrCandidateProductionEnabled: false;
       readonly receiverSmsCandidateProductionEnabled: false;
       readonly cbeBankCandidateEnabled?: false;
-      readonly cbeBirrBoundDryRunStagingEnabled: false;
       readonly cbeBirrBoundNoMoneyProductionEnabled: false;
       readonly tlsMode: undefined;
     }
@@ -121,13 +119,10 @@ export type ApiTelegramPlayerActionRuntimeConfig =
        * message only. PostgreSQL must still confirm the exact live activation epoch.
        */
       readonly telebirrReceiverReviewEnabled: boolean;
-      /** Staging-only synthetic, amount-free candidate routing; default off. */
-      readonly routineTelebirrCandidateStagingEnabled: boolean;
       /** Production-only real-reference, amount-free candidate routing; default off. */
       readonly routineTelebirrCandidateProductionEnabled: boolean;
       readonly receiverSmsCandidateProductionEnabled: boolean;
       readonly cbeBankCandidateEnabled?: boolean;
-      readonly cbeBirrBoundDryRunStagingEnabled: boolean;
       readonly cbeBirrBoundNoMoneyProductionEnabled: boolean;
       readonly tlsMode: 'verify-full';
     };
@@ -184,15 +179,8 @@ const API_DATABASE_DIRECT_HOST = `db.${FETANAGENT_SUPABASE_PROJECT_REFERENCE}.su
 const API_DATABASE_SESSION_POOLER_HOST = 'aws-0-eu-west-1.pooler.supabase.com';
 const API_DATABASE_SESSION_POOLER_USER = `${API_DATABASE_RUNTIME_ROLE}.${FETANAGENT_SUPABASE_PROJECT_REFERENCE}`;
 const PLAYER_ACTION_DATABASE_RUNTIME_ROLE = 'fetanagent_player_actions_runtime';
-const PLAYER_ACTION_STAGING_PROJECT_REFERENCE = 'spzpiyxheappsfyswewl';
 const PLAYER_ACTION_PRODUCTION_PROJECT_REFERENCE = FETANAGENT_SUPABASE_PROJECT_REFERENCE;
 const PLAYER_ACTION_DATABASE_TARGETS = {
-  staging: {
-    directHost: `db.${PLAYER_ACTION_STAGING_PROJECT_REFERENCE}.supabase.co`,
-    projectReference: PLAYER_ACTION_STAGING_PROJECT_REFERENCE,
-    sessionPoolerHost: 'aws-1-eu-west-1.pooler.supabase.com',
-    sessionPoolerUser: `${PLAYER_ACTION_DATABASE_RUNTIME_ROLE}.${PLAYER_ACTION_STAGING_PROJECT_REFERENCE}`,
-  },
   production: {
     directHost: `db.${PLAYER_ACTION_PRODUCTION_PROJECT_REFERENCE}.supabase.co`,
     projectReference: PLAYER_ACTION_PRODUCTION_PROJECT_REFERENCE,
@@ -469,10 +457,8 @@ function loadPlayerActionDeploymentTarget(
   environment: NodeJS.ProcessEnv,
 ): PlayerActionDeploymentTarget {
   const target = environment.PLAYER_ACTION_DEPLOYMENT_TARGET;
-  if (target !== 'staging' && target !== 'production') {
-    throw new Error(
-      'PLAYER_ACTION_DEPLOYMENT_TARGET must be explicitly set to staging or production.',
-    );
+  if (target !== 'production') {
+    throw new Error('PLAYER_ACTION_DEPLOYMENT_TARGET must be explicitly set to production.');
   }
   return target;
 }
@@ -511,11 +497,12 @@ function loadApiTelegramPlayerActionRuntimeConfig(
     false,
     'INTERNAL_TELEGRAM_PLAYER_ACTION_RUNTIME_ENABLED',
   );
-  const routineTelebirrCandidateStagingEnabled = booleanFromEnv(
-    environment.TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED,
-    false,
-    'TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED',
-  );
+  if (
+    environment.TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED !== undefined ||
+    environment.TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED !== undefined
+  ) {
+    throw new Error('Retired Telegram staging candidate flags are unsupported.');
+  }
   const routineTelebirrCandidateProductionEnabled = booleanFromEnv(
     environment.TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_PRODUCTION_ENABLED,
     false,
@@ -531,30 +518,15 @@ function loadApiTelegramPlayerActionRuntimeConfig(
     false,
     'TELEGRAM_CBE_BANK_CANDIDATE_ENABLED',
   );
-  const cbeBirrBoundDryRunStagingEnabled = booleanFromEnv(
-    environment.TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED,
-    false,
-    'TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED',
-  );
   const cbeBirrBoundNoMoneyProductionEnabled = booleanFromEnv(
     environment.TELEGRAM_CBE_BIRR_BOUND_NO_MONEY_PRODUCTION_ENABLED,
     false,
     'TELEGRAM_CBE_BIRR_BOUND_NO_MONEY_PRODUCTION_ENABLED',
   );
   if (!enabled) {
-    if (cbeBirrBoundDryRunStagingEnabled) {
-      throw new Error(
-        'TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED requires the Player-action runtime.',
-      );
-    }
     if (cbeBirrBoundNoMoneyProductionEnabled) {
       throw new Error(
         'TELEGRAM_CBE_BIRR_BOUND_NO_MONEY_PRODUCTION_ENABLED requires the Player-action runtime.',
-      );
-    }
-    if (routineTelebirrCandidateStagingEnabled) {
-      throw new Error(
-        'TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED requires the Player-action runtime.',
       );
     }
     if (routineTelebirrCandidateProductionEnabled) {
@@ -583,11 +555,9 @@ function loadApiTelegramPlayerActionRuntimeConfig(
       depositProofReferenceFingerprintMasterSecret: undefined,
       depositProofReferenceProfileVersion: undefined,
       telebirrReceiverReviewEnabled: false,
-      routineTelebirrCandidateStagingEnabled: false,
       routineTelebirrCandidateProductionEnabled: false,
       receiverSmsCandidateProductionEnabled: false,
       cbeBankCandidateEnabled: false,
-      cbeBirrBoundDryRunStagingEnabled: false,
       cbeBirrBoundNoMoneyProductionEnabled: false,
       tlsMode: undefined,
     };
@@ -610,11 +580,6 @@ function loadApiTelegramPlayerActionRuntimeConfig(
       'TELEGRAM_TELEBIRR_RECEIVER_REVIEW_ENABLED is restricted to the production Player-action target.',
     );
   }
-  if (routineTelebirrCandidateStagingEnabled && deploymentTarget !== 'staging') {
-    throw new Error(
-      'TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED is restricted to the staging Player-action target.',
-    );
-  }
   if (routineTelebirrCandidateProductionEnabled && deploymentTarget !== 'production') {
     throw new Error(
       'TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_PRODUCTION_ENABLED is restricted to the production Player-action target.',
@@ -634,12 +599,6 @@ function loadApiTelegramPlayerActionRuntimeConfig(
   if (receiverSmsCandidateProductionEnabled && routineTelebirrCandidateProductionEnabled) {
     throw new Error('The SMS and receipt candidate routes cannot run together.');
   }
-  if (cbeBirrBoundDryRunStagingEnabled && deploymentTarget !== 'staging') {
-    throw new Error(
-      'TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED is restricted to the staging Player-action target.',
-    );
-  }
-
   if (cbeBirrBoundNoMoneyProductionEnabled && deploymentTarget !== 'production') {
     throw new Error(
       'TELEGRAM_CBE_BIRR_BOUND_NO_MONEY_PRODUCTION_ENABLED is restricted to the production Player-action target.',
@@ -790,11 +749,9 @@ function loadApiTelegramPlayerActionRuntimeConfig(
     depositProofReferenceFingerprintMasterSecret,
     depositProofReferenceProfileVersion: depositProofReferenceProfile.version,
     telebirrReceiverReviewEnabled,
-    routineTelebirrCandidateStagingEnabled,
     routineTelebirrCandidateProductionEnabled,
     receiverSmsCandidateProductionEnabled,
     cbeBankCandidateEnabled,
-    cbeBirrBoundDryRunStagingEnabled,
     cbeBirrBoundNoMoneyProductionEnabled,
     tlsMode: 'verify-full',
   };
@@ -903,24 +860,6 @@ export function loadApiConfig(environment: NodeJS.ProcessEnv = process.env): Api
   }
   if (
     telegramPlayerActionRuntime.enabled &&
-    telegramPlayerActionRuntime.routineTelebirrCandidateStagingEnabled &&
-    financialActionsMode !== 'dry_run'
-  ) {
-    throw new Error(
-      'TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_STAGING_ENABLED requires FINANCIAL_ACTIONS_MODE=dry_run.',
-    );
-  }
-  if (
-    telegramPlayerActionRuntime.enabled &&
-    telegramPlayerActionRuntime.cbeBirrBoundDryRunStagingEnabled &&
-    financialActionsMode !== 'dry_run'
-  ) {
-    throw new Error(
-      'TELEGRAM_CBE_BIRR_BOUND_DRY_RUN_STAGING_ENABLED requires FINANCIAL_ACTIONS_MODE=dry_run.',
-    );
-  }
-  if (
-    telegramPlayerActionRuntime.enabled &&
     telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled &&
     financialActionsMode !== 'live'
   ) {
@@ -985,10 +924,8 @@ export function redactedApiConfigForLog(config: ApiConfig): Omit<
     readonly depositProofReferenceProfileVersion: 2 | undefined;
     readonly payloadHmacConfigured: boolean;
     readonly telebirrReceiverReviewEnabled: boolean;
-    readonly routineTelebirrCandidateStagingEnabled: boolean;
     readonly routineTelebirrCandidateProductionEnabled: boolean;
     readonly receiverSmsCandidateProductionEnabled: boolean;
-    readonly cbeBirrBoundDryRunStagingEnabled: boolean;
     readonly cbeBirrBoundNoMoneyProductionEnabled: boolean;
     readonly tlsMode: 'verify-full' | undefined;
   };
@@ -1031,14 +968,10 @@ export function redactedApiConfigForLog(config: ApiConfig): Omit<
       payloadHmacConfigured: config.telegramPlayerActionRuntime.enabled,
       telebirrReceiverReviewEnabled:
         config.telegramPlayerActionRuntime.telebirrReceiverReviewEnabled,
-      routineTelebirrCandidateStagingEnabled:
-        config.telegramPlayerActionRuntime.routineTelebirrCandidateStagingEnabled,
       routineTelebirrCandidateProductionEnabled:
         config.telegramPlayerActionRuntime.routineTelebirrCandidateProductionEnabled,
       receiverSmsCandidateProductionEnabled:
         config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled,
-      cbeBirrBoundDryRunStagingEnabled:
-        config.telegramPlayerActionRuntime.cbeBirrBoundDryRunStagingEnabled,
       cbeBirrBoundNoMoneyProductionEnabled:
         config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled,
       tlsMode: config.telegramPlayerActionRuntime.tlsMode,

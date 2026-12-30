@@ -11,7 +11,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0
 const SYNTHETIC_REFERENCE_PATTERN = /^FETANTEST[A-Z0-9]{4,20}$/u;
 const ASCII_REFERENCE_PATTERN = /^[A-Za-z0-9]{8,32}$/u;
 
-/** Requires a separate private grant; both candidate routes remain default-off in base config. */
+/** Requires a separate private grant; production candidate routing remains default-off. */
 export const CAPTURE_TELEGRAM_ROUTINE_TELEBIRR_CANDIDATE_SQL = `
   select proof_request_id, provider_code, proof_status, submitted_at, request_replayed
   from app.capture_telegram_routine_telebirr_untrusted_proof(
@@ -49,16 +49,9 @@ async function captureInternal(
   const runtime = config.telegramPlayerActionRuntime;
   // Validate the original ASCII shape before uppercasing: Unicode case folding can otherwise
   // turn a non-ASCII lookalike into an accepted reference. Use one canonical value for both the
-  // production/staging boundary and the protected duplicate fingerprint.
+  // production candidate boundary and the protected duplicate fingerprint.
   const referenceIsAscii = ASCII_REFERENCE_PATTERN.test(action.transactionReference);
   const normalizedReference = referenceIsAscii ? action.transactionReference.toUpperCase() : '';
-  const stagingCandidate =
-    config.financialActionsMode === 'dry_run' &&
-    runtime.enabled &&
-    runtime.routineTelebirrCandidateStagingEnabled &&
-    runtime.deploymentTarget === 'staging' &&
-    referenceIsAscii &&
-    SYNTHETIC_REFERENCE_PATTERN.test(normalizedReference);
   const productionCandidate =
     runtime.enabled &&
     runtime.routineTelebirrCandidateProductionEnabled &&
@@ -69,7 +62,7 @@ async function captureInternal(
   if (
     !config.telegramActionCapability.enabled ||
     !runtime.enabled ||
-    (!stagingCandidate && !productionCandidate) ||
+    !productionCandidate ||
     runtime.telebirrReceiverReviewEnabled ||
     runtime.depositProofReferenceProfileVersion !== 2 ||
     !UUID_PATTERN.test(originInboundEventId) ||

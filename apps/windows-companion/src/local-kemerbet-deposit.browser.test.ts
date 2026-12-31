@@ -8,6 +8,7 @@ import {
   exactKemerBetSuccessTableMatches,
   executeExactOneUseLocalKemerBetDeposit,
   executeRoutineOneUseLocalKemerBetDeposit,
+  LocalKemerBetDepositError,
   rehearseNoMoneyRoutineDepositPreflight,
   type LocalKemerBetRoutineFinalAction,
 } from './local-kemerbet-deposit.js';
@@ -524,6 +525,38 @@ describe.skipIf(process.platform !== 'win32')(
       expect(submitted).toEqual([]);
       expect(JSON.stringify(stages)).not.toContain(PLAYER_ID);
     });
+
+    it('types a prepared currency mismatch before the fence without submitting', async () => {
+      const { page, lookup, deposit, submitted } = await startFixture(
+        fixtureHtml.replace('<b>ETB</b>', '<b>USD</b>'),
+      );
+      const stages: string[] = [];
+      let fences = 0;
+      const error: unknown = await executeRoutineOneUseLocalKemerBetDeposit(
+        page,
+        PLAYER_ID,
+        10000,
+        lookup,
+        deposit,
+        async () => {
+          fences += 1;
+          return { playerId: PLAYER_ID, amountMinor: 10000, isFresh: () => true };
+        },
+        (stage) => stages.push(stage),
+        Date.now() + 4_000,
+      ).then(
+        () => undefined,
+        (failure: unknown) => failure,
+      );
+
+      expect(error).toBeInstanceOf(LocalKemerBetDepositError);
+      if (!(error instanceof LocalKemerBetDepositError)) throw error;
+      expect(error.failureStage).toBe('prepared_currency_mismatch');
+      expect(stages).toContain('prepared_currency_mismatch');
+      expect(stages).not.toContain('final_action_requested');
+      expect(fences).toBe(0);
+      expect(submitted).toEqual([]);
+    }, 15000);
 
     it('rehearses the real preparation path without granting a transfer or submitting', async () => {
       const { page, lookup, deposit, submitted, blocked } = await startFixture();

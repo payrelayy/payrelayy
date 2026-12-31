@@ -65,6 +65,22 @@ const KEMERBET_AUTO_SIGNIN_RETRY_MS = 15 * 1_000;
 // A slow provider page must release the serial credit lane well before the five-minute
 // execution lease expires. This budget applies only before the one-shot final-action fence.
 const KEMERBET_ROUTINE_PREFLIGHT_BUDGET_MS = 60_000;
+// A lease can arrive just after a guarded idle refresh disarms Player work.
+// Wait briefly for that same page to commit and reverify its bound identity.
+const KEMERBET_GUARDED_RELOAD_WAIT_MS = 20_000;
+
+function isPreparedIntegrityMismatch(error: unknown): boolean {
+  if (!(error instanceof LocalKemerBetDepositError)) return false;
+  switch (error.failureStage) {
+    case 'prepared_identity_mismatch':
+    case 'prepared_currency_mismatch':
+    case 'prepared_amount_mismatch':
+    case 'prepared_notes_mismatch':
+      return true;
+    default:
+      return false;
+  }
+}
 
 export type LocalKemerBetSessionState =
   | 'starting'
@@ -213,6 +229,8 @@ export async function startLocalKemerBetSession(
   let candidateTimer: NodeJS.Timeout | undefined;
   let sessionTimer: NodeJS.Timeout | undefined;
   let signedInReloadTimer: NodeJS.Timeout | undefined;
+  let guardedReload:
+    { page: Page; committed: boolean; ready: Promise<void>; resolveReady: () => void } | undefined;
   let signedInVerifiedAt: number | undefined;
   let lastPlayerWorkCompletedAt: number | undefined;
   let identityRetryTimer: NodeJS.Timeout | undefined;
@@ -243,6 +261,21 @@ export async function startLocalKemerBetSession(
     if (verifiedSettled) return;
     verifiedSettled = true;
     resolveVerified(value);
+  };
+
+  const settleGuardedReload = (): void => {
+    const pending = guardedReload;
+    if (!pending) return;
+    if (
+      !terminal &&
+      !stopping &&
+      !reviewPaused &&
+      phase === 'signed_in_read_only' &&
+      !(pending.committed && signedInVerified)
+    )
+      return;
+    guardedReload = undefined;
+    pending.resolveReady();
   };
 
   const disarmLoginDeadline = (): void => {
@@ -282,6 +315,7 @@ export async function startLocalKemerBetSession(
     lookupAuthorization.clear();
     depositAuthorization.clear();
     stopping = true;
+    settleGuardedReload();
     identityVerificationEpoch += 1;
     disarmLoginDeadline();
     disarmCandidateDeadline();
@@ -452,6 +486,7 @@ export async function startLocalKemerBetSession(
           });
           armCandidateDeadline();
           armSignedInReload();
+          settleGuardedReload();
         } catch (error) {
           if (terminal || verificationEpoch !== identityVerificationEpoch) return;
           // A previously verified routine window may briefly lose the account header while
@@ -608,6 +643,7 @@ export async function startLocalKemerBetSession(
         disarmSignedInReload();
         disarmIdentityRetry();
         phase = 'manual_login';
+        settleGuardedReload();
         armLoginDeadline();
         report({ state: 'login_required', transferDisabled: true, detailsRedacted: true });
         void attemptAutoSignin();
@@ -656,12 +692,19 @@ export async function startLocalKemerBetSession(
         depositAuthorization.clear();
         report({ state: 'verifying_identity', transferDisabled: true, detailsRedacted: true });
         reportDiagnostic('guarded_page_reload_started');
+        let resolveReady!: () => void;
+        const ready = new Promise<void>((resolvePromise) => {
+          resolveReady = resolvePromise;
+        });
+        guardedReload = { page, committed: false, ready, resolveReady };
         void page
           .reload({ waitUntil: 'commit', timeout: 45_000 })
           .then(() => {
             reportDiagnostic('guarded_page_reload_committed');
+            if (guardedReload?.page === page) guardedReload.committed = true;
             return observePage(page);
           })
+          .then(() => settleGuardedReload())
           .catch(() => {
             reportDiagnostic('guarded_page_reload_failed');
             return finish('failed', 'provider_request_failed');
@@ -701,6 +744,7 @@ export async function startLocalKemerBetSession(
     context.on('close', () => {
       if (!terminal) {
         terminal = true;
+        settleGuardedReload();
         settleVerified(false);
         lookupAuthorization.clear();
         depositAuthorization.clear();
@@ -920,11 +964,14 @@ export async function startLocalKemerBetSession(
       acquireFinalAction: () => Promise<LocalKemerBetRoutineFinalAction>,
     ) {
       const page = localPage;
+      const refresh = guardedReload;
+      const awaitingGuardedReload =
+        page !== undefined && refresh?.page === page && phase === 'signed_in_read_only';
       if (
         terminal ||
         stopping ||
         reviewPaused ||
-        !signedInVerified ||
+        (!signedInVerified && !awaitingGuardedReload) ||
         operationInProgress ||
         !page
       ) {
@@ -938,6 +985,52 @@ export async function startLocalKemerBetSession(
       operationInProgress = true;
       try {
         const preflightDeadline = Date.now() + KEMERBET_ROUTINE_PREFLIGHT_BUDGET_MS;
+        if (awaitingGuardedReload && refresh) {
+          try {
+            reportRoutinePreflight('guarded_reload_wait_started');
+          } catch {
+            // Diagnostics must not change a deposit outcome.
+          }
+          let timeout: NodeJS.Timeout | undefined;
+          const verified = await Promise.race([
+            refresh.ready.then(() => true),
+            new Promise<false>((resolvePromise) => {
+              timeout = setTimeout(
+                () => resolvePromise(false),
+                Math.min(KEMERBET_GUARDED_RELOAD_WAIT_MS, preflightDeadline - Date.now()),
+              );
+            }),
+          ]).finally(() => {
+            if (timeout) clearTimeout(timeout);
+          });
+          if (
+            !verified ||
+            terminal ||
+            stopping ||
+            reviewPaused ||
+            !signedInVerified ||
+            phase !== 'signed_in_read_only' ||
+            Date.now() >= preflightDeadline ||
+            classifyPageUrl(page.url()) !== 'authenticated_candidate'
+          ) {
+            try {
+              reportRoutinePreflight('guarded_reload_wait_failed');
+            } catch {
+              // Diagnostics must not change a deposit outcome.
+            }
+            try {
+              reportRoutinePreflight('session_unavailable');
+            } catch {
+              // Diagnostics must not change a deposit outcome.
+            }
+            throw new Error('The local KemerBet execution session is unavailable.');
+          }
+          try {
+            reportRoutinePreflight('guarded_reload_reverified');
+          } catch {
+            // Diagnostics must not change a deposit outcome.
+          }
+        }
         await ensureKemerBetAgentWindow(page);
         let fenceRequested = false;
         const acquire = async () => {
@@ -968,6 +1061,7 @@ export async function startLocalKemerBetSession(
           result = await prepareAndExecute();
         } catch (error) {
           if (
+            isPreparedIntegrityMismatch(error) ||
             fenceRequested ||
             terminal ||
             stopping ||
@@ -992,6 +1086,7 @@ export async function startLocalKemerBetSession(
             result = await prepareAndExecute();
           } catch (secondError) {
             if (
+              isPreparedIntegrityMismatch(secondError) ||
               fenceRequested ||
               terminal ||
               stopping ||
@@ -1153,6 +1248,7 @@ export async function startLocalKemerBetSession(
       // re-arm a fenced attempt. The route guard remains attached to the visible page.
       reviewPaused = true;
       signedInVerified = false;
+      settleGuardedReload();
       identityVerificationEpoch += 1;
       lookupAuthorization.clear();
       depositAuthorization.clear();

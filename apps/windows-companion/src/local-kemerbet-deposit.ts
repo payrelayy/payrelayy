@@ -95,6 +95,9 @@ export type LocalKemerBetRoutineDepositDispatchOutcome =
 /** Fixed, identifier-free checkpoints for diagnosing a stopped routine deposit. */
 export type LocalKemerBetRoutinePreflightStage =
   | 'session_unavailable'
+  | 'guarded_reload_wait_started'
+  | 'guarded_reload_reverified'
+  | 'guarded_reload_wait_failed'
   | 'preflight_started'
   | 'preflight_retry_in_place'
   | 'preflight_retry_after_reset'
@@ -250,14 +253,17 @@ export function exactKemerBetSuccessTableMatches(
 type UnknownRecord = Record<string, unknown>;
 
 export class LocalKemerBetDepositError extends Error {
-  constructor() {
+  readonly failureStage: PreparedSurfaceFailureStage | undefined;
+
+  constructor(failureStage?: PreparedSurfaceFailureStage) {
     super('The local KemerBet exact deposit could not be safely completed.');
     this.name = 'LocalKemerBetDepositError';
+    this.failureStage = failureStage;
   }
 }
 
-function unavailable(): never {
-  throw new LocalKemerBetDepositError();
+function unavailable(failureStage?: PreparedSurfaceFailureStage): never {
+  throw new LocalKemerBetDepositError(failureStage);
 }
 
 function plainRecord(candidate: unknown): candidate is UnknownRecord {
@@ -668,7 +674,7 @@ async function verifyPreparedSurface(
     const observed = await inspectPreparedSurface(page, identities, amountMinor);
     if ('failure' in observed) {
       reportPreflight(diagnostic, observed.failure);
-      unavailable();
+      unavailable(observed.failure);
     }
     return observed.transfer;
   }
@@ -686,7 +692,7 @@ async function verifyPreparedSurface(
     }, deadline);
   } catch {
     reportPreflight(diagnostic, failure);
-    unavailable();
+    unavailable(failure);
   }
   if (!transfer) unavailable();
   return transfer;

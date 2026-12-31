@@ -336,7 +336,7 @@ describe('local KemerBet enrollment session', () => {
       isFresh: () => true,
     }));
     dependencies.executeRoutineOneUseLocalKemerBetDeposit
-      .mockRejectedValueOnce(new Error('Search surface unavailable'))
+      .mockRejectedValueOnce(new LocalKemerBetDepositError('prepared_surface_unavailable'))
       .mockImplementationOnce(
         async (_page, _playerId, _amountMinor, _lookup, _deposit, acquire) => {
           await acquire();
@@ -355,6 +355,50 @@ describe('local KemerBet enrollment session', () => {
     expect(page.goto).toHaveBeenCalledTimes(1);
     expect(preflight).toContain('preflight_retry_in_place');
     expect(acquireFinalAction).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    'prepared_identity_mismatch',
+    'prepared_currency_mismatch',
+    'prepared_amount_mismatch',
+    'prepared_notes_mismatch',
+  ] as const)('does not retry a prepared %s before the fence', async (failureStage) => {
+    const { page, preflight, session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    const acquireFinalAction = vi.fn();
+    dependencies.executeRoutineOneUseLocalKemerBetDeposit.mockRejectedValueOnce(
+      new LocalKemerBetDepositError(failureStage),
+    );
+
+    await expect(
+      session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction),
+    ).rejects.toMatchObject({ failureStage });
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).toHaveBeenCalledOnce();
+    expect(acquireFinalAction).not.toHaveBeenCalled();
+    expect(page.goto).toHaveBeenCalledTimes(1);
+    expect(preflight).not.toContain('preflight_retry_in_place');
+    expect(preflight).not.toContain('preflight_retry_after_reset');
+  });
+
+  it('stops a transient retry if its second preparation finds an integrity mismatch', async () => {
+    const { preflight, session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    const acquireFinalAction = vi.fn();
+    dependencies.executeRoutineOneUseLocalKemerBetDeposit
+      .mockRejectedValueOnce(new LocalKemerBetDepositError('prepared_surface_unavailable'))
+      .mockRejectedValueOnce(new LocalKemerBetDepositError('prepared_amount_mismatch'));
+
+    await expect(
+      session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction),
+    ).rejects.toMatchObject({ failureStage: 'prepared_amount_mismatch' });
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).toHaveBeenCalledTimes(2);
+    expect(acquireFinalAction).not.toHaveBeenCalled();
+    expect(preflight).toContain('preflight_retry_in_place');
+    expect(preflight).not.toContain('preflight_retry_after_reset');
   });
 
   it('recovers a second unfenced preparation failure after a verified page reset', async () => {

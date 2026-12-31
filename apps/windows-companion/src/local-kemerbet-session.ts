@@ -69,6 +69,19 @@ const KEMERBET_ROUTINE_PREFLIGHT_BUDGET_MS = 60_000;
 // Wait briefly for that same page to commit and reverify its bound identity.
 const KEMERBET_GUARDED_RELOAD_WAIT_MS = 20_000;
 
+function isPreparedIntegrityMismatch(error: unknown): boolean {
+  if (!(error instanceof LocalKemerBetDepositError)) return false;
+  switch (error.failureStage) {
+    case 'prepared_identity_mismatch':
+    case 'prepared_currency_mismatch':
+    case 'prepared_amount_mismatch':
+    case 'prepared_notes_mismatch':
+      return true;
+    default:
+      return false;
+  }
+}
+
 export type LocalKemerBetSessionState =
   | 'starting'
   | 'login_required'
@@ -1048,6 +1061,7 @@ export async function startLocalKemerBetSession(
           result = await prepareAndExecute();
         } catch (error) {
           if (
+            isPreparedIntegrityMismatch(error) ||
             fenceRequested ||
             terminal ||
             stopping ||
@@ -1072,6 +1086,7 @@ export async function startLocalKemerBetSession(
             result = await prepareAndExecute();
           } catch (secondError) {
             if (
+              isPreparedIntegrityMismatch(secondError) ||
               fenceRequested ||
               terminal ||
               stopping ||

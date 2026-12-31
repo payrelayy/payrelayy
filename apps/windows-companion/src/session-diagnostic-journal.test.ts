@@ -28,6 +28,9 @@ describe('local KemerBet session diagnostic journal', () => {
     journal.record({ category: 'provider', state: 'admin_socket_logout_received' });
     journal.record({ category: 'provider', state: 'refresh_error_expired' });
     journal.record({ category: 'preflight', state: 'preflight_retry_in_place' });
+    journal.record({ category: 'preflight', state: 'guarded_reload_wait_started' });
+    journal.record({ category: 'preflight', state: 'guarded_reload_reverified' });
+    journal.record({ category: 'preflight', state: 'guarded_reload_wait_failed' });
     journal.record({ category: 'session', state: 'login_required' });
     journal.record({
       category: 'provider',
@@ -46,12 +49,15 @@ describe('local KemerBet session diagnostic journal', () => {
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(entries).toHaveLength(5);
+    expect(entries).toHaveLength(8);
     expect(entries.map((entry) => `${entry.category}:${entry.state}`)).toEqual([
       'process:started',
       'provider:admin_socket_logout_received',
       'provider:refresh_error_expired',
       'preflight:preflight_retry_in_place',
+      'preflight:guarded_reload_wait_started',
+      'preflight:guarded_reload_reverified',
+      'preflight:guarded_reload_wait_failed',
       'session:login_required',
     ]);
     expect(entries.every((entry) => entry.launchId === entries[0]?.launchId)).toBe(true);

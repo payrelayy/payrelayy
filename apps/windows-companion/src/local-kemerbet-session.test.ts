@@ -766,6 +766,204 @@ describe('local KemerBet enrollment session', () => {
     expect(session.isSignedInVerified()).toBe(true);
   });
 
+  it('waits on the same leased deposit for a guarded reload and exact identity verification', async () => {
+    const { page, preflight, session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    let completeReload!: () => void;
+    page.reload.mockImplementationOnce(
+      () =>
+        new Promise<null>((resolvePromise) => {
+          completeReload = () => {
+            page.navigate(AGENTS_URL);
+            resolvePromise(null);
+          };
+        }),
+    );
+    const acquireFinalAction = vi.fn(async () => ({
+      playerId: '12345678',
+      amountMinor: 2500,
+      isFresh: () => true,
+    }));
+    dependencies.executeRoutineOneUseLocalKemerBetDeposit.mockImplementationOnce(
+      async (_page, _playerId, _amountMinor, _lookup, _deposit, acquire) => {
+        await acquire();
+        return {
+          outcome: 'submission_attempted',
+          providerResponseDigest: `sha256:${'a'.repeat(64)}`,
+          exactPlayerCreditMatch: true,
+        };
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(SEVEN_MINUTES);
+    expect(session.isSignedInVerified()).toBe(false);
+    const pending = session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction);
+    expect(preflight).toContain('guarded_reload_wait_started');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).not.toHaveBeenCalled();
+    expect(acquireFinalAction).not.toHaveBeenCalled();
+    await expect(
+      session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction),
+    ).rejects.toThrow('execution session is unavailable');
+
+    completeReload();
+    await expect(pending).resolves.toMatchObject({ outcome: 'submission_attempted' });
+    expect(preflight).toContain('guarded_reload_reverified');
+    expect(dependencies.verifyLocalKemerBetIdentity).toHaveBeenCalledTimes(2);
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).toHaveBeenCalledOnce();
+    expect(acquireFinalAction).toHaveBeenCalledOnce();
+  });
+
+  it('does not prepare on a reverified frame until its guarded reload commits', async () => {
+    const { page, preflight, session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    let commitReload!: () => void;
+    page.reload.mockImplementationOnce(
+      () =>
+        new Promise<null>((resolvePromise) => {
+          page.navigate(AGENTS_URL);
+          commitReload = () => resolvePromise(null);
+        }),
+    );
+    dependencies.executeRoutineOneUseLocalKemerBetDeposit.mockImplementationOnce(
+      async (_page, _playerId, _amountMinor, _lookup, _deposit, acquire) => {
+        await acquire();
+        return {
+          outcome: 'submission_attempted',
+          providerResponseDigest: `sha256:${'a'.repeat(64)}`,
+          exactPlayerCreditMatch: true,
+        };
+      },
+    );
+    await vi.advanceTimersByTimeAsync(SEVEN_MINUTES);
+    expect(session.isSignedInVerified()).toBe(true);
+    const acquireFinalAction = vi.fn(async () => ({
+      playerId: '12345678',
+      amountMinor: 2500,
+      isFresh: () => true,
+    }));
+    const pending = session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction);
+    expect(preflight).toContain('guarded_reload_wait_started');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).not.toHaveBeenCalled();
+    commitReload();
+    await expect(pending).resolves.toMatchObject({ outcome: 'submission_attempted' });
+    expect(preflight).toContain('guarded_reload_reverified');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).toHaveBeenCalledOnce();
+    expect(acquireFinalAction).toHaveBeenCalledOnce();
+  });
+
+  it('bounds a stalled guarded reload without preparing or requesting a fence', async () => {
+    const { page, preflight, session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    page.reload.mockImplementationOnce(() => new Promise<null>(() => undefined));
+    await vi.advanceTimersByTimeAsync(SEVEN_MINUTES);
+    const acquireFinalAction = vi.fn();
+    const pending = session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction);
+    const rejected = expect(pending).rejects.toThrow('execution session is unavailable');
+    await vi.advanceTimersByTimeAsync(20_000);
+    await rejected;
+    expect(preflight).toContain('guarded_reload_wait_started');
+    expect(preflight).toContain('guarded_reload_wait_failed');
+    expect(preflight).toContain('session_unavailable');
+    expect(preflight).not.toContain('guarded_reload_reverified');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).not.toHaveBeenCalled();
+    expect(acquireFinalAction).not.toHaveBeenCalled();
+  });
+
+  it('does not prepare a leased deposit when the guarded reload reaches login', async () => {
+    const { page, preflight, session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    let completeReload!: () => void;
+    page.reload.mockImplementationOnce(
+      () =>
+        new Promise<null>((resolvePromise) => {
+          completeReload = () => {
+            page.navigate(LOGIN_URL);
+            resolvePromise(null);
+          };
+        }),
+    );
+    await vi.advanceTimersByTimeAsync(SEVEN_MINUTES);
+    const acquireFinalAction = vi.fn();
+    const pending = session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction);
+    completeReload();
+    await expect(pending).rejects.toThrow('execution session is unavailable');
+    expect(preflight).toContain('guarded_reload_wait_failed');
+    expect(preflight).toContain('session_unavailable');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).not.toHaveBeenCalled();
+    expect(acquireFinalAction).not.toHaveBeenCalled();
+  });
+
+  it('does not prepare a leased deposit after a refreshed identity mismatch', async () => {
+    const { page, preflight, session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    let completeReload!: () => void;
+    page.reload.mockImplementationOnce(
+      () =>
+        new Promise<null>((resolvePromise) => {
+          completeReload = () => {
+            page.navigate(AGENTS_URL);
+            resolvePromise(null);
+          };
+        }),
+    );
+    dependencies.verifyLocalKemerBetIdentity.mockRejectedValueOnce(
+      Object.assign(new Error('redacted identity mismatch'), {
+        code: 'FETANAGENT_IDENTITY_MISMATCH',
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(SEVEN_MINUTES);
+    const acquireFinalAction = vi.fn();
+    const pending = session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction);
+    completeReload();
+    await expect(pending).rejects.toThrow('execution session is unavailable');
+    expect(preflight).toContain('guarded_reload_wait_failed');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).not.toHaveBeenCalled();
+    expect(acquireFinalAction).not.toHaveBeenCalled();
+    expect(session.isSignedInVerified()).toBe(false);
+  });
+
+  it('releases a waiting lease on session stop without preparing or fencing', async () => {
+    const { page, preflight, session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    page.reload.mockImplementationOnce(() => new Promise<null>(() => undefined));
+    await vi.advanceTimersByTimeAsync(SEVEN_MINUTES);
+    const acquireFinalAction = vi.fn();
+    const pending = session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction);
+    await session.stop();
+    await expect(pending).rejects.toThrow('execution session is unavailable');
+    expect(preflight).toContain('guarded_reload_wait_failed');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).not.toHaveBeenCalled();
+    expect(acquireFinalAction).not.toHaveBeenCalled();
+  });
+
+  it('releases a waiting lease if the guarded browser closes', async () => {
+    const { context, page, preflight, session } = await start(AGENTS_URL, {
+      ...config,
+      routineDepositsEnabled: true,
+    });
+    page.reload.mockImplementationOnce(() => new Promise<null>(() => undefined));
+    await vi.advanceTimersByTimeAsync(SEVEN_MINUTES);
+    const acquireFinalAction = vi.fn();
+    const pending = session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction);
+    await context.close();
+    await expect(pending).rejects.toThrow('execution session is unavailable');
+    expect(preflight).toContain('guarded_reload_wait_failed');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).not.toHaveBeenCalled();
+    expect(acquireFinalAction).not.toHaveBeenCalled();
+  });
+
   it('restarts the idle clock after a Player lookup without passing the session-age cap', async () => {
     const { page, session } = await start();
 
@@ -908,7 +1106,7 @@ describe('local KemerBet enrollment session', () => {
 
   it('pauses routine Player work after an unavailable refresh identity and retries without closing Chrome', async () => {
     const routineConfig = { ...config, routineDepositsEnabled: true };
-    const { context, events, session } = await start(AGENTS_URL, routineConfig);
+    const { context, events, preflight, session } = await start(AGENTS_URL, routineConfig);
     dependencies.verifyLocalKemerBetIdentity.mockRejectedValueOnce(
       Object.assign(new Error('redacted unavailable header'), {
         code: 'FETANAGENT_IDENTITY_BINDING_UNAVAILABLE',
@@ -924,16 +1122,33 @@ describe('local KemerBet enrollment session', () => {
       transferDisabled: true,
       detailsRedacted: true,
     });
-    await expect(
-      session.executeRoutineOneUseDeposit('12345678', 2500, async () => {
-        throw new Error('No final action may be requested while identity is unavailable.');
-      }),
-    ).rejects.toThrow('unavailable');
+    const acquireFinalAction = vi.fn(async () => ({
+      playerId: '12345678',
+      amountMinor: 2500,
+      isFresh: () => true,
+    }));
+    dependencies.executeRoutineOneUseLocalKemerBetDeposit.mockImplementationOnce(
+      async (_page, _playerId, _amountMinor, _lookup, _deposit, acquire) => {
+        await acquire();
+        return {
+          outcome: 'submission_attempted',
+          providerResponseDigest: `sha256:${'a'.repeat(64)}`,
+          exactPlayerCreditMatch: true,
+        };
+      },
+    );
+    const pending = session.executeRoutineOneUseDeposit('12345678', 2500, acquireFinalAction);
+    expect(preflight).toContain('guarded_reload_wait_started');
+    expect(dependencies.executeRoutineOneUseLocalKemerBetDeposit).not.toHaveBeenCalled();
+    expect(acquireFinalAction).not.toHaveBeenCalled();
     expect(dependencies.verifyLocalKemerBetIdentity).toHaveBeenCalledTimes(2);
 
     await vi.advanceTimersByTimeAsync(15_000);
+    await expect(pending).resolves.toMatchObject({ outcome: 'submission_attempted' });
+    expect(preflight).toContain('guarded_reload_reverified');
     expect(dependencies.verifyLocalKemerBetIdentity).toHaveBeenCalledTimes(3);
     expect(session.isSignedInVerified()).toBe(true);
+    expect(acquireFinalAction).toHaveBeenCalledOnce();
     expect(context.close).not.toHaveBeenCalled();
   });
 

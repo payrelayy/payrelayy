@@ -95,6 +95,9 @@ export type LocalKemerBetRoutineDepositDispatchOutcome =
 /** Fixed, identifier-free checkpoints for diagnosing a stopped routine deposit. */
 export type LocalKemerBetRoutinePreflightStage =
   | 'session_unavailable'
+  | 'guarded_reload_wait_started'
+  | 'guarded_reload_reverified'
+  | 'guarded_reload_wait_failed'
   | 'preflight_started'
   | 'preflight_retry_in_place'
   | 'preflight_retry_after_reset'

@@ -84,6 +84,9 @@ const providerStates: Record<ProviderSessionDiagnosticEvent, true> = {
 };
 const preflightStates: Record<LocalKemerBetRoutinePreflightStage, true> = {
   session_unavailable: true,
+  guarded_reload_wait_started: true,
+  guarded_reload_reverified: true,
+  guarded_reload_wait_failed: true,
   preflight_started: true,
   preflight_retry_in_place: true,
   preflight_retry_after_reset: true,

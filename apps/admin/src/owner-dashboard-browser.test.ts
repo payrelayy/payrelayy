@@ -727,6 +727,17 @@ describe('Owner manual withdrawal contact', () => {
 });
 
 describe('Owner platform Play destination', () => {
+  const platformCatalog = {
+    version: 1,
+    platforms: [
+      { code: 'kemerbet', displayName: 'KemerBet', available: true },
+      { code: 'onewin', displayName: '1win', available: true },
+    ],
+    methods: [
+      { code: 'telebirr', displayName: 'TeleBirr', accepting: true, implemented: true },
+      { code: 'cbe_birr', displayName: 'CBE Birr', accepting: true, implemented: true },
+    ],
+  };
   const launch = {
     playDestination: {
       platformCode: 'kemerbet',
@@ -752,6 +763,7 @@ describe('Owner platform Play destination', () => {
           : undefined,
     });
     await browser.signIn();
+    expect(await browser.call('validPublicDepositCatalog', platformCatalog)).toBeUndefined();
     expect(browser.element('#platform-play-saved').textContent).toContain('https://kemer.co/');
     expect(browser.element('#platform-play-link').href).toBe('https://kemer.co/');
     browser.element('#platform-play-url').value = 'https://owner.fetanagent.com/owner';
@@ -799,6 +811,159 @@ describe('Owner platform Play destination', () => {
     });
     expect(browser.element('#platform-play-feedback').textContent).toContain('changed elsewhere');
     expect(browser.element('#platform-play-save').disabled).toBe(true);
+  });
+
+  it('keeps registered platforms on separate Play settings and preserves each unsaved draft', async () => {
+    const oneWinLaunch = {
+      playDestination: {
+        platformCode: 'onewin',
+        destinationUrl: null,
+        revision: 0,
+        updatedAt: null,
+      },
+    };
+    const oneWinSaved = {
+      playDestination: {
+        platformCode: 'onewin',
+        destinationUrl: 'https://one.example/play',
+        revision: 1,
+        updatedAt: '2026-11-24T12:00:00.000Z',
+      },
+    };
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url, init) =>
+        url === '/v1/public/deposit-catalog'
+          ? response(200, platformCatalog)
+          : url === '/v1/owner/platforms/kemerbet/play'
+            ? response(200, launch)
+            : url === '/v1/owner/platforms/onewin/play'
+              ? response(200, init.method === 'POST' ? oneWinSaved : oneWinLaunch)
+              : undefined,
+    });
+    await browser.signIn();
+    expect(
+      browser
+        .element('#platform-play-platform')
+        .children.map((option) => (option as FakeElement).value),
+    ).toEqual(['kemerbet', 'onewin']);
+    browser.element('#platform-play-url').value = 'https://kemer-draft.example/';
+    await browser.element('#platform-play-url').listeners.get('input')?.({ preventDefault() {} });
+
+    browser.element('#platform-play-platform').value = 'onewin';
+    await browser.element('#platform-play-platform').listeners.get('change')?.({
+      preventDefault() {},
+    });
+    expect(browser.element('#platform-play-saved').textContent).toContain('1win');
+    expect(browser.element('#platform-play-url').value).toBe('');
+    browser.element('#platform-play-url').value = 'https://one.example/play';
+    await browser.element('#platform-play-url').listeners.get('input')?.({ preventDefault() {} });
+
+    browser.element('#platform-play-platform').value = 'kemerbet';
+    await browser.element('#platform-play-platform').listeners.get('change')?.({
+      preventDefault() {},
+    });
+    expect(browser.element('#platform-play-url').value).toBe('https://kemer-draft.example/');
+    expect(browser.element('#platform-play-saved').textContent).toContain('KemerBet');
+
+    browser.element('#platform-play-platform').value = 'onewin';
+    await browser.element('#platform-play-platform').listeners.get('change')?.({
+      preventDefault() {},
+    });
+    expect(browser.element('#platform-play-url').value).toBe('https://one.example/play');
+    browser.element('#platform-play-confirmation').checked = true;
+    await browser.element('#platform-play-form').listeners.get('submit')?.({ preventDefault() {} });
+    const save = browser.fetchCalls.find(
+      ({ url, init }) => url === '/v1/owner/platforms/onewin/play' && init.method === 'POST',
+    );
+    expect(JSON.parse(String(save?.init.body))).toEqual({
+      destinationUrl: 'https://one.example/play',
+      expectedRevision: 0,
+    });
+    expect(
+      browser.fetchCalls.some(
+        ({ url, init }) => url === '/v1/owner/platforms/kemerbet/play' && init.method === 'POST',
+      ),
+    ).toBe(false);
+  });
+
+  it('discards a delayed Play response after the selected platform changes', async () => {
+    const delayed = deferred<unknown>();
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url === '/v1/public/deposit-catalog'
+          ? response(200, platformCatalog)
+          : url === '/v1/owner/platforms/kemerbet/play'
+            ? response(200, launch)
+            : url === '/v1/owner/platforms/onewin/play'
+              ? delayed.promise
+              : undefined,
+    });
+    await browser.signIn();
+    browser.element('#platform-play-platform').value = 'onewin';
+    const oneWinLoad = browser.element('#platform-play-platform').listeners.get('change')?.({
+      preventDefault() {},
+    });
+    browser.element('#platform-play-platform').value = 'kemerbet';
+    await browser.element('#platform-play-platform').listeners.get('change')?.({
+      preventDefault() {},
+    });
+    delayed.resolve(
+      response(200, {
+        playDestination: {
+          platformCode: 'onewin',
+          destinationUrl: 'https://one.example/play',
+          revision: 1,
+          updatedAt: '2026-11-24T12:00:00.000Z',
+        },
+      }),
+    );
+    await oneWinLoad;
+    expect(browser.element('#platform-play-platform').value).toBe('kemerbet');
+    expect(browser.element('#platform-play-saved').textContent).toContain('KemerBet');
+    expect(browser.element('#platform-play-url').value).toBe('https://kemer.co/');
+  });
+
+  it('rejects a Play response for a different platform', async () => {
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url === '/v1/public/deposit-catalog'
+          ? response(200, platformCatalog)
+          : url === '/v1/owner/platforms/kemerbet/play' || url === '/v1/owner/platforms/onewin/play'
+            ? response(200, launch)
+            : undefined,
+    });
+    await browser.signIn();
+    browser.element('#platform-play-platform').value = 'onewin';
+    await browser.element('#platform-play-platform').listeners.get('change')?.({
+      preventDefault() {},
+    });
+    expect(browser.element('#platform-play-feedback').textContent).toContain('unavailable');
+    expect(browser.element('#platform-play-save').disabled).toBe(true);
+  });
+
+  it('explains an unavailable second-platform Play setting without enabling Save', async () => {
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url === '/v1/public/deposit-catalog'
+          ? response(200, platformCatalog)
+          : url === '/v1/owner/platforms/kemerbet/play'
+            ? response(200, launch)
+            : url === '/v1/owner/platforms/onewin/play'
+              ? response(503, { error: 'play_destination_unavailable' })
+              : undefined,
+    });
+    await browser.signIn();
+    browser.element('#platform-play-platform').value = 'onewin';
+    await browser.element('#platform-play-platform').listeners.get('change')?.({
+      preventDefault() {},
+    });
+    expect(browser.element('#platform-play-feedback').textContent).toContain('may be inactive');
+    expect(browser.element('#platform-play-save').disabled).toBe(true);
+    browser.element('#platform-play-platform').value = 'kemerbet';
+    await browser.element('#platform-play-platform').listeners.get('change')?.({
+      preventDefault() {},
+    });
+    expect(browser.element('#platform-play-saved').textContent).toContain('KemerBet');
   });
 });
 

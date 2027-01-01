@@ -35,6 +35,14 @@
     "./customer-web": {
       "types": "./dist/customer-web.d.ts",
       "default": "./dist/customer-web.js"
+    },
+    "./payment-method-capabilities": {
+      "types": "./dist/payment-method-capabilities.d.ts",
+      "default": "./dist/payment-method-capabilities.js"
+    },
+    "./credit-platform-capabilities": {
+      "types": "./dist/credit-platform-capabilities.d.ts",
+      "default": "./dist/credit-platform-capabilities.js"
     }
   },
   "dependencies": {

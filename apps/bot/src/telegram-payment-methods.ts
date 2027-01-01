@@ -1,4 +1,6 @@
 import { BOT_PUBLIC_SUPPORT_CONTACT_URL } from '@fetanagent/config/bot';
+import { isCreditPlatformCatalogReady } from '@fetanagent/config/credit-platform-capabilities';
+import { isImplementedDepositRoute } from '@fetanagent/config/payment-method-capabilities';
 
 export interface TelegramPaymentMethods {
   readonly telebirr: boolean;
@@ -86,7 +88,7 @@ function catalogFlags(value: unknown): TelegramPaymentMethods | undefined {
       platform.displayName.length > 80 ||
       typeof platform.available !== 'boolean' ||
       platformCodes.has(platform.code) ||
-      (platform.code !== 'kemerbet' && platform.available)
+      (!isCreditPlatformCatalogReady(platform.code) && platform.available)
     )
       return undefined;
     platformCodes.add(platform.code);
@@ -108,9 +110,7 @@ function catalogFlags(value: unknown): TelegramPaymentMethods | undefined {
       typeof method.accepting !== 'boolean' ||
       typeof method.implemented !== 'boolean' ||
       methodCodes.has(method.code) ||
-      (method.code !== 'telebirr' &&
-        method.code !== 'cbe_birr' &&
-        method.code !== 'cbe_bank' &&
+      (!isImplementedDepositRoute('kemerbet', method.code) &&
         (method.implemented || method.accepting)) ||
       (method.accepting && (!method.implemented || !kemerbetAvailable))
     )

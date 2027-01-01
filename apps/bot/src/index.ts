@@ -49,7 +49,7 @@ import {
 } from './telegram-customer-copy.js';
 import { loadTelegramPaymentMethods } from './telegram-payment-methods.js';
 import { loadTelegramWithdrawalContact } from './telegram-withdrawal-contact.js';
-import { loadTelegramKemerbetPlayLink } from './telegram-play-link.js';
+import { loadTelegramPlatformPlayLink } from './telegram-play-link.js';
 import { presentTelegramReferral, type ReferralMessageEntity } from './telegram-referrals.js';
 import {
   inlineMenu,
@@ -198,14 +198,15 @@ async function availableMenuButtons(
   );
 }
 async function availableButtonsWithPlayAndWithdrawal(
+  platformCode: string,
   buttons: readonly PrivateTelegramMenuButton[],
   hasSavedPlayer: boolean,
-  hasVerifiedPlayerForPlay: boolean,
+  playEligible: boolean,
 ): Promise<PrivateTelegramMenuButton[]> {
   const [availableButtons, playUrl, withdrawalUrl] = await Promise.all([
     availableMenuButtons(buttons),
-    hasVerifiedPlayerForPlay
-      ? loadTelegramKemerbetPlayLink(config.supportContactUrl)
+    playEligible
+      ? loadTelegramPlatformPlayLink(platformCode, config.supportContactUrl)
       : Promise.resolve(null),
     hasSavedPlayer
       ? loadTelegramWithdrawalContact(config.supportContactUrl)
@@ -509,6 +510,7 @@ async function deliverPlayerAction(
       return;
     }
     const menuButtons = await availableButtonsWithPlayAndWithdrawal(
+      'kemerbet',
       presentation.menu.buttons,
       hasSavedPlayerForResult(action, result),
       hasVerifiedPlayerForPlay(action, result),
@@ -1291,7 +1293,12 @@ await runTelegramPolling(
                 ? await supportKeyboard()
                 : showDepositButton
                   ? inlineMenu(
-                      await availableButtonsWithPlayAndWithdrawal(outcomeActions, true, true),
+                      await availableButtonsWithPlayAndWithdrawal(
+                        'kemerbet',
+                        outcomeActions,
+                        true,
+                        true,
+                      ),
                     )
                   : undefined;
               // A review notice promises a direct Support action. Keep the

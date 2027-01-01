@@ -5,6 +5,10 @@ import {
   type DepositProofReferenceProvider,
 } from '@fetanagent/deposit-reference-protection';
 import { prepareCbeBirrReceiverRotation } from '@fetanagent/deposit-reference-protection/cbe-birr-receiver-rotation';
+import {
+  isImplementedPaymentMethodCode,
+  validImplementedReceiverReference,
+} from '@fetanagent/config/payment-method-capabilities';
 
 export type OwnerReceiverProvider = DepositProofReferenceProvider;
 export type OwnerReceiverRotationReason =
@@ -92,10 +96,6 @@ const HOLDER_PATTERN =
 const CURRENT_MASK_PATTERN = /^\*\*\*[0-9]{4}$/u;
 const LEGACY_MASK_PATTERN = /^\*\*\*\*[0-9]{4}$/u;
 const LEGACY_SYNTHETIC_MASK = '****TEST';
-const TELEBIRR_REFERENCE_PATTERN = /^[0-9]{9,24}$/u;
-const CBE_BIRR_RECEIVER_PHONE_PATTERN = /^251[0-9]{9}$/u;
-const CBE_BANK_ACCOUNT_PATTERN = /^1000[0-9]{9}$/u;
-const PROVIDERS = new Set<OwnerReceiverProvider>(['cbe_birr', 'telebirr', 'cbe_bank']);
 const ROTATION_REASONS = new Set<OwnerReceiverRotationReason>([
   'account_rotation',
   'initial_configuration',
@@ -113,14 +113,7 @@ export function validOwnerReceiverAccountReference(
   providerCode: unknown,
   accountReference: unknown,
 ): boolean {
-  if (typeof accountReference !== 'string') return false;
-  return providerCode === 'cbe_birr'
-    ? CBE_BIRR_RECEIVER_PHONE_PATTERN.test(accountReference)
-    : providerCode === 'telebirr'
-      ? TELEBIRR_REFERENCE_PATTERN.test(accountReference)
-      : providerCode === 'cbe_bank'
-        ? CBE_BANK_ACCOUNT_PATTERN.test(accountReference)
-        : false;
+  return validImplementedReceiverReference(providerCode, accountReference);
 }
 
 const LIST_SQL = `
@@ -326,7 +319,7 @@ function validateRotation(authUserId: string, request: RotateOwnerReceiverAccoun
   if (
     !UUID_PATTERN.test(authUserId) ||
     !UUID_V4_PATTERN.test(request.requestId) ||
-    !PROVIDERS.has(request.providerCode) ||
+    !isImplementedPaymentMethodCode(request.providerCode) ||
     !HOLDER_PATTERN.test(request.accountHolderName) ||
     !validOwnerReceiverAccountReference(request.providerCode, request.accountReference) ||
     !ROTATION_REASONS.has(request.rotationReason) ||

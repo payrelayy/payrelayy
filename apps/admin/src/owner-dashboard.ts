@@ -609,13 +609,17 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
         </section>
         <section class="review-section" aria-labelledby="platform-play-title">
           <div class="panel-heading">
-            <h2 id="platform-play-title">Play destination · KemerBet</h2>
+            <h2 id="platform-play-title">Play destination</h2>
             <button class="secondary" id="platform-play-refresh" type="button">Refresh saved link</button>
           </div>
-          <p class="receipt-label">The Play button appears for a verified KemerBet Player ID. New buttons open this website directly; buttons already sent keep their previous website. The link does not transfer money.</p>
+          <p class="receipt-label">Eligible customers see the selected platform's Play website. New buttons use the current link; buttons already sent keep their previous website. The link does not transfer money.</p>
           <p class="request-meta" id="platform-play-saved">Sign in to load the saved link.</p>
           <form id="platform-play-form" autocomplete="off" novalidate>
-            <label for="platform-play-url">KemerBet Play website (full HTTPS URL)</label>
+            <label for="platform-play-platform">Platform</label>
+            <select id="platform-play-platform" name="platformCode">
+              <option value="kemerbet">KemerBet</option>
+            </select>
+            <label for="platform-play-url">Play website for the selected platform (full HTTPS URL)</label>
             <input id="platform-play-url" name="destinationUrl" type="url" maxlength="2048"
               autocomplete="off" spellcheck="false" autocapitalize="none" />
             <p class="receipt-label">Leave blank to disable Play. Check the destination carefully before saving.</p>
@@ -1711,6 +1715,7 @@ const withdrawalContactPreview = document.querySelector('#withdrawal-contact-pre
 const withdrawalContactLink = document.querySelector('#withdrawal-contact-link');
 const withdrawalContactFeedback = document.querySelector('#withdrawal-contact-feedback');
 const platformPlayForm = document.querySelector('#platform-play-form');
+const platformPlayPlatform = document.querySelector('#platform-play-platform');
 const platformPlayUrl = document.querySelector('#platform-play-url');
 const platformPlayConfirmation = document.querySelector('#platform-play-confirmation');
 const platformPlaySave = document.querySelector('#platform-play-save');
@@ -1900,6 +1905,9 @@ let platformPlayRequest = 0;
 let platformPlayLoading = false;
 let platformPlaySaving = false;
 let platformPlayDirty = false;
+let platformPlayPlatformCode = 'kemerbet';
+const platformPlayLabels = new Map([['kemerbet', 'KemerBet']]);
+const platformPlayDrafts = new Map();
 let eligibleCbeUpgradeReceiver;
 let loadedReceiverHistory = [];
 let loadedReceiverHistoryReady = false;
@@ -2892,8 +2900,71 @@ function setPlatformPlayFeedback(message) {
   platformPlayFeedback.hidden = !message;
 }
 
+function platformPlayLabel() {
+  return platformPlayLabels.get(platformPlayPlatformCode) || platformPlayPlatformCode;
+}
+
+function rememberPlatformPlayDraft() {
+  platformPlayDrafts.set(platformPlayPlatformCode, {
+    revision: platformPlayRevision,
+    savedUrl: platformPlaySavedUrl,
+    savedText: platformPlaySaved.textContent,
+    draftUrl: platformPlayUrl.value,
+    dirty: platformPlayDirty,
+  });
+}
+
+async function selectPlatformPlay(code) {
+  if (platformPlaySaving || !platformPlayLabels.has(code)) {
+    platformPlayPlatform.value = platformPlayPlatformCode;
+    return;
+  }
+  if (code === platformPlayPlatformCode) return;
+  rememberPlatformPlayDraft();
+  platformPlayPlatformCode = code;
+  platformPlayPlatform.value = code;
+  platformPlayRequest += 1;
+  platformPlayLoading = false;
+  const draft = platformPlayDrafts.get(code);
+  platformPlayRevision = draft?.revision;
+  platformPlaySavedUrl = draft?.savedUrl;
+  platformPlayDirty = draft?.dirty || false;
+  platformPlayUrl.value = draft?.draftUrl || '';
+  platformPlaySaved.textContent = draft?.savedText || 'Refresh to load the saved link.';
+  platformPlayConfirmation.checked = false;
+  setPlatformPlayFeedback('');
+  renderPlatformPlayPreview();
+  await loadPlatformPlay();
+}
+
+async function renderPlatformPlayPlatforms(catalog) {
+  const platforms = validPlatformPlayCatalog(catalog);
+  if (!platforms) return;
+  const labels = new Map(platforms.map((platform) => [platform.code, platform.displayName]));
+  const previousCode = platformPlayPlatformCode;
+  platformPlayLabels.clear();
+  for (const [code, label] of labels) platformPlayLabels.set(code, label);
+  platformPlayPlatform.replaceChildren(...platforms.map((platform) => {
+    const option = document.createElement('option');
+    option.value = platform.code;
+    option.textContent = platform.displayName;
+    return option;
+  }));
+  platformPlayPlatform.value = labels.has(previousCode) ? previousCode : 'kemerbet';
+  if (platformPlayPlatform.value !== previousCode)
+    await selectPlatformPlay(platformPlayPlatform.value);
+}
+
+async function loadPlatformPlayPlatforms() {
+  const generation = ownerAuthGeneration;
+  const catalog = await loadPlatformPlayCatalog();
+  if (generation === ownerAuthGeneration && accessToken && catalog)
+    await renderPlatformPlayPlatforms(catalog);
+}
+
 function updatePlatformPlayControls() {
   setBusy(platformPlayForm, platformPlaySaving);
+  platformPlayPlatform.disabled = !accessToken || platformPlaySaving;
   platformPlayRefresh.disabled = !accessToken || platformPlayLoading || platformPlaySaving;
   platformPlaySave.disabled = !accessToken || platformPlayLoading || platformPlaySaving ||
     platformPlayRevision === undefined || !platformPlayConfirmation.checked ||
@@ -2917,6 +2988,15 @@ function renderPlatformPlayPreview() {
 
 function clearPlatformPlay() {
   platformPlayRequest += 1;
+  platformPlayPlatformCode = 'kemerbet';
+  platformPlayLabels.clear();
+  platformPlayLabels.set('kemerbet', 'KemerBet');
+  platformPlayDrafts.clear();
+  const option = document.createElement('option');
+  option.value = 'kemerbet';
+  option.textContent = 'KemerBet';
+  platformPlayPlatform.replaceChildren(option);
+  platformPlayPlatform.value = 'kemerbet';
   platformPlayRevision = undefined;
   platformPlaySavedUrl = undefined;
   platformPlayLoading = false;
@@ -2929,15 +3009,16 @@ function clearPlatformPlay() {
   renderPlatformPlayPreview();
 }
 
-function validPlatformPlay(payload) {
+function validPlatformPlay(payload, platformCode = platformPlayPlatformCode) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
       Object.keys(payload).join(',') !== 'playDestination') return false;
   const value = payload.playDestination;
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).sort().join(',') !== 'destinationUrl,platformCode,revision,updatedAt' ||
-      value.platformCode !== 'kemerbet' ||
+      value.platformCode !== platformCode ||
       !Number.isSafeInteger(value.revision) || value.revision < 0 ||
-      normalizedPlatformPlayUrl(value.destinationUrl) !== value.destinationUrl) return false;
+      (value.destinationUrl !== null &&
+        normalizedPlatformPlayUrl(value.destinationUrl) !== value.destinationUrl)) return false;
   if (value.revision === 0) return value.updatedAt === null;
   return typeof value.updatedAt === 'string' &&
     Number.isFinite(Date.parse(value.updatedAt)) &&
@@ -2947,16 +3028,17 @@ function validPlatformPlay(payload) {
 function renderSavedPlatformPlay(value) {
   platformPlayRevision = value.revision;
   platformPlaySavedUrl = value.destinationUrl;
-  platformPlaySaved.textContent = 'Last confirmed KemerBet Play website: ' +
+  platformPlaySaved.textContent = 'Last confirmed ' + platformPlayLabel() + ' Play website: ' +
     (value.destinationUrl === null ? 'disabled' : value.destinationUrl) +
     '. Revision ' + value.revision +
     (value.updatedAt === null ? ' (launch setting).' : '. Updated ' + new Date(value.updatedAt).toLocaleString() + '.');
 }
 
-async function platformPlayRequestForSession(generation, init) {
+async function platformPlayRequestForSession(generation, platformCode, init) {
   await ensureFreshOwnerAccessToken();
   if (generation !== ownerAuthGeneration || !accessToken) throw new Error('signed_out');
-  const request = await beginDeadlineFetch('/v1/owner/platforms/kemerbet/play', {
+  if (!platformPlayLabels.has(platformCode)) throw new Error('unknown_platform');
+  const request = await beginDeadlineFetch('/v1/owner/platforms/' + platformCode + '/play', {
     ...init,
     cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + accessToken },
@@ -2982,18 +3064,25 @@ async function platformPlayRequestForSession(generation, init) {
 async function loadPlatformPlay() {
   if (!accessToken || platformPlayLoading || platformPlaySaving) return;
   const generation = ownerAuthGeneration;
+  const platformCode = platformPlayPlatformCode;
   const requestId = ++platformPlayRequest;
   const current = () => generation === ownerAuthGeneration &&
-    requestId === platformPlayRequest && !!accessToken;
+    requestId === platformPlayRequest && platformCode === platformPlayPlatformCode && !!accessToken;
   platformPlayLoading = true;
   platformPlayRevision = undefined;
   platformPlayConfirmation.checked = false;
   setPlatformPlayFeedback('Loading saved Play website…');
   updatePlatformPlayControls();
   try {
-    const result = await platformPlayRequestForSession(generation, { method: 'GET' });
+    const result = await platformPlayRequestForSession(generation, platformCode, { method: 'GET' });
     if (!current()) return;
-    if (result.status !== 200 || !validPlatformPlay(result.payload)) throw new Error('unavailable');
+    if (result.status === 503 && platformCode !== 'kemerbet') {
+      setPlatformPlayFeedback('The ' + platformPlayLabel() +
+        ' Play setting is unavailable. This platform may be inactive; check its status and refresh before saving.');
+      return;
+    }
+    if (result.status !== 200 || !validPlatformPlay(result.payload, platformCode))
+      throw new Error('unavailable');
     renderSavedPlatformPlay(result.payload.playDestination);
     if (!platformPlayDirty) {
       platformPlayUrl.value = result.payload.playDestination.destinationUrl ?? '';
@@ -3013,8 +3102,13 @@ async function loadPlatformPlay() {
   }
 }
 
+async function refreshPlatformPlay() {
+  await Promise.all([loadPlatformPlayPlatforms(), loadPlatformPlay()]);
+}
+
 async function savePlatformPlay() {
   if (!accessToken || platformPlayLoading || platformPlaySaving) return;
+  const platformCode = platformPlayPlatformCode;
   const destinationUrl = normalizedPlatformPlayUrl(platformPlayUrl.value);
   if (destinationUrl === undefined) {
     setPlatformPlayFeedback('Enter a valid public HTTPS website, or leave blank to disable Play.');
@@ -3033,12 +3127,12 @@ async function savePlatformPlay() {
   const expectedRevision = platformPlayRevision;
   const previousUrl = platformPlaySavedUrl;
   const current = () => generation === ownerAuthGeneration &&
-    requestId === platformPlayRequest && !!accessToken;
+    requestId === platformPlayRequest && platformCode === platformPlayPlatformCode && !!accessToken;
   platformPlaySaving = true;
   setPlatformPlayFeedback('Saving Play website…');
   updatePlatformPlayControls();
   try {
-    const result = await platformPlayRequestForSession(generation, {
+    const result = await platformPlayRequestForSession(generation, platformCode, {
       method: 'POST', body: JSON.stringify({ destinationUrl, expectedRevision }),
     });
     if (!current()) return;
@@ -3052,7 +3146,7 @@ async function savePlatformPlay() {
       setPlatformPlayFeedback('The saved link changed elsewhere. Refresh, review your draft, and save again.');
       return;
     }
-    if (result.status !== 200 || !validPlatformPlay(result.payload) ||
+    if (result.status !== 200 || !validPlatformPlay(result.payload, platformCode) ||
         result.payload.playDestination.destinationUrl !== destinationUrl ||
         result.payload.playDestination.revision < expectedRevision ||
         (result.payload.playDestination.revision === expectedRevision && destinationUrl !== previousUrl))
@@ -5020,6 +5114,39 @@ function validPaymentMethod(value) {
     typeof value.changedAt !== 'string' || !Number.isFinite(Date.parse(value.changedAt)))
     return undefined;
   return value;
+}
+
+/** Play configuration is platform-keyed even when a new deposit adapter is not yet available. */
+function validPlatformPlayCatalog(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).sort().join() !== 'methods,platforms,version' ||
+      value.version !== 1 || !Array.isArray(value.platforms) ||
+      !Array.isArray(value.methods) ||
+      value.platforms.length < 1 || value.platforms.length > 32 ||
+      value.methods.length > 32) return undefined;
+  const seen = new Set();
+  for (const platform of value.platforms) {
+    if (!platform || typeof platform !== 'object' || Array.isArray(platform) ||
+        Object.keys(platform).sort().join() !== 'available,code,displayName' ||
+        typeof platform.code !== 'string' || !/^[a-z0-9_]{1,48}$/.test(platform.code) ||
+        typeof platform.displayName !== 'string' || !platform.displayName.trim() ||
+        platform.displayName.length > 80 || typeof platform.available !== 'boolean' ||
+        seen.has(platform.code)) return undefined;
+    seen.add(platform.code);
+  }
+  return seen.has('kemerbet') ? value.platforms : undefined;
+}
+
+async function loadPlatformPlayCatalog() {
+  try {
+    const response = await deadlineFetch('/v1/public/deposit-catalog', {
+      method: 'GET', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
+    }, 1500);
+    const payload = await response.json();
+    return response.ok && validPlatformPlayCatalog(payload) ? payload : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function validPublicDepositCatalog(value) {
@@ -10258,7 +10385,7 @@ async function loadOwnerDashboardAfterAuthentication(successNotice) {
   updateRoutineReceiptAvailability();
   setNotice(successNotice);
   try {
-    await Promise.all([loadOwnerPlayerQueues(), loadSupportContact(), loadWithdrawalContact(), loadPlatformPlay()]);
+    await Promise.all([loadOwnerPlayerQueues(), loadSupportContact(), loadWithdrawalContact(), refreshPlatformPlay()]);
   } catch (error) {
     // Authentication and dashboard hydration are separate boundaries. A transient read failure
     // must not discard a valid, rotating Owner session or misreport it as a password failure.
@@ -10447,7 +10574,8 @@ withdrawalContactForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   await saveWithdrawalContact();
 });
-platformPlayRefresh.addEventListener('click', loadPlatformPlay);
+platformPlayRefresh.addEventListener('click', refreshPlatformPlay);
+platformPlayPlatform.addEventListener('change', () => selectPlatformPlay(platformPlayPlatform.value));
 platformPlayUrl.addEventListener('input', () => {
   platformPlayDirty = true;
   platformPlayConfirmation.checked = false;

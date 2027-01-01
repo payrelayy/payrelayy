@@ -99,6 +99,25 @@ describe('Telegram payment-method availability', () => {
     ).resolves.toEqual({ telebirr: false, cbe_birr: false });
   });
 
+  it('rejects a catalog that advertises an unimplemented credit platform', async () => {
+    const fetchMethods = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          ...catalog,
+          platforms: [
+            ...catalog.platforms,
+            { code: 'future_platform', displayName: 'Future Platform', available: true },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ methods: { telebirr: false, cbe_birr: false } }));
+    await expect(
+      loadTelegramPaymentMethods(BOT_PUBLIC_SUPPORT_CONTACT_URL, true, fetchMethods),
+    ).resolves.toEqual({ telebirr: false, cbe_birr: false });
+    expect(fetchMethods.mock.calls.map(([url]) => url)).toEqual([catalogEndpoint, endpoint]);
+  });
+
   it('hides methods when the owner endpoint is unavailable or malformed', async () => {
     for (const response of [
       Response.json({ methods: { telebirr: true } }),

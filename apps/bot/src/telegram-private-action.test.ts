@@ -1093,6 +1093,7 @@ describe('private Telegram action reducers', () => {
   });
 
   it.each([
+    '123456',
     '1234567',
     '123456789',
     '12345678 paid',

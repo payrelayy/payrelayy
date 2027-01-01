@@ -31,6 +31,10 @@ import {
   parseTelegramGuidedDepositPlayerInput,
   parseTelegramTelebirrPaymentPromptReply,
 } from './telegram-guided-deposit.js';
+import {
+  KEMERBET_ACCOUNT_INPUT_POLICY,
+  parseStandalonePlatformAccountId,
+} from './platform-account-input.js';
 
 export interface TelegramPrivateActionMetadata {
   readonly updateId: number;
@@ -346,39 +350,6 @@ export function reduceTelegramPlayerIdTextAction(
   };
 }
 
-const SHORT_PLAYER_ID_PATTERN =
-  /^(?:(?:my[ \t]+)?(?:player[ \t]+)?id(?:[ \t]*:[ \t]*|[ \t]+))?(?:`([0-9]{8})`|([0-9]{8}))$/iu;
-const PLAYER_ID_LINE_PATTERN =
-  /^(?:my[ \t]+)?player[ \t]+id[ \t]*:[ \t]*(?:`([0-9]{8})`|([0-9]{8}))$/iu;
-const UNSAFE_PLAYER_MESSAGE_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
-const PAYMENT_PROOF_CONTEXT_PATTERN =
-  /\b(?:transaction|txn|receipt|reference)\b|https?:\/\/|www\./iu;
-
-function parseStandalonePlayerId(text: unknown): string | undefined {
-  if (typeof text !== 'string' || text.length > 1024 || UNSAFE_PLAYER_MESSAGE_PATTERN.test(text))
-    return undefined;
-  const trimmed = text.trim();
-  const short = SHORT_PLAYER_ID_PATTERN.exec(trimmed);
-  if (short) return short[1] ?? short[2];
-
-  const lines = trimmed
-    .split(/\r\n|\r|\n/u)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (lines.length < 2 || lines.length > 6) return undefined;
-  let playerId: string | undefined;
-  for (const line of lines) {
-    const match = PLAYER_ID_LINE_PATTERN.exec(line);
-    if (match) {
-      if (playerId) return undefined;
-      playerId = match[1] ?? match[2];
-    } else if (/[0-9]{8}/u.test(line) || PAYMENT_PROOF_CONTEXT_PATTERN.test(line)) {
-      return undefined;
-    }
-  }
-  return playerId;
-}
-
 /** Recognize one eight-digit Player ID in a private message without treating prose as proof. */
 export function reduceTelegramStandalonePlayerIdSubmission(
   metadata: TelegramStandalonePlayerIdMetadata,
@@ -390,7 +361,11 @@ export function reduceTelegramStandalonePlayerIdSubmission(
   | undefined {
   const identity = toTelegramPrivateActionIdentity(metadata);
   if (!identity) return undefined;
-  const playerId = parseStandalonePlayerId(metadata.text);
+  const playerId = parseStandalonePlatformAccountId(
+    metadata.text,
+    'kemerbet',
+    KEMERBET_ACCOUNT_INPUT_POLICY,
+  );
   if (!playerId) return undefined;
   return {
     ...identity,

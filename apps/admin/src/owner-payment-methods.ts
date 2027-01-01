@@ -2,8 +2,16 @@ import {
   unprotectReceiverAccountReference,
   type DepositReferenceProtectionSecrets,
 } from '@fetanagent/deposit-reference-protection';
+import {
+  IMPLEMENTED_PAYMENT_METHOD_CAPABILITIES,
+  hasImplementedPaymentSource,
+  isImplementedDepositRoute,
+  isImplementedPaymentMethodCode,
+  type ImplementedPaymentMethodCode,
+} from '@fetanagent/config/payment-method-capabilities';
+import { isCreditPlatformCatalogReady } from '@fetanagent/config/credit-platform-capabilities';
 
-export type PaymentMethodCode = 'telebirr' | 'cbe_birr' | 'cbe_bank';
+export type PaymentMethodCode = ImplementedPaymentMethodCode;
 
 export interface OwnerPaymentMethod {
   readonly providerCode: PaymentMethodCode;
@@ -113,9 +121,7 @@ function decodeMethod(
     throw new OwnerPaymentMethodsUnavailableError();
   const row = value as Record<string, unknown>;
   if (
-    (row.provider_code !== 'telebirr' &&
-      row.provider_code !== 'cbe_birr' &&
-      row.provider_code !== 'cbe_bank') ||
+    !isImplementedPaymentMethodCode(row.provider_code) ||
     typeof row.owner_enabled !== 'boolean' ||
     typeof row.readiness !== 'string' ||
     !READINESS.has(row.readiness) ||
@@ -184,7 +190,7 @@ export class PostgresOwnerPaymentMethods {
       const methods = result.rows.map((row) => decodeMethod(row, this.revealSecrets));
       if (
         methods.length < 2 ||
-        methods.length > 3 ||
+        methods.length > Object.keys(IMPLEMENTED_PAYMENT_METHOD_CAPABILITIES).length ||
         !methods.some((method) => method.providerCode === 'telebirr') ||
         !methods.some((method) => method.providerCode === 'cbe_birr') ||
         new Set(methods.map((method) => method.providerCode)).size !== methods.length
@@ -205,7 +211,7 @@ export class PostgresOwnerPaymentMethods {
     if (
       !UUID.test(authUserId) ||
       !UUID_V4.test(requestId) ||
-      !['telebirr', 'cbe_birr', 'cbe_bank'].includes(providerCode) ||
+      !isImplementedPaymentMethodCode(providerCode) ||
       typeof enabled !== 'boolean'
     )
       throw new OwnerPaymentMethodsRejectedError();
@@ -274,7 +280,10 @@ export class PostgresOwnerPaymentMethods {
         'select provider_code, accepting from app.public_provider_deposit_controls()',
         [],
       );
-      if (result.rows.length < 2 || result.rows.length > 3)
+      if (
+        result.rows.length < 2 ||
+        result.rows.length > Object.keys(IMPLEMENTED_PAYMENT_METHOD_CAPABILITIES).length
+      )
         throw new OwnerPaymentMethodsUnavailableError();
       const values: Partial<Record<PaymentMethodCode, boolean>> = {};
       for (const row of result.rows) {
@@ -282,9 +291,7 @@ export class PostgresOwnerPaymentMethods {
           throw new OwnerPaymentMethodsUnavailableError();
         const item = row as Record<string, unknown>;
         if (
-          (item.provider_code !== 'telebirr' &&
-            item.provider_code !== 'cbe_birr' &&
-            item.provider_code !== 'cbe_bank') ||
+          !isImplementedPaymentMethodCode(item.provider_code) ||
           typeof item.accepting !== 'boolean' ||
           item.provider_code in values
         )
@@ -322,7 +329,10 @@ export class PostgresOwnerPaymentMethods {
       )
         throw new OwnerPaymentMethodsUnavailableError();
       const kemerbetReady = platforms.some(
-        (row) => row.code === 'kemerbet' && row.record_status === 'active',
+        (row) =>
+          row.code === 'kemerbet' &&
+          isCreditPlatformCatalogReady(row.code) &&
+          row.record_status === 'active',
       );
       return Object.freeze({
         version: 1,
@@ -331,18 +341,15 @@ export class PostgresOwnerPaymentMethods {
             Object.freeze({
               code: row.code as string,
               displayName: row.display_name as string,
-              available: row.code === 'kemerbet' && row.record_status === 'active',
+              available: isCreditPlatformCatalogReady(row.code) && row.record_status === 'active',
             }),
           ),
         ),
         methods: Object.freeze(
           methods.map((row) => {
             const implemented =
-              ((row.code === 'telebirr' || row.code === 'cbe_birr') &&
-                row.adapter_key === row.code) ||
-              (row.code === 'cbe_bank' &&
-                row.display_name === 'CBE Bank' &&
-                row.adapter_key === 'cbe-bank-vat-receipt-v1');
+              isImplementedDepositRoute('kemerbet', row.code) &&
+              hasImplementedPaymentSource(row.code, row.adapter_key, row.display_name);
             return Object.freeze({
               code: row.code as string,
               displayName: row.display_name as string,

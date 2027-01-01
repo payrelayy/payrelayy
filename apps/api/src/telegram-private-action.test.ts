@@ -39,6 +39,210 @@ const referenceKeyProfile = JSON.stringify({
   version: 1,
 });
 
+describe('1win outcome action envelopes', () => {
+  it('accepts a bot-only claim and exact leased completion', () => {
+    const claim = { version: 1, kind: 'onewin_outcome_claim' };
+    const complete = {
+      version: 1,
+      kind: 'onewin_outcome_complete',
+      notificationId: '7e868cac-6ef2-4203-ad6e-449043111937',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+      deliveryResult: 'sent',
+      telegramMessageId: 42,
+    };
+    for (const action of [claim, complete])
+      expect(parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action)))).toEqual(
+        action,
+      );
+    expect(
+      parseTelegramPrivateActionEnvelope(
+        Buffer.from(
+          JSON.stringify({
+            ...complete,
+            telegramMessageId: null,
+          }),
+        ),
+      ),
+    ).toBeUndefined();
+    expect(
+      parseTelegramPrivateActionEnvelope(
+        Buffer.from(
+          JSON.stringify({
+            ...claim,
+            privateChatId: '123',
+          }),
+        ),
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe('provisional 1win User ID actions', () => {
+  const identity = {
+    version: 1,
+    updateId: '123456',
+    telegramUserId: '28379330',
+    privateChatId: '28379330',
+    preferredLocale: 'en',
+  } as const;
+
+  it('accepts platform-scoped 1win User IDs with 1–15 digits', () => {
+    for (const action of [
+      { ...identity, kind: 'onewin_menu_command' },
+      { ...identity, kind: 'deposit_platform_mode_probe_command' },
+      { ...identity, kind: 'onewin_platform_select_command' },
+      { ...identity, kind: 'kemerbet_platform_select_command' },
+      { ...identity, kind: 'onewin_capture_probe_command' },
+      { ...identity, kind: 'onewin_payment_session_probe_command' },
+      { ...identity, kind: 'onewin_payment_session_descriptor_command' },
+      { ...identity, kind: 'onewin_user_id_begin_command' },
+      { ...identity, kind: 'onewin_user_id_text_command', userId: '123456789' },
+      { ...identity, kind: 'onewin_user_id_text_command', userId: '1' },
+      { ...identity, kind: 'onewin_user_id_text_command', userId: '12345678' },
+      { ...identity, kind: 'onewin_user_id_text_command', userId: '1234567890' },
+      { ...identity, kind: 'onewin_user_id_text_command', userId: '123456789012345' },
+      { ...identity, kind: 'onewin_payment_method_command', providerCode: 'telebirr' },
+      { ...identity, kind: 'onewin_payment_method_command', providerCode: 'cbe_birr' },
+      { ...identity, kind: 'onewin_payment_method_command', providerCode: 'cbe_bank' },
+    ]) {
+      expect(parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action)))).toEqual(
+        action,
+      );
+    }
+  });
+
+  it('rejects malformed IDs and bot-supplied phase or correction authority', () => {
+    for (const action of [
+      { ...identity, kind: 'onewin_menu_command', userId: '123' },
+      { ...identity, kind: 'deposit_platform_mode_probe_command', platformCode: 'onewin' },
+      { ...identity, kind: 'onewin_platform_select_command', playerId: '12345678' },
+      { ...identity, kind: 'kemerbet_platform_select_command', playerId: '12345678' },
+      { ...identity, kind: 'onewin_capture_probe_command', userId: '123' },
+      { ...identity, kind: 'onewin_payment_session_probe_command', sessionId: 'arbitrary' },
+      { ...identity, kind: 'onewin_payment_session_descriptor_command', providerCode: 'telebirr' },
+      { ...identity, kind: 'onewin_user_id_begin_command', depositIntentId: 'arbitrary' },
+      { ...identity, kind: 'onewin_payment_method_command', providerCode: 'cbe' },
+      {
+        ...identity,
+        kind: 'onewin_payment_method_command',
+        providerCode: 'telebirr',
+        receiverAccountReference: '0000000042',
+      },
+      ...['', '0', '012345678', '１２３４５６７８９', '1.5', '1234567890123456', '1\n2'].map(
+        (userId) => ({
+          ...identity,
+          kind: 'onewin_user_id_text_command',
+          userId,
+        }),
+      ),
+      {
+        ...identity,
+        kind: 'onewin_user_id_text_command',
+        userId: '123',
+        purpose: 'correction',
+      },
+    ]) {
+      expect(
+        parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action))),
+      ).toBeUndefined();
+    }
+  });
+
+  it('accepts only bounded 1win proofs with a session token and exact method', () => {
+    const base = { ...identity, sessionToken: 'AAAAAAAAAAAAAAAAAAAAAA' };
+    for (const action of [
+      {
+        ...base,
+        kind: 'onewin_payment_reference_command',
+        providerCode: 'telebirr',
+        proofKind: 'text',
+        transactionReference: 'ABCDEF1234',
+      },
+      {
+        ...base,
+        kind: 'onewin_payment_reference_command',
+        providerCode: 'cbe_bank',
+        proofKind: 'document',
+        transactionReference: 'FT26361ABCDE',
+      },
+      {
+        ...base,
+        kind: 'onewin_cbe_bank_v2_command',
+        proofKind: 'v2_link',
+        receiptUrl: v2ReceiptUrl,
+        claimedReference: 'FT26361ABCDE',
+      },
+    ])
+      expect(parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action)))).toEqual(
+        action,
+      );
+    for (const action of [
+      {
+        ...base,
+        kind: 'onewin_payment_reference_command',
+        providerCode: 'cbe_bank',
+        proofKind: 'text',
+        transactionReference: 'ABCDEF1234',
+      },
+      {
+        ...base,
+        kind: 'onewin_payment_reference_command',
+        providerCode: 'telebirr',
+        proofKind: 'text',
+        transactionReference: 'ABCDEF1234',
+        playerId: '123456789',
+      },
+      {
+        ...base,
+        kind: 'onewin_cbe_bank_v2_command',
+        proofKind: 'v2_link',
+        receiptUrl: 'https://example.com/v2-abcdefghijklmnopqrst',
+      },
+    ])
+      expect(
+        parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action))),
+      ).toBeUndefined();
+  });
+
+  it('accepts leased 1win media actions without allowing a Player ID override', () => {
+    const leaseToken = '58eeef22-21eb-4fe6-9f64-8637daed6874';
+    const enqueue = {
+      ...identity,
+      kind: 'onewin_media_enqueue',
+      sessionToken: 'AAAAAAAAAAAAAAAAAAAAAA',
+      providerCode: 'telebirr',
+      fileId: 'telegram-file',
+      fileKind: 'photo',
+      fileSize: 1024,
+      caption: null,
+    };
+    const lookup = {
+      version: 1,
+      kind: 'onewin_media_binding_lookup',
+      updateId: identity.updateId,
+      leaseToken,
+    };
+    const claim = { version: 1, kind: 'onewin_media_claim' };
+    const candidate = {
+      ...lookup,
+      kind: 'onewin_media_reference_candidate',
+      transactionReference: 'ABCDEF1234',
+    };
+    for (const action of [enqueue, claim, lookup, candidate])
+      expect(parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action)))).toEqual(
+        action,
+      );
+    for (const action of [
+      { ...enqueue, promptPlayerId: 'PLAYER-42' },
+      { ...lookup, leaseToken: 'not-a-uuid' },
+      { ...candidate, providerCode: 'cbe_bank' },
+    ])
+      expect(
+        parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action))),
+      ).toBeUndefined();
+  });
+});
+
 describe('CBE Bank v2 receipt action', () => {
   it('accepts only the exact official URL and bounded optional Player and FT', () => {
     const action = {

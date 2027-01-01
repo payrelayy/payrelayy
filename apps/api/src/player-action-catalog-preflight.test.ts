@@ -86,6 +86,40 @@ describe('Player-ID action catalog preflight', () => {
       "pg_catalog.to_regprocedure('app.capture_telegram_cbe_bank_candidate_with_explicit_retry(uuid,text,text,text,text,smallint,smallint,text)')::oid, 'EXECUTE'), false) = coalesce",
     );
   });
+  it('accepts only staged, hardened 1win action and outcome grants', () => {
+    const sql = PLAYER_ACTION_CATALOG_PREFLIGHT_SQL;
+    for (const signature of [
+      'app.probe_telegram_deposit_platform_mode(bigint,bigint)',
+      'app.select_telegram_onewin_platform_mode(uuid)',
+      'app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)',
+      'app.get_telegram_onewin_menu(uuid)',
+      'app.admit_telegram_onewin_payment_method(uuid,text)',
+      'app.capture_telegram_onewin_payment_candidate(uuid,uuid,text,text,text,text,smallint,smallint,text,text,text)',
+      'app.claim_telegram_onewin_deposit_media()',
+      'app.claim_telegram_onewin_outcome()',
+      'app.claim_telegram_onewin_sms_source_unavailable()',
+      'app.complete_telegram_onewin_outcome(uuid,uuid,text,bigint)',
+    ]) {
+      expect(sql).toContain(`(pg_catalog.to_regprocedure('${signature}') is not null)::integer`);
+      expect(sql).toContain(
+        `has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE')`,
+      );
+      expect(sql).toContain(`pg_catalog.to_regprocedure('${signature}')`);
+    }
+    expect(sql).toContain("then array['search_path=pg_catalog, pg_temp']::text[]");
+    const hardening = sql.split('and routine.proconfig = case')[1] ?? '';
+    const [catalogBranch = '', tempBranch = ''] = hardening.split(
+      "then array['search_path=pg_catalog']::text[]",
+    );
+    expect(catalogBranch).toContain('app.claim_telegram_onewin_deposit_media()');
+    expect(tempBranch).toContain('app.get_telegram_onewin_menu(uuid)');
+    expect(tempBranch).toContain('app.claim_telegram_onewin_outcome()');
+    expect(tempBranch).toContain('app.claim_telegram_onewin_sms_source_unavailable()');
+    expect(tempBranch).toContain('app.probe_telegram_deposit_platform_mode(bigint,bigint)');
+    expect(tempBranch).toContain('app.select_telegram_onewin_platform_mode(uuid)');
+    expect(tempBranch).toContain('app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)');
+    expect(sql).toContain('select count(*) = 35');
+  });
   it('passes only one complete all-true catalog row', async () => {
     await expect(
       playerActionCatalogPreflightPassed({

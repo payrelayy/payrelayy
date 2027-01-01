@@ -107,7 +107,40 @@ export type TelegramPrivateActionEnvelope =
       readonly caption: string | null;
       readonly promptPlayerId: string | null;
     }
+  | (TelegramPrivateActionIdentity & {
+      /** Atomically bind the original update to a 1win session before queued OCR. */
+      readonly kind: 'onewin_media_enqueue';
+      readonly sessionToken: string;
+      readonly providerCode: DepositProofProviderCode;
+      readonly fileId: string;
+      readonly fileKind: 'photo' | 'image' | 'pdf';
+      readonly fileSize: number | null;
+      readonly caption: string | null;
+    })
+  | {
+      readonly version: 1;
+      /** OCR worker checks the exact media lease; no current UI selection is consulted. */
+      readonly kind: 'onewin_media_binding_lookup';
+      readonly updateId: string;
+      readonly leaseToken: string;
+    }
+  | {
+      readonly version: 1;
+      readonly kind: 'onewin_media_reference_candidate';
+      readonly updateId: string;
+      readonly leaseToken: string;
+      readonly transactionReference: string;
+    }
+  | {
+      readonly version: 1;
+      readonly kind: 'onewin_media_cbe_bank_v2_candidate';
+      readonly updateId: string;
+      readonly leaseToken: string;
+      readonly receiptUrl: string;
+      readonly claimedReference?: string;
+    }
   | { readonly version: 1; readonly kind: 'deposit_media_claim' }
+  | { readonly version: 1; readonly kind: 'onewin_media_claim' }
   | {
       readonly version: 1;
       readonly kind: 'deposit_media_complete';
@@ -119,6 +152,15 @@ export type TelegramPrivateActionEnvelope =
       readonly version: 1;
       /** Bot process only; no customer or Telegram Update is fabricated for this poll. */
       readonly kind: 'deposit_outcome_claim';
+    }
+  | { readonly version: 1; readonly kind: 'onewin_outcome_claim' }
+  | {
+      readonly version: 1;
+      readonly kind: 'onewin_outcome_complete';
+      readonly notificationId: string;
+      readonly leaseToken: string;
+      readonly deliveryResult: 'sent' | 'retry' | 'unavailable';
+      readonly telegramMessageId: number | null;
     }
   | {
       readonly version: 1;
@@ -220,6 +262,64 @@ export type TelegramPrivateActionEnvelope =
       readonly kind: 'player_id_text';
       /** Customer input for a later reviewed database boundary; never log this raw value. */
       readonly playerId: string;
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Read only until the 1win route has passed its separate financial activation gate. */
+      readonly kind: 'onewin_menu_command';
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Read-only selected-platform check before interpreting overlapping numeric IDs. */
+      readonly kind: 'deposit_platform_mode_probe_command';
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Durable, event-bound explicit 1win choice; the API returns the fresh menu. */
+      readonly kind: 'onewin_platform_select_command';
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Explicit KemerBet choice cancels only an unprotected 1win selection capture. */
+      readonly kind: 'kemerbet_platform_select_command';
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Read-only pending-capture check; must not consume this Telegram update. */
+      readonly kind: 'onewin_capture_probe_command';
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Read-only payment-session check; must not consume this Telegram update. */
+      readonly kind: 'onewin_payment_session_probe_command';
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Read-only unresolved session descriptor for exact proof routing. */
+      readonly kind: 'onewin_payment_session_descriptor_command';
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** SQL chooses selection or same-claim correction; the bot cannot choose the purpose. */
+      readonly kind: 'onewin_user_id_begin_command';
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** SQL owns the first-entry versus confirmation phase and consumes the inbound event. */
+      readonly kind: 'onewin_user_id_text_command';
+      readonly userId: string;
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** SQL admits one exact method and snapshots its receiver before payment instructions. */
+      readonly kind: 'onewin_payment_method_command';
+      readonly providerCode: DepositProofProviderCode;
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Customer evidence only; SQL binds the original event to this 1win session. */
+      readonly kind: 'onewin_payment_reference_command';
+      readonly sessionToken: string;
+      readonly providerCode: DepositProofProviderCode;
+      readonly proofKind: 'text' | 'photo' | 'document';
+      readonly transactionReference: string;
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Fixed-host CBE receipt URL; the official lookup supplies the canonical FT. */
+      readonly kind: 'onewin_cbe_bank_v2_command';
+      readonly sessionToken: string;
+      readonly proofKind: 'v2_link' | 'photo' | 'document';
+      readonly receiptUrl: string;
+      readonly claimedReference?: string;
     })
   | (TelegramPrivateActionIdentity & {
       readonly kind: 'telebirr_deposit_destination_command';
@@ -331,6 +431,32 @@ export type TelegramPrivateActionResult =
       readonly newlyEnqueued: boolean;
     }
   | { readonly version: 1; readonly outcome: 'deposit_media_none' }
+  | { readonly version: 1; readonly outcome: 'onewin_media_none' }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_media_enqueued';
+      readonly accepted: boolean;
+      readonly newlyEnqueued: boolean;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_media_binding';
+      readonly providerCode: DepositProofProviderCode | null;
+      readonly sessionToken: string | null;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_media_delivery';
+      readonly updateId: string;
+      readonly leaseToken: string;
+      readonly privateChatId: string;
+      readonly fileId: string;
+      readonly fileKind: 'photo' | 'image' | 'pdf';
+      readonly fileSize: number | null;
+      readonly caption: string | null;
+      readonly providerCode: DepositProofProviderCode;
+      readonly sessionToken: string;
+    }
   | {
       readonly version: 1;
       readonly outcome: 'deposit_media_delivery';
@@ -392,6 +518,31 @@ export type TelegramPrivateActionResult =
       readonly outcome: 'deposit_outcome_completed';
       readonly accepted: boolean;
     }
+  | { readonly version: 1; readonly outcome: 'onewin_outcome_none' }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_outcome_delivery';
+      readonly notificationId: string;
+      readonly leaseToken: string;
+      readonly privateChatId: string;
+      readonly platformCode: 'onewin';
+      readonly outcomeCode:
+        | 'source_unavailable'
+        | 'sms_source_unavailable'
+        | 'bank_settlement_unavailable'
+        | 'duplicate_payment'
+        | 'review_needed'
+        | 'correction_needed'
+        | 'rejected'
+        | 'credited';
+      readonly amountMinor: string | null;
+      readonly showSupportButton: boolean;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_outcome_completed';
+      readonly accepted: boolean;
+    }
   | {
       readonly version: 1;
       readonly outcome: 'player_validation_outcome_none';
@@ -431,6 +582,102 @@ export type TelegramPrivateActionResult =
       readonly outcome: 'menu';
       readonly callbackData: string;
       readonly selectedPlayerId: string | null;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_menu';
+      readonly selectedUserId: string | null;
+      /** Only methods with an activated 1win route and a currently ready payment source. */
+      readonly availableProviderCodes: readonly DepositProofProviderCode[];
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'deposit_platform_mode';
+      readonly platformCode: 'onewin' | 'kemerbet';
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'kemerbet_platform_selected';
+      readonly state: 'none' | 'cancelled' | 'blocked_correction' | 'blocked_payment_session';
+      readonly platformCode: 'onewin' | 'kemerbet';
+      readonly alreadyProcessed: boolean;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_capture_probe';
+      readonly active: boolean;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_payment_session_probe';
+      readonly active: boolean;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_payment_session_descriptor';
+      readonly status: 'none';
+      readonly platformCode: 'onewin' | 'kemerbet';
+      readonly sessionToken: null;
+      readonly providerCode: null;
+      readonly paymentDeadline: null;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_payment_session_descriptor';
+      readonly status: 'active' | 'proof_pending' | 'expired_review' | 'correction_pending';
+      readonly platformCode: 'onewin';
+      readonly sessionToken: string;
+      readonly providerCode: DepositProofProviderCode;
+      readonly paymentDeadline: string;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome:
+        'onewin_user_id_prompt' | 'onewin_user_id_confirmation_needed' | 'onewin_user_id_mismatch';
+      readonly purpose: 'selection' | 'correction';
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_user_id_received';
+      readonly purpose: 'selection' | 'correction';
+      /** Provisional confirmed input, not verified 1win ownership. */
+      readonly userId: string;
+      readonly availableProviderCodes: readonly DepositProofProviderCode[];
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_payment_destination';
+      /** Opaque presentation only; server-side proof binding uses the durable session. */
+      readonly sessionToken: string;
+      readonly selectedUserId: string;
+      readonly providerCode: DepositProofProviderCode;
+      readonly providerName: 'TeleBirr' | 'CBE Birr' | 'CBE Bank';
+      readonly receiverAccountHolderName: string;
+      readonly receiverAccountReference: string;
+      readonly receiverAccountMasked: string;
+      readonly minimumAmountMinor: '10000';
+      readonly maximumAmountMinor: '2500000';
+      readonly paymentDeadline: string;
+      readonly acceptsPayments: true;
+    }
+  | { readonly version: 1; readonly outcome: 'onewin_unavailable' }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_payment_candidate_received';
+      readonly providerCode: DepositProofProviderCode;
+      readonly status:
+        | 'pending_source'
+        | 'review_pending'
+        | 'duplicate_review'
+        | 'duplicate_payment'
+        | 'source_unavailable';
+      readonly duplicateState: 'none' | 'already_claimed' | 'candidate_conflict';
+      /** A repeat capture may answer immediately after its first durable Support notice. */
+      readonly requestReplayed?: boolean;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_cbe_bank_v2_reference_needed' | 'onewin_payment_proof_invalid';
     }
   | {
       readonly version: 1;
@@ -803,7 +1050,13 @@ export function redactTelegramPrivateActionForLog(action: TelegramPrivateActionE
       action.kind !== 'referral_payout_preview_command' &&
       action.kind !== 'deposit_outcome_claim' &&
       action.kind !== 'deposit_outcome_complete' &&
+      action.kind !== 'onewin_outcome_claim' &&
+      action.kind !== 'onewin_outcome_complete' &&
+      action.kind !== 'deposit_platform_mode_probe_command' &&
+      action.kind !== 'onewin_platform_select_command' &&
+      action.kind !== 'kemerbet_platform_select_command' &&
       action.kind !== 'deposit_media_claim' &&
+      action.kind !== 'onewin_media_claim' &&
       action.kind !== 'deposit_media_complete' &&
       action.kind !== 'deposit_media_enqueue' &&
       action.kind !== 'player_validation_outcome_claim' &&

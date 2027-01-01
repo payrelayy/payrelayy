@@ -141,8 +141,40 @@ const MEDIA_COMPLETE_KEYS = new Set([
   'leaseToken',
   'processingResult',
 ]);
+const ONEWIN_MEDIA_ENQUEUE_KEYS = new Set([
+  ...ROOT_MENU_KEYS,
+  'sessionToken',
+  'providerCode',
+  'fileId',
+  'fileKind',
+  'fileSize',
+  'caption',
+]);
+const ONEWIN_MEDIA_LEASE_KEYS = new Set(['version', 'kind', 'updateId', 'leaseToken']);
+const ONEWIN_MEDIA_REFERENCE_KEYS = new Set([...ONEWIN_MEDIA_LEASE_KEYS, 'transactionReference']);
+const ONEWIN_MEDIA_V2_KEYS = new Set([
+  ...ONEWIN_MEDIA_LEASE_KEYS,
+  'receiptUrl',
+  'claimedReference',
+]);
 const CALLBACK_KEYS = new Set([...ROOT_MENU_KEYS, 'callbackData']);
 const PLAYER_ID_TEXT_KEYS = new Set([...ROOT_MENU_KEYS, 'playerId']);
+const ONEWIN_USER_ID_TEXT_KEYS = new Set([...ROOT_MENU_KEYS, 'userId']);
+const ONEWIN_PAYMENT_METHOD_KEYS = new Set([...ROOT_MENU_KEYS, 'providerCode']);
+const ONEWIN_PAYMENT_REFERENCE_KEYS = new Set([
+  ...ROOT_MENU_KEYS,
+  'sessionToken',
+  'providerCode',
+  'proofKind',
+  'transactionReference',
+]);
+const ONEWIN_CBE_BANK_V2_KEYS = new Set([
+  ...ROOT_MENU_KEYS,
+  'sessionToken',
+  'proofKind',
+  'receiptUrl',
+  'claimedReference',
+]);
 const TELEBIRR_DESTINATION_KEYS = new Set([...ROOT_MENU_KEYS, 'playerId']);
 const DEPOSIT_INTENT_KEYS = new Set([...ROOT_MENU_KEYS, 'playerId', 'amountEtb']);
 const DEPOSIT_REFERENCE_KEYS = new Set([...ROOT_MENU_KEYS, 'depositToken', 'transactionReference']);
@@ -364,11 +396,100 @@ export function parseTelegramPrivateActionEnvelope(
         promptPlayerId: parsed.promptPlayerId as string | null,
       };
     }
+    case 'onewin_media_enqueue': {
+      if (!hasOnlyKeys(parsed, ONEWIN_MEDIA_ENQUEUE_KEYS)) return undefined;
+      const identity = parseActionIdentity(parsed);
+      if (
+        !identity ||
+        typeof parsed.sessionToken !== 'string' ||
+        !COMPACT_UUID_PATTERN.test(parsed.sessionToken) ||
+        (parsed.providerCode !== 'telebirr' &&
+          parsed.providerCode !== 'cbe_birr' &&
+          parsed.providerCode !== 'cbe_bank') ||
+        typeof parsed.fileId !== 'string' ||
+        !/^[^\s\u0000-\u001F\u007F]{1,256}$/u.test(parsed.fileId) ||
+        (parsed.fileKind !== 'photo' && parsed.fileKind !== 'image' && parsed.fileKind !== 'pdf') ||
+        !(
+          parsed.fileSize === null ||
+          (typeof parsed.fileSize === 'number' &&
+            Number.isSafeInteger(parsed.fileSize) &&
+            parsed.fileSize >= 0 &&
+            parsed.fileSize <= 5 * 1024 * 1024)
+        ) ||
+        !(
+          parsed.caption === null ||
+          (typeof parsed.caption === 'string' &&
+            Array.from(parsed.caption).length <= 1024 &&
+            !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(parsed.caption))
+        )
+      )
+        return undefined;
+      return {
+        ...identity,
+        kind: 'onewin_media_enqueue',
+        sessionToken: parsed.sessionToken,
+        providerCode: parsed.providerCode,
+        fileId: parsed.fileId,
+        fileKind: parsed.fileKind,
+        fileSize: parsed.fileSize,
+        caption: parsed.caption,
+      };
+    }
+    case 'onewin_media_binding_lookup':
+    case 'onewin_media_reference_candidate':
+    case 'onewin_media_cbe_bank_v2_candidate': {
+      const allowed =
+        parsed.kind === 'onewin_media_binding_lookup'
+          ? ONEWIN_MEDIA_LEASE_KEYS
+          : parsed.kind === 'onewin_media_reference_candidate'
+            ? ONEWIN_MEDIA_REFERENCE_KEYS
+            : ONEWIN_MEDIA_V2_KEYS;
+      const updateId = canonicalTelegramIdentifier(parsed.updateId, true);
+      if (
+        parsed.version !== 1 ||
+        !hasOnlyKeys(parsed, allowed) ||
+        updateId === undefined ||
+        typeof parsed.leaseToken !== 'string' ||
+        !NOTIFICATION_UUID_PATTERN.test(parsed.leaseToken)
+      )
+        return undefined;
+      if (parsed.kind === 'onewin_media_binding_lookup')
+        return { version: 1, kind: parsed.kind, updateId, leaseToken: parsed.leaseToken };
+      if (parsed.kind === 'onewin_media_reference_candidate')
+        return validDepositProofReference(parsed.transactionReference)
+          ? {
+              version: 1,
+              kind: parsed.kind,
+              updateId,
+              leaseToken: parsed.leaseToken,
+              transactionReference: parsed.transactionReference,
+            }
+          : undefined;
+      if (
+        typeof parsed.receiptUrl !== 'string' ||
+        !CBE_BANK_V2_URL_PATTERN.test(parsed.receiptUrl) ||
+        (parsed.claimedReference !== undefined &&
+          (typeof parsed.claimedReference !== 'string' ||
+            !/^FT[A-Z0-9]{10}$/u.test(parsed.claimedReference)))
+      )
+        return undefined;
+      return {
+        version: 1,
+        kind: parsed.kind,
+        updateId,
+        leaseToken: parsed.leaseToken,
+        receiptUrl: parsed.receiptUrl,
+        ...(parsed.claimedReference === undefined
+          ? {}
+          : { claimedReference: parsed.claimedReference }),
+      };
+    }
     case 'deposit_media_claim':
+    case 'onewin_media_claim':
       return parsed.version === 1 &&
         Object.keys(parsed).length === 2 &&
         hasOnlyKeys(parsed, OUTCOME_CLAIM_KEYS)
-        ? { version: 1, kind: 'deposit_media_claim' }
+        ? { version: 1, kind: parsed.kind }
         : undefined;
     case 'deposit_media_complete': {
       if (
@@ -470,10 +591,11 @@ export function parseTelegramPrivateActionEnvelope(
       };
     }
     case 'deposit_outcome_claim':
+    case 'onewin_outcome_claim':
       return parsed.version === 1 &&
         Object.keys(parsed).length === 2 &&
         hasOnlyKeys(parsed, OUTCOME_CLAIM_KEYS)
-        ? { version: 1, kind: 'deposit_outcome_claim' }
+        ? { version: 1, kind: parsed.kind }
         : undefined;
     case 'receiver_sms_screenshot_reference_probe': {
       if (
@@ -495,6 +617,7 @@ export function parseTelegramPrivateActionEnvelope(
       };
     }
     case 'deposit_outcome_complete':
+    case 'onewin_outcome_complete':
       if (
         parsed.version !== 1 ||
         Object.keys(parsed).length !== OUTCOME_COMPLETE_KEYS.size ||
@@ -515,7 +638,7 @@ export function parseTelegramPrivateActionEnvelope(
         return undefined;
       return {
         version: 1,
-        kind: 'deposit_outcome_complete',
+        kind: parsed.kind,
         notificationId: parsed.notificationId,
         leaseToken: parsed.leaseToken,
         deliveryResult: parsed.deliveryResult as 'sent' | 'retry' | 'unavailable',
@@ -566,7 +689,15 @@ export function parseTelegramPrivateActionEnvelope(
         : undefined;
     }
     case 'referral_overview_command':
-    case 'referral_payout_preview_command': {
+    case 'referral_payout_preview_command':
+    case 'onewin_menu_command':
+    case 'deposit_platform_mode_probe_command':
+    case 'onewin_platform_select_command':
+    case 'kemerbet_platform_select_command':
+    case 'onewin_capture_probe_command':
+    case 'onewin_payment_session_probe_command':
+    case 'onewin_payment_session_descriptor_command':
+    case 'onewin_user_id_begin_command': {
       if (!hasOnlyKeys(parsed, ROOT_MENU_KEYS)) return undefined;
       const identity = parseActionIdentity(parsed);
       return identity ? { ...identity, kind: parsed.kind } : undefined;
@@ -632,6 +763,80 @@ export function parseTelegramPrivateActionEnvelope(
         /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(parsed.playerId)
         ? { ...identity, kind: 'player_validation_request_command', playerId: parsed.playerId }
         : undefined;
+    }
+    case 'onewin_user_id_text_command': {
+      if (!hasOnlyKeys(parsed, ONEWIN_USER_ID_TEXT_KEYS)) return undefined;
+      const identity = parseActionIdentity(parsed);
+      return identity &&
+        typeof parsed.userId === 'string' &&
+        /^[1-9][0-9]{0,14}$/u.test(parsed.userId)
+        ? { ...identity, kind: 'onewin_user_id_text_command', userId: parsed.userId }
+        : undefined;
+    }
+    case 'onewin_payment_method_command': {
+      if (!hasOnlyKeys(parsed, ONEWIN_PAYMENT_METHOD_KEYS)) return undefined;
+      const identity = parseActionIdentity(parsed);
+      return identity &&
+        (parsed.providerCode === 'telebirr' ||
+          parsed.providerCode === 'cbe_birr' ||
+          parsed.providerCode === 'cbe_bank')
+        ? { ...identity, kind: 'onewin_payment_method_command', providerCode: parsed.providerCode }
+        : undefined;
+    }
+    case 'onewin_payment_reference_command': {
+      if (!hasOnlyKeys(parsed, ONEWIN_PAYMENT_REFERENCE_KEYS)) return undefined;
+      const identity = parseActionIdentity(parsed);
+      if (
+        !identity ||
+        typeof parsed.sessionToken !== 'string' ||
+        !COMPACT_UUID_PATTERN.test(parsed.sessionToken) ||
+        (parsed.providerCode !== 'telebirr' &&
+          parsed.providerCode !== 'cbe_birr' &&
+          parsed.providerCode !== 'cbe_bank') ||
+        (parsed.proofKind !== 'text' &&
+          parsed.proofKind !== 'photo' &&
+          parsed.proofKind !== 'document') ||
+        !validDepositProofReference(parsed.transactionReference) ||
+        (parsed.providerCode === 'cbe_bank' &&
+          !/^FT[A-Z0-9]{10}$/u.test(parsed.transactionReference))
+      )
+        return undefined;
+      return {
+        ...identity,
+        kind: 'onewin_payment_reference_command',
+        sessionToken: parsed.sessionToken,
+        providerCode: parsed.providerCode,
+        proofKind: parsed.proofKind,
+        transactionReference: parsed.transactionReference,
+      };
+    }
+    case 'onewin_cbe_bank_v2_command': {
+      if (!hasOnlyKeys(parsed, ONEWIN_CBE_BANK_V2_KEYS)) return undefined;
+      const identity = parseActionIdentity(parsed);
+      if (
+        !identity ||
+        typeof parsed.sessionToken !== 'string' ||
+        !COMPACT_UUID_PATTERN.test(parsed.sessionToken) ||
+        (parsed.proofKind !== 'v2_link' &&
+          parsed.proofKind !== 'photo' &&
+          parsed.proofKind !== 'document') ||
+        typeof parsed.receiptUrl !== 'string' ||
+        !CBE_BANK_V2_URL_PATTERN.test(parsed.receiptUrl) ||
+        (parsed.claimedReference !== undefined &&
+          (typeof parsed.claimedReference !== 'string' ||
+            !/^FT[A-Z0-9]{10}$/u.test(parsed.claimedReference)))
+      )
+        return undefined;
+      return {
+        ...identity,
+        kind: 'onewin_cbe_bank_v2_command',
+        sessionToken: parsed.sessionToken,
+        proofKind: parsed.proofKind,
+        receiptUrl: parsed.receiptUrl,
+        ...(parsed.claimedReference === undefined
+          ? {}
+          : { claimedReference: parsed.claimedReference }),
+      };
     }
     case 'saved_telebirr_proof_command': {
       if (!hasOnlyKeys(parsed, SAVED_PROOF_KEYS)) return undefined;

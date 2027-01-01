@@ -70,6 +70,20 @@ function validOptionalSelectedPlayerId(value: Record<string, unknown>): boolean 
   return !Object.hasOwn(value, 'selectedPlayerId') || validSelectedPlayerId(value.selectedPlayerId);
 }
 
+function validOnewinUserId(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9][0-9]{0,14}$/u.test(value);
+}
+
+function validOnewinAvailableProviders(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > 3) return false;
+  const order = ['telebirr', 'cbe_birr', 'cbe_bank'];
+  return value.every(
+    (code, index) =>
+      order.includes(code) &&
+      (index === 0 || order.indexOf(code) > order.indexOf(value[index - 1])),
+  );
+}
+
 function validCombinedReceivers(value: unknown): boolean {
   if (!Array.isArray(value) || value.length < 1 || value.length > 3) return false;
   const order = ['telebirr', 'cbe_birr', 'cbe_bank'];
@@ -106,8 +120,26 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
       typeof value.newlyEnqueued === 'boolean'
       ? (value as unknown as TelegramPrivateActionResult)
       : undefined;
+  if (value.outcome === 'onewin_media_enqueued')
+    return keys.length === 4 &&
+      typeof value.accepted === 'boolean' &&
+      typeof value.newlyEnqueued === 'boolean'
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  if (value.outcome === 'onewin_media_binding')
+    return keys.length === 4 &&
+      ((value.providerCode === null && value.sessionToken === null) ||
+        ((value.providerCode === 'telebirr' ||
+          value.providerCode === 'cbe_birr' ||
+          value.providerCode === 'cbe_bank') &&
+          typeof value.sessionToken === 'string' &&
+          /^[A-Za-z0-9_-]{22}$/u.test(value.sessionToken)))
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
   if (value.outcome === 'deposit_media_none' && keys.length === 2)
     return { version: 1, outcome: 'deposit_media_none' };
+  if (value.outcome === 'onewin_media_none' && keys.length === 2)
+    return { version: 1, outcome: 'onewin_media_none' };
   if (value.outcome === 'deposit_media_delivery') {
     const validId = (id: unknown, zero: boolean): id is string =>
       typeof id === 'string' &&
@@ -132,6 +164,39 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
       (value.caption === null ||
         (typeof value.caption === 'string' && Array.from(value.caption).length <= 1024)) &&
       (value.selectedPlayerId === null || validSelectedPlayerId(value.selectedPlayerId))
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'onewin_media_delivery') {
+    const validId = (id: unknown, zero: boolean): id is string =>
+      typeof id === 'string' &&
+      /^(?:0|[1-9][0-9]{0,15})$/u.test(id) &&
+      BigInt(id) <= 9007199254740991n &&
+      (zero || id !== '0');
+    return keys.length === 11 &&
+      validId(value.updateId, true) &&
+      validId(value.privateChatId, false) &&
+      typeof value.leaseToken === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+        value.leaseToken,
+      ) &&
+      typeof value.fileId === 'string' &&
+      /^[^\s\u0000-\u001F\u007F]{1,256}$/u.test(value.fileId) &&
+      ['photo', 'image', 'pdf'].includes(String(value.fileKind)) &&
+      (value.fileSize === null ||
+        (typeof value.fileSize === 'number' &&
+          Number.isSafeInteger(value.fileSize) &&
+          value.fileSize >= 0 &&
+          value.fileSize <= 5 * 1024 * 1024)) &&
+      (value.caption === null ||
+        (typeof value.caption === 'string' &&
+          Array.from(value.caption).length <= 1024 &&
+          !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value.caption))) &&
+      (value.providerCode === 'telebirr' ||
+        value.providerCode === 'cbe_birr' ||
+        value.providerCode === 'cbe_bank') &&
+      typeof value.sessionToken === 'string' &&
+      /^[A-Za-z0-9_-]{22}$/u.test(value.sessionToken)
       ? (value as unknown as TelegramPrivateActionResult)
       : undefined;
   }
@@ -264,6 +329,47 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
   if (value.outcome === 'deposit_outcome_none' && keys.length === 2) {
     return { version: 1, outcome: 'deposit_outcome_none' };
   }
+  if (value.outcome === 'onewin_outcome_none' && keys.length === 2)
+    return { version: 1, outcome: 'onewin_outcome_none' } as TelegramPrivateActionResult;
+  if (
+    value.outcome === 'onewin_outcome_delivery' &&
+    keys.length === 9 &&
+    typeof value.notificationId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+      value.notificationId,
+    ) &&
+    typeof value.leaseToken === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+      value.leaseToken,
+    ) &&
+    typeof value.privateChatId === 'string' &&
+    /^[1-9][0-9]{0,15}$/u.test(value.privateChatId) &&
+    BigInt(value.privateChatId) <= 9007199254740991n &&
+    value.platformCode === 'onewin' &&
+    (([
+      'source_unavailable',
+      'sms_source_unavailable',
+      'bank_settlement_unavailable',
+      'duplicate_payment',
+      'review_needed',
+      'correction_needed',
+      'rejected',
+    ].includes(String(value.outcomeCode)) &&
+      value.amountMinor === null &&
+      value.showSupportButton === true) ||
+      (value.outcomeCode === 'credited' &&
+        typeof value.amountMinor === 'string' &&
+        /^[1-9][0-9]*$/u.test(value.amountMinor) &&
+        BigInt(value.amountMinor) <= 9223372036854775807n &&
+        value.showSupportButton === false))
+  )
+    return value as unknown as TelegramPrivateActionResult;
+  if (
+    value.outcome === 'onewin_outcome_completed' &&
+    keys.length === 3 &&
+    typeof value.accepted === 'boolean'
+  )
+    return value as unknown as TelegramPrivateActionResult;
   if (
     value.outcome === 'deposit_outcome_delivery' &&
     keys.length === 8 &&
@@ -384,6 +490,130 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
         }
       : undefined;
   }
+  if (value.outcome === 'onewin_menu') {
+    return keys.length === 4 &&
+      (value.selectedUserId === null || validOnewinUserId(value.selectedUserId)) &&
+      validOnewinAvailableProviders(value.availableProviderCodes) &&
+      (value.selectedUserId !== null || (value.availableProviderCodes as unknown[]).length === 0)
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'deposit_platform_mode')
+    return keys.length === 3 &&
+      (value.platformCode === 'onewin' || value.platformCode === 'kemerbet')
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  if (value.outcome === 'kemerbet_platform_selected')
+    return keys.length === 5 &&
+      typeof value.alreadyProcessed === 'boolean' &&
+      ((['none', 'cancelled'].includes(String(value.state)) && value.platformCode === 'kemerbet') ||
+        (['blocked_correction', 'blocked_payment_session'].includes(String(value.state)) &&
+          value.platformCode === 'onewin'))
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  if (value.outcome === 'onewin_capture_probe') {
+    return keys.length === 3 && typeof value.active === 'boolean'
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'onewin_payment_session_probe') {
+    return keys.length === 3 && typeof value.active === 'boolean'
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'onewin_payment_session_descriptor') {
+    if (keys.length !== 7) return undefined;
+    if (value.status === 'none')
+      return (value.platformCode === 'onewin' || value.platformCode === 'kemerbet') &&
+        value.sessionToken === null &&
+        value.providerCode === null &&
+        value.paymentDeadline === null
+        ? (value as unknown as TelegramPrivateActionResult)
+        : undefined;
+    const deadline = value.paymentDeadline;
+    return (value.status === 'active' ||
+      value.status === 'proof_pending' ||
+      value.status === 'expired_review' ||
+      value.status === 'correction_pending') &&
+      value.platformCode === 'onewin' &&
+      typeof value.sessionToken === 'string' &&
+      /^[A-Za-z0-9_-]{22}$/u.test(value.sessionToken) &&
+      (value.providerCode === 'telebirr' ||
+        value.providerCode === 'cbe_birr' ||
+        value.providerCode === 'cbe_bank') &&
+      typeof deadline === 'string' &&
+      /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/u.test(deadline) &&
+      !Number.isNaN(Date.parse(deadline)) &&
+      new Date(deadline).toISOString() === deadline
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (
+    value.outcome === 'onewin_user_id_prompt' ||
+    value.outcome === 'onewin_user_id_confirmation_needed' ||
+    value.outcome === 'onewin_user_id_mismatch'
+  ) {
+    return keys.length === 3 && (value.purpose === 'selection' || value.purpose === 'correction')
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'onewin_user_id_received') {
+    return keys.length === 5 &&
+      (value.purpose === 'selection' || value.purpose === 'correction') &&
+      validOnewinUserId(value.userId) &&
+      validOnewinAvailableProviders(value.availableProviderCodes) &&
+      (value.purpose !== 'correction' || (value.availableProviderCodes as unknown[]).length === 0)
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'onewin_payment_destination') {
+    const deadline = value.paymentDeadline;
+    return keys.length === 13 &&
+      typeof value.sessionToken === 'string' &&
+      /^[A-Za-z0-9_-]{22}$/u.test(value.sessionToken) &&
+      validOnewinUserId(value.selectedUserId) &&
+      isRecord(value) &&
+      (value.providerCode === 'telebirr' ||
+        value.providerCode === 'cbe_birr' ||
+        value.providerCode === 'cbe_bank') &&
+      validReceiverPresentation(value, value.providerCode) &&
+      typeof value.receiverAccountReference === 'string' &&
+      /^[0-9]{9,24}$/u.test(value.receiverAccountReference) &&
+      value.receiverAccountMasked === `***${value.receiverAccountReference.slice(-4)}` &&
+      value.minimumAmountMinor === '10000' &&
+      value.maximumAmountMinor === '2500000' &&
+      typeof deadline === 'string' &&
+      /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/u.test(deadline) &&
+      !Number.isNaN(Date.parse(deadline)) &&
+      new Date(deadline).toISOString() === deadline &&
+      value.acceptsPayments === true
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'onewin_payment_candidate_received') {
+    const duplicate = value.duplicateState;
+    return (keys.length === 5 ||
+      (keys.length === 6 && typeof value.requestReplayed === 'boolean')) &&
+      (value.providerCode === 'telebirr' ||
+        value.providerCode === 'cbe_birr' ||
+        value.providerCode === 'cbe_bank') &&
+      ((value.status === 'pending_source' && duplicate === 'none') ||
+        (value.status === 'review_pending' && duplicate === 'none') ||
+        value.status === 'duplicate_payment' ||
+        (value.status === 'source_unavailable' && duplicate === 'none') ||
+        (value.status === 'duplicate_review' &&
+          (duplicate === 'already_claimed' || duplicate === 'candidate_conflict')))
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (
+    (value.outcome === 'onewin_cbe_bank_v2_reference_needed' ||
+      value.outcome === 'onewin_payment_proof_invalid') &&
+    keys.length === 2
+  )
+    return value as TelegramPrivateActionResult;
+  if (value.outcome === 'onewin_unavailable' && keys.length === 2)
+    return { version: 1, outcome: 'onewin_unavailable' };
   if (
     value.outcome === 'player_selection_saved' &&
     keys.length === 3 &&
@@ -695,7 +925,9 @@ export async function deliverTelegramPrivateAction(
         signal: AbortSignal.timeout(
           action.kind === 'receiver_sms_screenshot_reference_probe'
             ? 1_500
-            : action.kind === 'cbe_bank_v2_proof_command'
+            : action.kind === 'cbe_bank_v2_proof_command' ||
+                action.kind === 'onewin_cbe_bank_v2_command' ||
+                action.kind === 'onewin_media_cbe_bank_v2_candidate'
               ? 12_000
               : 5_000,
         ),
@@ -712,7 +944,51 @@ export async function deliverTelegramPrivateAction(
   }
   try {
     const result = parseResult(await response.json());
-    if (!result) throw new TelegramPrivateActionDeliveryError(false);
+    const onewinProofProvider =
+      action.kind === 'onewin_payment_reference_command'
+        ? action.providerCode
+        : action.kind === 'onewin_cbe_bank_v2_command'
+          ? 'cbe_bank'
+          : undefined;
+    const onewinProofAction =
+      action.kind === 'onewin_payment_reference_command' ||
+      action.kind === 'onewin_cbe_bank_v2_command' ||
+      action.kind === 'onewin_media_reference_candidate' ||
+      action.kind === 'onewin_media_cbe_bank_v2_candidate';
+    if (
+      !result ||
+      (result.outcome === 'deposit_platform_mode' &&
+        action.kind !== 'deposit_platform_mode_probe_command') ||
+      (result.outcome === 'kemerbet_platform_selected' &&
+        action.kind !== 'kemerbet_platform_select_command') ||
+      (result.outcome === 'onewin_menu' &&
+        action.kind !== 'onewin_menu_command' &&
+        action.kind !== 'onewin_platform_select_command') ||
+      ((result.outcome === 'onewin_outcome_none' || result.outcome === 'onewin_outcome_delivery') &&
+        action.kind !== 'onewin_outcome_claim') ||
+      (result.outcome === 'onewin_outcome_completed' &&
+        action.kind !== 'onewin_outcome_complete') ||
+      ((result.outcome === 'onewin_media_none' || result.outcome === 'onewin_media_delivery') &&
+        action.kind !== 'onewin_media_claim') ||
+      (result.outcome === 'onewin_media_enqueued' && action.kind !== 'onewin_media_enqueue') ||
+      (result.outcome === 'onewin_media_binding' &&
+        action.kind !== 'onewin_media_binding_lookup') ||
+      (result.outcome === 'onewin_payment_session_descriptor' &&
+        action.kind !== 'onewin_payment_session_descriptor_command') ||
+      (result.outcome === 'onewin_payment_candidate_received' &&
+        (!onewinProofAction ||
+          (onewinProofProvider !== undefined && result.providerCode !== onewinProofProvider) ||
+          (action.kind === 'onewin_media_cbe_bank_v2_candidate' &&
+            result.providerCode !== 'cbe_bank'))) ||
+      (result.outcome === 'onewin_cbe_bank_v2_reference_needed' &&
+        action.kind !== 'onewin_cbe_bank_v2_command' &&
+        action.kind !== 'onewin_media_cbe_bank_v2_candidate') ||
+      (result.outcome === 'onewin_payment_proof_invalid' && !onewinProofAction) ||
+      (result.outcome === 'onewin_payment_destination' &&
+        (action.kind !== 'onewin_payment_method_command' ||
+          result.providerCode !== action.providerCode))
+    )
+      throw new TelegramPrivateActionDeliveryError(false);
     return result;
   } catch (error) {
     if (error instanceof TelegramPrivateActionDeliveryError) throw error;

@@ -93,6 +93,7 @@ export type ApiTelegramPlayerActionRuntimeConfig =
       readonly routineTelebirrCandidateProductionEnabled: false;
       readonly receiverSmsCandidateProductionEnabled: false;
       readonly cbeBankCandidateEnabled?: false;
+      readonly onewinCustomerFlowEnabled: false;
       readonly cbeBirrBoundNoMoneyProductionEnabled: false;
       readonly tlsMode: undefined;
     }
@@ -123,6 +124,7 @@ export type ApiTelegramPlayerActionRuntimeConfig =
       readonly routineTelebirrCandidateProductionEnabled: boolean;
       readonly receiverSmsCandidateProductionEnabled: boolean;
       readonly cbeBankCandidateEnabled?: boolean;
+      readonly onewinCustomerFlowEnabled: boolean;
       readonly cbeBirrBoundNoMoneyProductionEnabled: boolean;
       readonly tlsMode: 'verify-full';
     };
@@ -518,6 +520,11 @@ function loadApiTelegramPlayerActionRuntimeConfig(
     false,
     'TELEGRAM_CBE_BANK_CANDIDATE_ENABLED',
   );
+  const onewinCustomerFlowEnabled = booleanFromEnv(
+    environment.INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED,
+    false,
+    'INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED',
+  );
   const cbeBirrBoundNoMoneyProductionEnabled = booleanFromEnv(
     environment.TELEGRAM_CBE_BIRR_BOUND_NO_MONEY_PRODUCTION_ENABLED,
     false,
@@ -542,6 +549,9 @@ function loadApiTelegramPlayerActionRuntimeConfig(
     if (cbeBankCandidateEnabled) {
       throw new Error('TELEGRAM_CBE_BANK_CANDIDATE_ENABLED requires the Player-action runtime.');
     }
+    if (onewinCustomerFlowEnabled) {
+      throw new Error('1win customer flow requires the Player-action runtime.');
+    }
     return {
       enabled: false,
       deploymentTarget: undefined,
@@ -558,6 +568,7 @@ function loadApiTelegramPlayerActionRuntimeConfig(
       routineTelebirrCandidateProductionEnabled: false,
       receiverSmsCandidateProductionEnabled: false,
       cbeBankCandidateEnabled: false,
+      onewinCustomerFlowEnabled: false,
       cbeBirrBoundNoMoneyProductionEnabled: false,
       tlsMode: undefined,
     };
@@ -752,6 +763,7 @@ function loadApiTelegramPlayerActionRuntimeConfig(
     routineTelebirrCandidateProductionEnabled,
     receiverSmsCandidateProductionEnabled,
     cbeBankCandidateEnabled,
+    onewinCustomerFlowEnabled,
     cbeBirrBoundNoMoneyProductionEnabled,
     tlsMode: 'verify-full',
   };
@@ -926,6 +938,7 @@ export function redactedApiConfigForLog(config: ApiConfig): Omit<
     readonly telebirrReceiverReviewEnabled: boolean;
     readonly routineTelebirrCandidateProductionEnabled: boolean;
     readonly receiverSmsCandidateProductionEnabled: boolean;
+    readonly onewinCustomerFlowEnabled: boolean;
     readonly cbeBirrBoundNoMoneyProductionEnabled: boolean;
     readonly tlsMode: 'verify-full' | undefined;
   };
@@ -972,6 +985,7 @@ export function redactedApiConfigForLog(config: ApiConfig): Omit<
         config.telegramPlayerActionRuntime.routineTelebirrCandidateProductionEnabled,
       receiverSmsCandidateProductionEnabled:
         config.telegramPlayerActionRuntime.receiverSmsCandidateProductionEnabled,
+      onewinCustomerFlowEnabled: config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled,
       cbeBirrBoundNoMoneyProductionEnabled:
         config.telegramPlayerActionRuntime.cbeBirrBoundNoMoneyProductionEnabled,
       tlsMode: config.telegramPlayerActionRuntime.tlsMode,

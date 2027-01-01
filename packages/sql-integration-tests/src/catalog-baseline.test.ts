@@ -63,6 +63,11 @@ import { registerPrivateLiveExecutionActivationEpochSqlTests } from './private-l
 import { registerPrivateLiveTelebirrProofLineageSqlTests } from './private-live-telebirr-proof-lineage.suite.js';
 import { registerPublicTelegramActionOnboardingSqlTests } from './public-telegram-action-onboarding.suite.js';
 import { registerTelegramSavedPlayerSelectionSqlTests } from './telegram-saved-player-selection.suite.js';
+import { registerOneWinInertUserIdCaptureSqlTests } from './onewin-inert-user-id-capture.suite.js';
+import { registerOneWinReceiverSmsSettlementSqlTests } from './onewin-receiver-sms-settlement.suite.js';
+import { registerOneWinCbeBankSettlementSqlTests } from './onewin-cbe-bank-settlement.suite.js';
+import { registerOneWinActivationControlsSqlTests } from './onewin-activation-controls.suite.js';
+import { registerOneWinCreditLedgerSqlTests } from './onewin-credit-ledger.suite.js';
 import { registerReferralRewardsSqlTests } from './referral-rewards.suite.js';
 import { registerTelegramPlayerValidationRequestSqlTests } from './telegram-player-validation-requests.suite.js';
 import {
@@ -970,6 +975,31 @@ describe('disposable SQL migration baseline', () => {
         name !== cbeBankSettlementFailedOwnerResolutionMigrationName &&
         name !== '20261230235500_cbe_bank_failed_settlement_owner_compatible_route.sql' &&
         name !== playerActionConnectionHeadroomMigrationName &&
+        name !== '20270101210000_prepare_onewin_provisional_and_attempt_ledger.sql' &&
+        name !== '20270101211000_onewin_inert_telegram_user_id_capture.sql' &&
+        name !== '20270101212000_guard_inert_onewin_bindings.sql' &&
+        name !== '20270101213000_prepare_onewin_payment_sessions_and_probe.sql' &&
+        name !== '20270101214000_register_onewin_platform_for_play.sql' &&
+        name !== '20270101215000_prepare_onewin_admission_contract.sql' &&
+        name !== '20270101215100_prepare_telegram_deposit_platform_mode.sql' &&
+        name !== '20270101216000_prepare_onewin_proof_session_binding.sql' &&
+        name !== '20270101217000_prepare_onewin_bound_payment_candidates.sql' &&
+        name !== '20270101218000_prepare_onewin_media_session_queue.sql' &&
+        name !== '20270101219000_onewin_owner_review_and_outbox.sql' &&
+        name !== '20270101220000_onewin_paid_review_global_reservation.sql' &&
+        name !== '20270101221000_prepare_onewin_cbe_bank_source_lookup.sql' &&
+        name !== '20270101222000_prepare_onewin_route_pause_history.sql' &&
+        name !== '20270101223000_prepare_onewin_shared_claim_intent.sql' &&
+        name !== '20270101224000_prepare_onewin_verified_payment_route.sql' &&
+        name !== '20270101227000_onewin_credit_transport_and_drain.sql' &&
+        name !== '20270101228000_onewin_credit_one_shot_worker.sql' &&
+        name !== '20270101240000_onewin_guarded_activation_controls.sql' &&
+        name !== '20270101225000_onewin_receiver_sms_settlement.sql' &&
+        name !== '20270101225100_onewin_receiver_sms_source_notice.sql' &&
+        name !== '20270101226000_onewin_cbe_bank_settlement.sql' &&
+        name !== '20270101226100_onewin_cross_platform_duplicate_notice.sql' &&
+        name !== '20270101226200_onewin_bank_settlement_unavailable_notice.sql' &&
+        name !== '20270101239000_onewin_owner_manual_resolution.sql' &&
         name !== keepAuditedTelebirrProofsDuringRetentionMigrationName &&
         name !== preparePlayerIdleProbeV2MigrationName &&
         name !== activatePlayerIdleProbeV2BridgeGrantMigrationName &&
@@ -11020,6 +11050,31 @@ describe('production deposit policy cutovers', () => {
       telegramMediaJobsMigrationName,
       ownerFencedOutsideCreditMigrationName,
       playerActionConnectionHeadroomMigrationName,
+      '20270101210000_prepare_onewin_provisional_and_attempt_ledger.sql',
+      '20270101211000_onewin_inert_telegram_user_id_capture.sql',
+      '20270101212000_guard_inert_onewin_bindings.sql',
+      '20270101213000_prepare_onewin_payment_sessions_and_probe.sql',
+      '20270101214000_register_onewin_platform_for_play.sql',
+      '20270101215000_prepare_onewin_admission_contract.sql',
+      '20270101215100_prepare_telegram_deposit_platform_mode.sql',
+      '20270101216000_prepare_onewin_proof_session_binding.sql',
+      '20270101217000_prepare_onewin_bound_payment_candidates.sql',
+      '20270101218000_prepare_onewin_media_session_queue.sql',
+      '20270101219000_onewin_owner_review_and_outbox.sql',
+      '20270101220000_onewin_paid_review_global_reservation.sql',
+      '20270101221000_prepare_onewin_cbe_bank_source_lookup.sql',
+      '20270101222000_prepare_onewin_route_pause_history.sql',
+      '20270101223000_prepare_onewin_shared_claim_intent.sql',
+      '20270101224000_prepare_onewin_verified_payment_route.sql',
+      '20270101225000_onewin_receiver_sms_settlement.sql',
+      '20270101225100_onewin_receiver_sms_source_notice.sql',
+      '20270101226000_onewin_cbe_bank_settlement.sql',
+      '20270101226100_onewin_cross_platform_duplicate_notice.sql',
+      '20270101226200_onewin_bank_settlement_unavailable_notice.sql',
+      '20270101227000_onewin_credit_transport_and_drain.sql',
+      '20270101228000_onewin_credit_one_shot_worker.sql',
+      '20270101239000_onewin_owner_manual_resolution.sql',
+      '20270101240000_onewin_guarded_activation_controls.sql',
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),
@@ -11075,6 +11130,11 @@ describe('production deposit policy cutovers', () => {
     () => postCutoverOwnerAdminId,
     () => environment.migrationsDirectory,
   );
+  registerOneWinInertUserIdCaptureSqlTests(() => postCutoverClient);
+  registerOneWinReceiverSmsSettlementSqlTests(() => postCutoverClient);
+  registerOneWinCbeBankSettlementSqlTests(() => postCutoverClient);
+  registerOneWinActivationControlsSqlTests(() => postCutoverClient);
+  registerOneWinCreditLedgerSqlTests(() => postCutoverClient);
 
   it('bounds the Player-ID action runtime to four connections without added authority', async () => {
     const result = await postCutoverClient.query<{
@@ -11265,6 +11325,7 @@ describe('production deposit policy cutovers', () => {
         },
         { entry_kind: 'method', code: 'telebirr', display_name: 'TeleBirr' },
         { entry_kind: 'platform', code: 'kemerbet', display_name: 'KemerBet' },
+        { entry_kind: 'platform', code: 'onewin', display_name: '1win' },
       ]);
       const grants = await postCutoverClient.query<{
         owner_allowed: boolean;

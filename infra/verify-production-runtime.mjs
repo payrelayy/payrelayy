@@ -681,7 +681,7 @@ assert.match(
 );
 assert.equal(
   count(workflow, /PGPORT: \$\{\{ env\.PRODUCTION_DATABASE_ADMIN_POOLER_PORT \}\}/gu),
-  27,
+  29,
   'all deployment preflight, manifest, activation, rollback, and stop steps must share the reviewed administrative pooler route',
 );
 assert.doesNotMatch(
@@ -1297,7 +1297,7 @@ assert.match(helper, /rollback_transition/u);
 assert.match(helper, /flock --nonblock 9/u);
 assert.match(
   helper,
-  /preflight\|prepare-incoming\|cleanup-incoming\|install\|activate\|finalize\|rollback\|stop\|check-rollback\)\s+acquire_operation_lock/u,
+  /preflight\|prepare-incoming\|cleanup-incoming\|install\|activate\|finalize\|rollback\|stop\|check-rollback\|onewin-start\|onewin-stop\)\s+acquire_operation_lock/u,
 );
 const rollbackTransition = helper.split('\nrollback_transition() {')[1]?.split('\n}\n')[0];
 assert.ok(rollbackTransition, 'rollback transition must exist');
@@ -3815,6 +3815,111 @@ try {
 
 await import('./verify-production-rollback.mjs');
 await import('./verify-production-deploy-helper-v2-rollback.mjs');
+await import('./verify-production-onewin-marker-handoff.mjs');
+
+const oneWinRuntimeOverlay = await read('infra/compose.production.onewin.yaml');
+const oneWinCustomerFlowOverlay = await read(
+  'infra/compose.production.onewin-customer-flow.yaml',
+);
+const oneWinProfileWorkflow = await read('.github/workflows/production-onewin-runtime.yml');
+const oneWinEmptyProfileGate = await read('infra/sql/production-onewin-profile-empty-and-off.sql');
+const oneWinRestartProfileGate = await read('infra/sql/production-onewin-profile-restart-and-off.sql');
+const oneWinStopProfileGate = await read('infra/sql/production-onewin-profile-stop-drained.sql');
+const oneWinDrainArm = await read('infra/sql/production-onewin-release-drain-arm.sql');
+const oneWinDrainIdle = await read('infra/sql/production-onewin-release-drain-idle.sql');
+const oneWinDrainDisarm = await read('infra/sql/production-onewin-release-drain-disarm.sql');
+const oneWinCredentials = await read('infra/sql/production-onewin-worker-credentials-enable.sql');
+const oneWinCredentialRetirement = await read('infra/sql/production-onewin-worker-credentials-retire.sql');
+const oneWinProfileReady = await read('infra/sql/production-onewin-profile-ready.sql');
+assert.doesNotMatch(compose, /ONEWIN_/u);
+assert.match(compose, /BOT_SUPPORT_CONTACT_URL: https:\/\/owner\.fetanagent\.com\/v1\/public\/support-contact/u);
+assert.match(oneWinRuntimeOverlay, /profiles: \[onewin\]/u);
+assert.match(
+  oneWinCustomerFlowOverlay,
+  /INTERNAL_TELEGRAM_ONEWIN_OUTCOME_NOTIFIER_ENABLED: 'true'/u,
+);
+assert.match(workflow, /confirm_onewin_package:\s+description:[^\r\n]*\s+required: true\s+default: disabled/u);
+assert.match(workflow, /confirm_onewin_customer_flow:\s+description:[^\r\n]*\s+required: true\s+default: disabled/u);
+assert.match(workflow, /STAGE 1WIN WITHOUT ACTIVATION/u);
+assert.match(workflow, /ONE_WIN_AGENT_API_KEY: \$\{\{ secrets\.ONE_WIN_AGENT_API_KEY \}\}/u);
+assert.match(helper, /compose\.production\.onewin-customer-flow\.yaml/u);
+assert.match(helper, /the staged 1win customer-flow overlay is absent, modified, or unsafe/u);
+assert.match(helper, /if onewin_enabled_for_release "\$release"; then onewin_enabled=true; fi/u);
+assert.match(helper, /if \[\[ "\$onewin_enabled" == true \]\]; then\s+compose_files\+=\(--file "\$release\/compose\.production\.onewin\.yaml"\)/u);
+assert.match(helper, /onewin_capacity_preflight\(\)/u);
+assert.match(helper, /onewin-start\)/u);
+assert.match(helper, /onewin-stop\)/u);
+assert.match(helper, /an active 1win profile requires the guarded 1win profile stop first/u);
+assert.match(helper, /a 1win worker container remains after the profile became inactive/u);
+assert.match(helper, /still has the 1win customer-flow overlay while the profile is inactive/u);
+assert.match(helper, /onewin_enabled_for_release\(\)/u);
+assert.match(helper, /handoff_onewin_marker\(\)/u);
+assert.match(helper, /restore_onewin_marker_for_rollback\(\)/u);
+assert.doesNotMatch(helper, /1win release handoff is blocked until the credit lease drain/u);
+assert.match(helper, /MemAvailable:/u);
+assert.match(workflow, /steps\.boundary\.outputs\.onewin_state == 'active'/u);
+assert.match(workflow, /production-onewin-release-drain-arm\.sql/u);
+assert.match(workflow, /production-onewin-release-drain-idle\.sql/u);
+assert.match(workflow, /production-onewin-release-drain-disarm\.sql/u);
+assert.match(workflow, /activate '\$GITHUB_SHA' carry-routine-marker carry-onewin-marker/u);
+assert.match(workflow, /activate '\$GITHUB_SHA' carry-onewin-marker/u);
+assert.ok(workflow.indexOf('Drain active 1win credit leases before release handoff') <
+  workflow.indexOf('Atomically activate production and switch the public edge'));
+assert.match(oneWinDrainArm, /app\.arm_onewin_credit_release_drain/u);
+assert.match(oneWinDrainIdle, /app\.onewin_credit_release_idle/u);
+assert.doesNotMatch(oneWinDrainIdle, /read only/u);
+assert.match(oneWinDrainDisarm, /app\.disarm_onewin_credit_release_drain/u);
+assert.match(oneWinProfileWorkflow, /group: fetanagent-production-runtime/u);
+assert.match(oneWinProfileWorkflow, /START SEALED 1WIN PROFILE WITH ROUTE OFF/u);
+assert.match(oneWinProfileWorkflow, /STOP DRAINED 1WIN PROFILE/u);
+assert.match(oneWinProfileWorkflow, /production-onewin-profile-empty-and-off\.sql/u);
+assert.match(oneWinProfileWorkflow, /production-onewin-profile-restart-and-off\.sql/u);
+assert.match(oneWinProfileWorkflow, /production-onewin-profile-stop-drained\.sql/u);
+assert.match(oneWinProfileWorkflow, /if \[\[ "\$REQUESTED_ACTION" == 'start' \]\]; then[\s\S]*?profile-empty-and-off\.sql[\s\S]*?profile-restart-and-off\.sql[\s\S]*?else[\s\S]*?profile-stop-drained\.sql/u);
+assert.match(oneWinProfileWorkflow, /onewin-capacity/u);
+assert.match(oneWinProfileWorkflow, /production-onewin-worker-credentials-enable\.sql/u);
+assert.match(oneWinProfileWorkflow, /production-onewin-profile-ready\.sql/u);
+assert.match(oneWinProfileWorkflow, /steps\.stop_readiness\.outputs\.cleared == 'true'/u);
+assert.match(oneWinProfileWorkflow, /restore-after-failed-stop/u);
+assert.match(oneWinProfileWorkflow, /echo 'start_attempted=true' >>"\$GITHUB_OUTPUT"/u);
+assert.match(oneWinProfileWorkflow, /steps\.profile_operation\.outputs\.start_attempted == 'true' && \(steps\.profile_operation\.outcome == 'failure' \|\| steps\.start_readiness\.outcome == 'failure'\)/u);
+assert.match(oneWinProfileWorkflow, /Restore the base profile after an incomplete 1win start/u);
+assert.match(oneWinProfileWorkflow, /--set=request_scope="\$GITHUB_RUN_ID:\$GITHUB_RUN_ATTEMPT"/u);
+assert.match(oneWinProfileWorkflow, /RETIRE INACTIVE 1WIN WORKER CREDENTIALS/u);
+assert.match(oneWinProfileWorkflow, /production-onewin-worker-credentials-retire\.sql/u);
+assert.ok(oneWinProfileWorkflow.indexOf('Provision four dedicated 1win worker logins') <
+  oneWinProfileWorkflow.indexOf('Apply the guarded 1win profile operation'));
+assert.ok(oneWinProfileWorkflow.indexOf('Apply the guarded 1win profile operation') <
+  oneWinProfileWorkflow.indexOf('Mark 1win source and credit ready'));
+assert.match(oneWinCredentials, /alter role fetanagent_onewin_credit_runtime/u);
+assert.match(oneWinCredentials, /rolconnlimit=1/u);
+assert.match(oneWinCredentialRetirement, /nologin password null valid until 'epoch'/u);
+assert.match(oneWinCredentialRetirement, /pg_catalog\.pg_terminate_backend/u);
+assert.match(oneWinCredentialRetirement, /not profile_ready/u);
+assert.match(oneWinProfileReady, /app\.set_onewin_profile_ready/u);
+assert.match(oneWinProfileReady, /:'request_scope'/u);
+assert.match(oneWinProfileWorkflow, /v1\/public\/support-contact/u);
+assert.doesNotMatch(oneWinCustomerFlowOverlay, /KEMERBET_|BOT_SUPPORT_CONTACT_URL|FINANCIAL_ACTIONS_MODE/u);
+assert.match(oneWinEmptyProfileGate, /onewin_route_control where singleton and not enabled/u);
+assert.match(oneWinEmptyProfileGate, /claim_telegram_onewin_sms_source_unavailable/u);
+assert.match(oneWinEmptyProfileGate, /fetanagent_onewin_credit_runtime/u);
+assert.match(oneWinEmptyProfileGate, /onewin_api_credit_attempts/u);
+assert.match(oneWinEmptyProfileGate, /onewin_telegram_outcome_deliveries/u);
+assert.match(oneWinEmptyProfileGate, /not profile_ready and not enabled/u);
+assert.match(oneWinEmptyProfileGate, /not exists \(select 1 from app\.onewin_profile_ready_receipts where ready\)/u);
+assert.match(oneWinRestartProfileGate, /onewin_route_control where singleton and not enabled/u);
+assert.match(oneWinRestartProfileGate, /select max\(recorded_at\) from app\.onewin_profile_ready_receipts\s+where not ready/u);
+assert.match(oneWinRestartProfileGate, /attempt\.status in \('final_action_fenced','uncertain'\)/u);
+assert.match(oneWinStopProfileGate, /app\.onewin_unverified_session_terminal_for_stop\(payment_session\.id\)/u);
+for (const gate of [oneWinEmptyProfileGate, oneWinStopProfileGate]) {
+  assert.match(gate, /onewin_route_control where singleton and not enabled/u);
+  assert.match(gate, /review\.status='resolved' and not exists \([\s\S]*?delivery\.review_case_id=review\.id[\s\S]*?delivery\.status in \('sent','unavailable'\)/u);
+  assert.match(gate, /payment_session\.status='review' and not exists \([\s\S]*?review\.status='resolved'/u);
+  assert.match(gate, /payment_session\.status='completed' and not exists \([\s\S]*?delivery\.credit_attempt_id=attempt\.id[\s\S]*?attempt\.status='confirmed'[\s\S]*?delivery\.status in \('sent','unavailable'\)/u);
+  assert.match(gate, /attempt\.status='confirmed' and not exists \([\s\S]*?delivery\.credit_attempt_id=attempt\.id[\s\S]*?delivery\.status in \('sent','unavailable'\)/u);
+  assert.match(gate, /onewin_owner_review_cases\s+where status in \('open','awaiting_manual_credit'\)/u);
+  assert.match(gate, /where status in \('pending','leased'\)/u);
+}
 
 const productionIngressGuard = await read('infra/operations/fetanagent-production-ingress-h19.sh');
 assert.equal(

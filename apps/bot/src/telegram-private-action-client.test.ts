@@ -27,6 +27,429 @@ const config = {
 };
 
 describe('Telegram private-action bot client', () => {
+  it('accepts only bounded 1win provisional-account outcomes and ordered ready methods', async () => {
+    const deliver = (result: unknown) =>
+      deliverTelegramPrivateAction({ ...action, kind: 'onewin_menu_command' }, config, {
+        fetch: async () => ({ status: 200, json: async () => result }),
+      });
+    const menu = {
+      version: 1,
+      outcome: 'onewin_menu',
+      selectedUserId: '123456789',
+      availableProviderCodes: ['telebirr', 'cbe_birr', 'cbe_bank'],
+    };
+    await expect(deliver(menu)).resolves.toEqual(menu);
+    await expect(
+      deliver({ version: 1, outcome: 'onewin_user_id_confirmation_needed', purpose: 'selection' }),
+    ).resolves.toMatchObject({ purpose: 'selection' });
+    await expect(
+      deliver({
+        version: 1,
+        outcome: 'onewin_user_id_received',
+        purpose: 'correction',
+        userId: '765432109',
+        availableProviderCodes: [],
+      }),
+    ).resolves.toMatchObject({ userId: '765432109' });
+    for (const invalid of [
+      { ...menu, selectedUserId: '001234' },
+      { ...menu, availableProviderCodes: ['cbe_bank', 'telebirr'] },
+      { ...menu, availableProviderCodes: ['telebirr', 'telebirr'] },
+      { ...menu, availableProviderCodes: ['1win'] },
+      { ...menu, selectedUserId: null },
+      { ...menu, extra: 'unexpected' },
+      {
+        version: 1,
+        outcome: 'onewin_user_id_received',
+        purpose: 'correction',
+        userId: '765432109',
+        availableProviderCodes: ['telebirr'],
+      },
+      { ...menu, selectedUserId: '0' },
+      { ...menu, selectedUserId: '1234567890123456' },
+    ])
+      await expect(deliver(invalid)).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+  });
+  it('accepts only the exact read-only 1win capture probe result', async () => {
+    const deliver = (result: unknown) =>
+      deliverTelegramPrivateAction({ ...action, kind: 'onewin_capture_probe_command' }, config, {
+        fetch: async () => ({ status: 200, json: async () => result }),
+      });
+    await expect(
+      deliver({ version: 1, outcome: 'onewin_capture_probe', active: true }),
+    ).resolves.toEqual({ version: 1, outcome: 'onewin_capture_probe', active: true });
+    await expect(
+      deliver({ version: 1, outcome: 'onewin_capture_probe', active: false }),
+    ).resolves.toEqual({ version: 1, outcome: 'onewin_capture_probe', active: false });
+    for (const invalid of [
+      { version: 1, outcome: 'onewin_capture_probe', active: 'true' },
+      { version: 1, outcome: 'onewin_capture_probe', active: true, extra: 1 },
+    ])
+      await expect(deliver(invalid)).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+  });
+  it('accepts only the exact read-only 1win payment-session probe result', async () => {
+    const deliver = (result: unknown) =>
+      deliverTelegramPrivateAction(
+        { ...action, kind: 'onewin_payment_session_probe_command' },
+        config,
+        { fetch: async () => ({ status: 200, json: async () => result }) },
+      );
+    for (const active of [true, false])
+      await expect(
+        deliver({ version: 1, outcome: 'onewin_payment_session_probe', active }),
+      ).resolves.toEqual({ version: 1, outcome: 'onewin_payment_session_probe', active });
+    for (const invalid of [
+      { version: 1, outcome: 'onewin_payment_session_probe', active: 'true' },
+      { version: 1, outcome: 'onewin_payment_session_probe', active: true, extra: 1 },
+    ])
+      await expect(deliver(invalid)).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+  });
+  it('binds explicit platform transitions to their exact signed actions', async () => {
+    const deliver = (kind: TelegramPrivateActionEnvelope['kind'], result: unknown) =>
+      deliverTelegramPrivateAction({ ...action, kind } as TelegramPrivateActionEnvelope, config, {
+        fetch: async () => ({ status: 200, json: async () => result }),
+      });
+    const mode = { version: 1, outcome: 'deposit_platform_mode', platformCode: 'onewin' };
+    const selected = {
+      version: 1,
+      outcome: 'kemerbet_platform_selected',
+      state: 'cancelled',
+      platformCode: 'kemerbet',
+      alreadyProcessed: false,
+    };
+    const menu = {
+      version: 1,
+      outcome: 'onewin_menu',
+      selectedUserId: '12345678',
+      availableProviderCodes: ['telebirr'],
+    };
+    await expect(deliver('deposit_platform_mode_probe_command', mode)).resolves.toEqual(mode);
+    await expect(deliver('kemerbet_platform_select_command', selected)).resolves.toEqual(selected);
+    await expect(deliver('onewin_platform_select_command', menu)).resolves.toEqual(menu);
+    for (const invalid of [
+      { ...mode, platformCode: 'other' },
+      { ...mode, extra: true },
+    ])
+      await expect(deliver('deposit_platform_mode_probe_command', invalid)).rejects.toBeInstanceOf(
+        TelegramPrivateActionDeliveryError,
+      );
+    for (const invalid of [
+      { ...selected, state: 'blocked_payment_session' },
+      { ...selected, alreadyProcessed: 'false' },
+      { ...selected, extra: true },
+    ])
+      await expect(deliver('kemerbet_platform_select_command', invalid)).rejects.toBeInstanceOf(
+        TelegramPrivateActionDeliveryError,
+      );
+    await expect(deliver('onewin_platform_select_command', mode)).rejects.toBeInstanceOf(
+      TelegramPrivateActionDeliveryError,
+    );
+    await expect(deliver('root_menu', menu)).rejects.toBeInstanceOf(
+      TelegramPrivateActionDeliveryError,
+    );
+  });
+  it('accepts only a strictly bounded 1win payment-session descriptor for its own action', async () => {
+    const descriptor = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'active',
+      platformCode: 'onewin',
+      sessionToken: 'A'.repeat(22),
+      providerCode: 'cbe_bank',
+      paymentDeadline: '2027-01-02T12:00:00.000Z',
+    };
+    const none = {
+      ...descriptor,
+      status: 'none',
+      platformCode: 'kemerbet',
+      sessionToken: null,
+      providerCode: null,
+      paymentDeadline: null,
+    };
+    const deliver = (result: unknown) =>
+      deliverTelegramPrivateAction(
+        { ...action, kind: 'onewin_payment_session_descriptor_command' },
+        config,
+        { fetch: async () => ({ status: 200, json: async () => result }) },
+      );
+    await expect(deliver(none)).resolves.toEqual(none);
+    for (const status of ['active', 'proof_pending', 'expired_review', 'correction_pending'])
+      await expect(deliver({ ...descriptor, status })).resolves.toMatchObject({ status });
+    await expect(
+      deliverTelegramPrivateAction(action, config, {
+        fetch: async () => ({ status: 200, json: async () => descriptor }),
+      }),
+    ).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+    for (const invalid of [
+      { ...descriptor, extra: true },
+      { ...descriptor, status: 'unrecognized' },
+      { ...descriptor, platformCode: 'kemerbet' },
+      { ...descriptor, sessionToken: null },
+      { ...descriptor, sessionToken: 'short' },
+      { ...descriptor, providerCode: '1win' },
+      { ...descriptor, paymentDeadline: '2027-02-30T12:00:00.000Z' },
+      { ...descriptor, paymentDeadline: '2027-01-02T12:00:00Z' },
+      { ...none, sessionToken: 'A'.repeat(22) },
+      { ...none, providerCode: 'telebirr' },
+      { ...none, paymentDeadline: descriptor.paymentDeadline },
+      { ...none, platformCode: 'other' },
+    ])
+      await expect(deliver(invalid)).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+  });
+  it('accepts only a bounded server-admitted 1win payment destination', async () => {
+    const destination = {
+      version: 1,
+      outcome: 'onewin_payment_destination',
+      sessionToken: 'A'.repeat(22),
+      selectedUserId: '123456789',
+      providerCode: 'cbe_bank',
+      providerName: 'CBE Bank',
+      receiverAccountHolderName: 'Official Receiver',
+      receiverAccountReference: '1234567890123',
+      receiverAccountMasked: '***0123',
+      minimumAmountMinor: '10000',
+      maximumAmountMinor: '2500000',
+      paymentDeadline: '2027-01-02T12:00:00.000Z',
+      acceptsPayments: true,
+    };
+    const deliver = (result: unknown) =>
+      deliverTelegramPrivateAction(
+        { ...action, kind: 'onewin_payment_method_command', providerCode: 'cbe_bank' },
+        config,
+        { fetch: async () => ({ status: 200, json: async () => result }) },
+      );
+    await expect(deliver(destination)).resolves.toEqual(destination);
+    await expect(
+      deliverTelegramPrivateAction(
+        { ...action, kind: 'onewin_payment_method_command', providerCode: 'telebirr' },
+        config,
+        { fetch: async () => ({ status: 200, json: async () => destination }) },
+      ),
+    ).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+    await expect(
+      deliverTelegramPrivateAction(action, config, {
+        fetch: async () => ({ status: 200, json: async () => destination }),
+      }),
+    ).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+    for (const invalid of [
+      { ...destination, extra: true },
+      { ...destination, providerName: 'CBE Birr' },
+      { ...destination, selectedUserId: '0' },
+      { ...destination, sessionToken: 'bad' },
+      { ...destination, receiverAccountMasked: '***9999' },
+      { ...destination, minimumAmountMinor: '1' },
+      { ...destination, paymentDeadline: 'tomorrow' },
+      { ...destination, acceptsPayments: false },
+    ])
+      await expect(deliver(invalid)).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+  });
+  it('accepts only proof results bound to the 1win action and method', async () => {
+    const referenceAction = {
+      ...action,
+      kind: 'onewin_payment_reference_command' as const,
+      sessionToken: 'A'.repeat(22),
+      providerCode: 'telebirr' as const,
+      proofKind: 'text' as const,
+      transactionReference: 'AB12CD3456',
+    };
+    const bankV2Action = {
+      ...action,
+      kind: 'onewin_cbe_bank_v2_command' as const,
+      sessionToken: 'A'.repeat(22),
+      proofKind: 'v2_link' as const,
+      receiptUrl: 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+    };
+    const mediaReferenceAction = {
+      version: 1 as const,
+      kind: 'onewin_media_reference_candidate' as const,
+      updateId: '10',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+      transactionReference: 'AB12CD3456',
+    };
+    const mediaV2Action = {
+      version: 1 as const,
+      kind: 'onewin_media_cbe_bank_v2_candidate' as const,
+      updateId: mediaReferenceAction.updateId,
+      leaseToken: mediaReferenceAction.leaseToken,
+      receiptUrl: bankV2Action.receiptUrl,
+    };
+    const received = {
+      version: 1,
+      outcome: 'onewin_payment_candidate_received',
+      providerCode: 'telebirr',
+      status: 'pending_source',
+      duplicateState: 'none',
+    };
+    const deliver = (proofAction: TelegramPrivateActionEnvelope, result: unknown) =>
+      deliverTelegramPrivateAction(proofAction, config, {
+        fetch: async () => ({ status: 200, json: async () => result }),
+      });
+    await expect(deliver(referenceAction, received)).resolves.toEqual(received);
+    await expect(deliver(referenceAction, {
+      ...received, status: 'duplicate_review', duplicateState: 'candidate_conflict',
+      requestReplayed: false,
+    })).resolves.toMatchObject({ status: 'duplicate_review', requestReplayed: false });
+    await expect(deliver(mediaReferenceAction, received)).resolves.toEqual(received);
+    await expect(
+      deliver(referenceAction, { ...received, status: 'review_pending' }),
+    ).resolves.toMatchObject({ status: 'review_pending' });
+    await expect(
+      deliver(referenceAction, { ...received, status: 'source_unavailable' }),
+    ).resolves.toMatchObject({ status: 'source_unavailable' });
+    await expect(
+      deliver(referenceAction, { ...received, status: 'duplicate_payment' }),
+    ).resolves.toMatchObject({ status: 'duplicate_payment' });
+    await expect(
+      deliver(referenceAction, {
+        ...received,
+        status: 'duplicate_payment',
+        duplicateState: 'candidate_conflict',
+      }),
+    ).resolves.toMatchObject({ status: 'duplicate_payment' });
+    await expect(
+      deliver(referenceAction, {
+        ...received,
+        status: 'duplicate_review',
+        duplicateState: 'already_claimed',
+      }),
+    ).resolves.toMatchObject({ status: 'duplicate_review' });
+    await expect(
+      deliver(bankV2Action, {
+        ...received,
+        providerCode: 'cbe_bank',
+        status: 'duplicate_review',
+        duplicateState: 'candidate_conflict',
+      }),
+    ).resolves.toMatchObject({ providerCode: 'cbe_bank' });
+    await expect(
+      deliver(bankV2Action, {
+        ...received,
+        providerCode: 'cbe_bank',
+        status: 'source_unavailable',
+      }),
+    ).resolves.toMatchObject({ status: 'source_unavailable' });
+    await expect(
+      deliver(bankV2Action, { version: 1, outcome: 'onewin_cbe_bank_v2_reference_needed' }),
+    ).resolves.toMatchObject({ outcome: 'onewin_cbe_bank_v2_reference_needed' });
+    await expect(
+      deliver(mediaV2Action, { version: 1, outcome: 'onewin_cbe_bank_v2_reference_needed' }),
+    ).resolves.toMatchObject({ outcome: 'onewin_cbe_bank_v2_reference_needed' });
+    await expect(
+      deliver(referenceAction, { version: 1, outcome: 'onewin_payment_proof_invalid' }),
+    ).resolves.toMatchObject({ outcome: 'onewin_payment_proof_invalid' });
+    for (const [proofAction, invalid] of [
+      [referenceAction, { ...received, providerCode: 'cbe_birr' }],
+      [referenceAction, { ...received, status: 'duplicate_review' }],
+      [
+        referenceAction,
+        { ...received, status: 'source_unavailable', duplicateState: 'already_claimed' },
+      ],
+      [
+        referenceAction,
+        { ...received, status: 'pending_source', duplicateState: 'already_claimed' },
+      ],
+      [referenceAction, { ...received, extra: true }],
+      [action, received],
+      [mediaV2Action, received],
+      [referenceAction, { version: 1, outcome: 'onewin_cbe_bank_v2_reference_needed' }],
+      [action, { version: 1, outcome: 'onewin_payment_proof_invalid' }],
+    ] as const)
+      await expect(deliver(proofAction, invalid)).rejects.toBeInstanceOf(
+        TelegramPrivateActionDeliveryError,
+      );
+  });
+  it('accepts only exact 1win media enqueue and leased binding results', async () => {
+    const enqueue = {
+      ...action,
+      kind: 'onewin_media_enqueue' as const,
+      sessionToken: 'A'.repeat(22),
+      providerCode: 'cbe_birr' as const,
+      fileId: 'AgAC_safe=',
+      fileKind: 'photo' as const,
+      fileSize: 1024,
+      caption: null,
+    };
+    const lookup = {
+      version: 1 as const,
+      kind: 'onewin_media_binding_lookup' as const,
+      updateId: '10',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+    };
+    const deliver = (mediaAction: TelegramPrivateActionEnvelope, result: unknown) =>
+      deliverTelegramPrivateAction(mediaAction, config, {
+        fetch: async () => ({ status: 200, json: async () => result }),
+      });
+    const enqueued = {
+      version: 1,
+      outcome: 'onewin_media_enqueued',
+      accepted: true,
+      newlyEnqueued: true,
+    };
+    const legacy = {
+      version: 1,
+      outcome: 'onewin_media_binding',
+      providerCode: null,
+      sessionToken: null,
+    };
+    const oneWinBinding = {
+      ...legacy,
+      providerCode: 'cbe_birr',
+      sessionToken: 'A'.repeat(22),
+    };
+    await expect(deliver(enqueue, enqueued)).resolves.toEqual(enqueued);
+    await expect(deliver(lookup, legacy)).resolves.toEqual(legacy);
+    await expect(deliver(lookup, oneWinBinding)).resolves.toEqual(oneWinBinding);
+    for (const [mediaAction, invalid] of [
+      [enqueue, { ...enqueued, extra: true }],
+      [lookup, enqueued],
+      [enqueue, oneWinBinding],
+      [lookup, { ...oneWinBinding, sessionToken: 'short' }],
+      [lookup, { ...oneWinBinding, providerCode: null }],
+      [lookup, { ...legacy, sessionToken: 'A'.repeat(22) }],
+      [lookup, { ...oneWinBinding, extra: true }],
+    ] as const)
+      await expect(deliver(mediaAction, invalid)).rejects.toBeInstanceOf(
+        TelegramPrivateActionDeliveryError,
+      );
+  });
+  it('accepts only a 1win-bound delivery from the dedicated media claim', async () => {
+    const claim: TelegramPrivateActionEnvelope = { version: 1, kind: 'onewin_media_claim' };
+    const delivery = {
+      version: 1,
+      outcome: 'onewin_media_delivery',
+      updateId: '123',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+      privateChatId: '456',
+      fileId: 'AgAC_safe=',
+      fileKind: 'pdf',
+      fileSize: 1024,
+      caption: null,
+      providerCode: 'cbe_bank',
+      sessionToken: 'A'.repeat(22),
+    };
+    const deliver = (mediaAction: TelegramPrivateActionEnvelope, result: unknown) =>
+      deliverTelegramPrivateAction(mediaAction, config, {
+        fetch: async () => ({ status: 200, json: async () => result }),
+      });
+    await expect(deliver(claim, delivery)).resolves.toEqual(delivery);
+    await expect(deliver(claim, { version: 1, outcome: 'onewin_media_none' })).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_media_none',
+    });
+    for (const [mediaAction, invalid] of [
+      [claim, { ...delivery, selectedPlayerId: 'PLAYER-1' }],
+      [claim, { ...delivery, sessionToken: null }],
+      [claim, { ...delivery, providerCode: 'kemerbet' }],
+      [claim, { ...delivery, caption: 'bad\u0000caption' }],
+      [claim, { ...delivery, fileSize: 5 * 1024 * 1024 + 1 }],
+      [claim, { ...delivery, extra: true }],
+      [action, delivery],
+      [action, { version: 1, outcome: 'onewin_media_none' }],
+    ] as const)
+      await expect(deliver(mediaAction, invalid)).rejects.toBeInstanceOf(
+        TelegramPrivateActionDeliveryError,
+      );
+  });
   it('allows bounded bank-link lookup and database capture time without changing other action deadlines', async () => {
     const actualTimeout = AbortSignal.timeout;
     const timeout = vi
@@ -529,6 +952,104 @@ describe('Telegram private-action bot client', () => {
           status: 200,
           json: async () => ({ ...waiting, amountMinor: '3000' }),
         }),
+      }),
+    ).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+  });
+
+  it('accepts only 1win-bound final deliveries from the separate outcome claim', async () => {
+    const claim: TelegramPrivateActionEnvelope = { version: 1, kind: 'onewin_outcome_claim' };
+    const delivery = {
+      version: 1,
+      outcome: 'onewin_outcome_delivery',
+      notificationId: '7e868cac-6ef2-4203-ad6e-449043111937',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+      privateChatId: '123456789',
+      platformCode: 'onewin',
+      outcomeCode: 'review_needed',
+      amountMinor: null,
+      showSupportButton: true,
+    } as const;
+    for (const response of [
+      { version: 1, outcome: 'onewin_outcome_none' },
+      delivery,
+      { ...delivery, outcomeCode: 'correction_needed' },
+      { ...delivery, outcomeCode: 'source_unavailable' },
+      { ...delivery, outcomeCode: 'sms_source_unavailable' },
+      { ...delivery, outcomeCode: 'bank_settlement_unavailable' },
+      { ...delivery, outcomeCode: 'duplicate_payment' },
+      { ...delivery, outcomeCode: 'rejected' },
+      {
+        ...delivery,
+        outcomeCode: 'credited',
+        amountMinor: '2500000',
+        showSupportButton: false,
+      },
+      {
+        ...delivery,
+        outcomeCode: 'credited',
+        amountMinor: '2500001',
+        showSupportButton: false,
+      },
+      {
+        ...delivery,
+        outcomeCode: 'credited',
+        amountMinor: '9999',
+        showSupportButton: false,
+      },
+    ])
+      await expect(
+        deliverTelegramPrivateAction(claim, config, {
+          fetch: async () => ({ status: 200, json: async () => response }),
+        }),
+      ).resolves.toEqual(response);
+    for (const invalid of [
+      { ...delivery, platformCode: 'kemerbet' },
+      { ...delivery, amountMinor: '10000' },
+      { ...delivery, showSupportButton: false },
+      { ...delivery, outcomeCode: 'correction_needed', amountMinor: '10000' },
+      { ...delivery, outcomeCode: 'correction_needed', showSupportButton: false },
+      { ...delivery, outcomeCode: 'source_unavailable', amountMinor: '10000' },
+      { ...delivery, outcomeCode: 'sms_source_unavailable', showSupportButton: false },
+      { ...delivery, outcomeCode: 'bank_settlement_unavailable', showSupportButton: false },
+      { ...delivery, outcomeCode: 'duplicate_payment', amountMinor: '10000' },
+      { ...delivery, outcomeCode: 'rejected', showSupportButton: false },
+      { ...delivery, privateChatId: '0' },
+      { ...delivery, receiptReference: 'must-not-leak' },
+      {
+        ...delivery,
+        outcomeCode: 'credited',
+        amountMinor: '9223372036854775808',
+        showSupportButton: false,
+      },
+    ])
+      await expect(
+        deliverTelegramPrivateAction(claim, config, {
+          fetch: async () => ({ status: 200, json: async () => invalid }),
+        }),
+      ).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+    await expect(
+      deliverTelegramPrivateAction({ version: 1, kind: 'deposit_outcome_claim' }, config, {
+        fetch: async () => ({ status: 200, json: async () => delivery }),
+      }),
+    ).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+
+    const complete: TelegramPrivateActionEnvelope = {
+      version: 1,
+      kind: 'onewin_outcome_complete',
+      notificationId: delivery.notificationId,
+      leaseToken: delivery.leaseToken,
+      deliveryResult: 'sent',
+      telegramMessageId: 42,
+    };
+    const acknowledged = { version: 1, outcome: 'onewin_outcome_completed', accepted: true };
+    await expect(
+      deliverTelegramPrivateAction(complete, config, {
+        fetch: async () => ({ status: 200, json: async () => acknowledged }),
+      }),
+    ).resolves.toEqual(acknowledged);
+    await expect(
+      deliverTelegramPrivateAction(claim, config, {
+        fetch: async () => ({ status: 200, json: async () => acknowledged }),
       }),
     ).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
   });

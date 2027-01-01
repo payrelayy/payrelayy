@@ -19,6 +19,7 @@ readonly COMPANION_EXECUTION_V2_KEY='/etc/fetanagent/companion-execution-secrets
 readonly COMPANION_EXECUTION_V2_KEY_SHA256='c7028976e436f39a10634631a9e0e610b2b054d78cc7c89f115d6260371d21e2'
 readonly COMPANION_EXECUTION_SECRETS='/etc/fetanagent/companion-execution-secrets'
 readonly ROUTINE_DEPOSITS_MARKER="$STATE_ROOT/routine-deposits.release"
+readonly ONEWIN_MARKER="$STATE_ROOT/onewin.release"
 readonly ROUTINE_DEPOSITS_CONTAINER_SIGNER="$COMPANION_EXECUTION_SECRETS/production-routine-execution-signer.pkcs8.der"
 readonly ROUTINE_DEPOSITS_DATABASE_URL='/etc/fetanagent/companion-execution-secrets/production-routine-deposit-database-url'
 readonly HISTORICAL_THREE_SECOND_API_SHA='3a3dbb693853b2bf6cbed53590f3696b3ed50c70'
@@ -223,6 +224,52 @@ routine_deposits_enabled_for_release() {
   return 0
 }
 
+onewin_enabled_for_release() {
+  local release="$1" sha
+  if [[ ! -e "$ONEWIN_MARKER" && ! -L "$ONEWIN_MARKER" ]]; then return 1; fi
+  [[ ! -L "$ONEWIN_MARKER" && -f "$ONEWIN_MARKER" &&
+    "$(realpath -- "$ONEWIN_MARKER")" == "$ONEWIN_MARKER" &&
+    "$(stat --format='%u:%g:%a:%h' "$ONEWIN_MARKER")" == '0:0:600:1' ]] ||
+    die 'the 1win release marker is unsafe'
+  sha="${release##*/}"
+  [[ "$(<"$ONEWIN_MARKER")" == "$sha" ]] || return 1
+  [[ -f "$release/compose.production.onewin.yaml" &&
+    -f "$release/compose.production.onewin-customer-flow.yaml" ]] ||
+    die 'the active 1win overlays are incomplete'
+  return 0
+}
+
+bind_onewin_marker() {
+  local sha="$1" next="$STATE_ROOT/.onewin-$1.next"
+  require_sha "$sha"
+  [[ ! -e "$next" && ! -L "$next" ]] || die 'a 1win marker replacement already exists'
+  printf '%s\n' "$sha" | install -o root -g root -m 0600 /dev/stdin "$next"
+  mv -Tf -- "$next" "$ONEWIN_MARKER"
+  [[ ! -L "$ONEWIN_MARKER" && -f "$ONEWIN_MARKER" &&
+    "$(stat --format='%u:%g:%a:%h' "$ONEWIN_MARKER")" == '0:0:600:1' &&
+    "$(<"$ONEWIN_MARKER")" == "$sha" ]] ||
+    die 'the 1win release marker was not bound'
+}
+
+onewin_capacity_preflight() {
+  local available_kib disk_available_bytes cpu_count load_one
+  available_kib="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
+  disk_available_bytes="$(df -B1 --output=avail "$ROOT" | tail -n 1 | tr -d ' ')"
+  cpu_count="$(nproc)"
+  load_one="$(cut -d ' ' -f 1 /proc/loadavg)"
+  [[ "$available_kib" =~ ^[0-9]+$ && "$disk_available_bytes" =~ ^[0-9]+$ &&
+    "$cpu_count" =~ ^[0-9]+$ && "$load_one" =~ ^[0-9]+([.][0-9]+)?$ ]] ||
+    die 'the 1win host capacity counters are unavailable'
+  printf 'onewin_capacity_mem_available_kib=%s\nonewin_capacity_disk_available_bytes=%s\nonewin_capacity_cpu_count=%s\nonewin_capacity_load_one=%s\n' \
+    "$available_kib" "$disk_available_bytes" "$cpu_count" "$load_one"
+  # Four new containers each cap at 256 MiB. Leave another 512 MiB for the
+  # existing production services and at least 2 GiB for Docker logs/recovery.
+  (( available_kib >= 1572864 && disk_available_bytes >= 2147483648 && cpu_count >= 1 )) ||
+    die 'the production host lacks 1win memory, disk, or CPU headroom'
+  awk -v load="$load_one" -v cpus="$cpu_count" 'BEGIN {exit !(load <= cpus * 1.5)}' ||
+    die 'the production host is too busy to start 1win workers safely'
+}
+
 require_routine_marker() {
   [[ ! -L "$ROUTINE_DEPOSITS_MARKER" && -f "$ROUTINE_DEPOSITS_MARKER" &&
     "$(realpath -- "$ROUTINE_DEPOSITS_MARKER")" == "$ROUTINE_DEPOSITS_MARKER" &&
@@ -283,11 +330,51 @@ restore_routine_marker_for_rollback() {
   rm -f -- "$receipt"
 }
 
+handoff_onewin_marker() {
+  local sha="$1" previous="$2" release="$3" previous_sha receipt
+  previous_sha="${previous##*/}"
+  receipt="$STATE_ROOT/pending-$sha.onewin-marker"
+  [[ "$previous" == "$(require_release "$previous_sha")" &&
+    -f "$release/compose.production.onewin.yaml" &&
+    -f "$release/compose.production.onewin-customer-flow.yaml" ]] ||
+    die 'the active 1win profile cannot hand off to this release'
+  onewin_enabled_for_release "$previous" || die 'the predecessor has no active 1win profile'
+  [[ ! -e "$receipt" && ! -L "$receipt" ]] ||
+    die 'a 1win handoff receipt already exists'
+  printf '%s\n' "$previous_sha" |
+    install -o root -g root -m 0600 /dev/stdin "$receipt"
+  bind_onewin_marker "$sha"
+  onewin_enabled_for_release "$release" || die 'the 1win profile was not inherited'
+}
+
+restore_onewin_marker_for_rollback() {
+  local sha="$1" previous="$2" receipt="$STATE_ROOT/pending-$1.onewin-marker" previous_sha marker_sha
+  [[ -e "$receipt" || -L "$receipt" ]] || return 0
+  previous_sha="${previous##*/}"
+  [[ "$previous" == "$(require_release "$previous_sha")" &&
+    ! -L "$receipt" && -f "$receipt" &&
+    "$(stat --format='%u:%g:%a:%h' "$receipt")" == '0:0:600:1' &&
+    "$(<"$receipt")" == "$previous_sha" ]] ||
+    die 'the 1win rollback receipt is unsafe'
+  [[ ! -L "$ONEWIN_MARKER" && -f "$ONEWIN_MARKER" &&
+    "$(stat --format='%u:%g:%a:%h' "$ONEWIN_MARKER")" == '0:0:600:1' ]] ||
+    die 'the 1win marker is unsafe during rollback'
+  marker_sha="$(<"$ONEWIN_MARKER")"
+  case "$marker_sha" in
+    "$sha") bind_onewin_marker "$previous_sha" ;;
+    "$previous_sha") ;;
+    *) die 'the 1win marker changed outside this release' ;;
+  esac
+  onewin_enabled_for_release "$previous" || die 'the predecessor 1win profile was not restored'
+  rm -f -- "$receipt"
+}
+
 compose_release() {
   local release="$1"
   shift
-  local tag signer_id deployment_mode execution_v2_enabled=false routine_deposits_enabled=false
+  local tag signer_id deployment_mode execution_v2_enabled=false routine_deposits_enabled=false onewin_enabled=false
   local -a compose_files=(--file "$release/compose.production.yaml")
+  local -a compose_profiles=(--profile production)
   if { [[ -e "$COMPANION_EXECUTION_V2_MARKER" || -L "$COMPANION_EXECUTION_V2_MARKER" ]] &&
     [[ -e "$ROUTINE_DEPOSITS_MARKER" || -L "$ROUTINE_DEPOSITS_MARKER" ]]; }; then
     die 'companion execution-v2 and routine-deposit markers cannot coexist'
@@ -300,6 +387,7 @@ compose_release() {
     die 'the production assignment signer identifier is malformed'
   if companion_execution_v2_enabled_for_release "$release"; then execution_v2_enabled=true; fi
   if routine_deposits_enabled_for_release "$release"; then routine_deposits_enabled=true; fi
+  if onewin_enabled_for_release "$release"; then onewin_enabled=true; fi
   [[ "$execution_v2_enabled" != true || "$routine_deposits_enabled" != true ]] ||
     die 'companion execution-v2 and routine deposits cannot be enabled in the same release'
   if [[ "$execution_v2_enabled" == true ]]; then
@@ -314,11 +402,16 @@ compose_release() {
   if [[ "$deployment_mode" == 'inert-maintenance' ]]; then
     compose_files+=(--file "$release/compose.production.inert-maintenance.yaml")
   fi
+  if [[ "$onewin_enabled" == true ]]; then
+    compose_files+=(--file "$release/compose.production.onewin.yaml")
+    compose_files+=(--file "$release/compose.production.onewin-customer-flow.yaml")
+    compose_profiles+=(--profile onewin)
+  fi
   FETANAGENT_IMAGE_TAG="$tag" \
     FETANAGENT_PRODUCTION_SECRET_DIR="$release/secrets" \
     FETANAGENT_TELEBIRR_ASSIGNMENT_SIGNER_KEY_ID="$signer_id" \
     docker compose --project-name "$PROJECT_NAME" \
-      "${compose_files[@]}" --profile production "$@"
+      "${compose_files[@]}" "${compose_profiles[@]}" "$@"
 }
 
 # Supabase session-pooler backends can remain accounted for briefly after Docker has stopped the
@@ -422,6 +515,9 @@ verify_images() {
   fi
   if [[ -n "$release" ]] && grep -Fq '  production-companion-device-bridge:' "$release/compose.production.yaml"; then
     images+=(companion-device-bridge)
+  fi
+  if [[ -n "$release" && -f "$release/compose.production.onewin.yaml" ]]; then
+    images+=(onewin-credit-worker)
   fi
   for image in "${images[@]}"; do
     [[ "$(docker image inspect "fetanagent-$image:$tag" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" == "$sha" ]] ||
@@ -600,6 +696,39 @@ verify_release_files() {
       "$(stat --format='%u:%g:%a:%h' "$release/compose.production.routine-deposits.yaml")" == '0:0:444:1' ]] ||
       die 'the routine-deposit production overlay is absent or unsafe'
   fi
+  if [[ -e "$release/compose.production.onewin.yaml" ||
+        -L "$release/compose.production.onewin.yaml" ]]; then
+    [[ ! -L "$release/compose.production.onewin.yaml" &&
+      -f "$release/compose.production.onewin.yaml" &&
+      "$(stat --format='%u:%g:%a:%h' "$release/compose.production.onewin.yaml")" == '0:0:444:1' ]] ||
+      die 'the staged 1win overlay is unsafe'
+    for service in onewin-cbe-bank-lookup onewin-cbe-bank-settlement \
+      onewin-receiver-sms-settlement onewin-credit; do
+      grep -Fq "  $service:" "$release/compose.production.onewin.yaml" ||
+        die 'the staged 1win overlay is incomplete'
+    done
+    grep -Fq 'profiles: [onewin]' "$release/compose.production.onewin.yaml" ||
+      die 'the staged 1win overlay has no explicit profile'
+    ! grep -Eq '^[[:space:]]+(privileged:|network_mode:|ports:|build:)' \
+      "$release/compose.production.onewin.yaml" ||
+      die 'the staged 1win overlay requests a forbidden container privilege'
+    required+=(
+      onewin-cbe-bank-lookup-database-url
+      onewin-cbe-bank-settlement-database-url
+      onewin-receiver-sms-settlement-database-url
+      onewin-credit-database-url
+      onewin-credit-api-key
+    )
+  fi
+  if [[ -e "$release/compose.production.onewin-customer-flow.yaml" ||
+        -L "$release/compose.production.onewin-customer-flow.yaml" ]]; then
+    [[ -f "$release/compose.production.onewin.yaml" &&
+      ! -L "$release/compose.production.onewin-customer-flow.yaml" &&
+      -f "$release/compose.production.onewin-customer-flow.yaml" &&
+      "$(stat --format='%u:%g:%a:%h' "$release/compose.production.onewin-customer-flow.yaml")" == '0:0:444:1' &&
+      "$(sha256sum "$release/compose.production.onewin-customer-flow.yaml" | cut -d ' ' -f 1)" == '3dfa4e4ef4d56a5b81d5a96bdf2b56e48efce0d9f0c0b222f65152f00c358095' ]] ||
+      die 'the staged 1win customer-flow overlay is absent, modified, or unsafe'
+  fi
   [[ ! -L "$release/secrets" && -d "$release/secrets" ]] || die 'the secret directory is unsafe'
   for name in "${required[@]}"; do
     [[ ! -L "$release/secrets/$name" && -f "$release/secrets/$name" && -s "$release/secrets/$name" ]] ||
@@ -632,6 +761,37 @@ verify_release_files() {
       ! cmp -s "$release/secrets/receiver-sms-owner-display-encryption-master" \
         "$release/secrets/deposit-proof-reference-fingerprint-master" ||
       die 'the Owner SMS display key is malformed or reused'
+  fi
+  if [[ -f "$release/compose.production.onewin.yaml" ]]; then
+    local onewin_role onewin_file onewin_url
+    local -a onewin_compose_files=(
+      --file "$release/compose.production.yaml"
+      --file "$release/compose.production.onewin.yaml"
+    )
+    if [[ -f "$release/compose.production.onewin-customer-flow.yaml" ]]; then
+      onewin_compose_files+=(--file "$release/compose.production.onewin-customer-flow.yaml")
+    fi
+    for onewin_role in onewin_cbe_bank_lookup onewin_cbe_bank_settlement \
+      onewin_receiver_sms_settlement onewin_credit; do
+      onewin_file="$release/secrets/${onewin_role//_/-}-database-url"
+      [[ "$(stat --format='%s' "$onewin_file")" -le 256 ]] ||
+        die 'a staged 1win database credential is oversized'
+      onewin_url="$(<"$onewin_file")"
+      [[ "$onewin_url" =~ ^postgresql://fetanagent_${onewin_role}_runtime\.xzztugbgtulptnbpoelr:[0-9a-f]{64}@aws-0-eu-west-1\.pooler\.supabase\.com:5432/postgres\?sslmode=verify-full$ ]] ||
+        die 'a staged 1win database credential is malformed'
+    done
+    [[ "$(stat --format='%s' "$release/secrets/onewin-credit-api-key")" -le 4097 &&
+      "$(wc -l <"$release/secrets/onewin-credit-api-key")" -eq 1 ]] &&
+      LC_ALL=C grep -Eq '^[!-~]{1,4096}$' \
+        "$release/secrets/onewin-credit-api-key" ||
+      die 'the staged 1win API key is malformed'
+    FETANAGENT_IMAGE_TAG="$(<"$release/.image-tag")" \
+      FETANAGENT_PRODUCTION_SECRET_DIR="$release/secrets" \
+      FETANAGENT_TELEBIRR_ASSIGNMENT_SIGNER_KEY_ID="$(<"$release/telebirr-assignment-signer-key-id")" \
+      docker compose --project-name "$PROJECT_NAME" \
+        "${onewin_compose_files[@]}" \
+        --profile production --profile onewin config --quiet ||
+      die 'the staged 1win Compose profile is invalid'
   fi
   [[ "$(find -P "$release/secrets" -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq "${#required[@]}" ]] ||
     die 'the production secret directory contains an unexpected file'
@@ -791,6 +951,7 @@ rollback_transition() {
   require_no_other_telegram_bot at-most-one
   compose_release "$release" down --remove-orphans --timeout 30 >/dev/null 2>&1 || true
   require_no_other_telegram_bot none
+  restore_onewin_marker_for_rollback "$sha" "$previous"
   restore_routine_marker_for_rollback "$sha" "$previous"
   if [[ -n "$previous" ]]; then
     compose_release "$previous" up --detach --no-build --wait --wait-timeout 120
@@ -804,9 +965,36 @@ rollback_transition() {
   restore_legacy_telebirr_bridge "$sha"
 }
 
+rollback_onewin_start() {
+  local release="$1"
+  trap - ERR
+  set +e
+  compose_release "$release" stop onewin-cbe-bank-lookup onewin-cbe-bank-settlement \
+    onewin-receiver-sms-settlement onewin-credit >/dev/null 2>&1
+  compose_release "$release" rm --force onewin-cbe-bank-lookup onewin-cbe-bank-settlement \
+    onewin-receiver-sms-settlement onewin-credit >/dev/null 2>&1
+  rm -f -- "$ONEWIN_MARKER"
+  compose_release "$release" up --detach --no-build --wait --wait-timeout 120 \
+    api bot >/dev/null 2>&1
+  die '1win startup failed; the base API and Telegram bot restoration was attempted'
+}
+
+restore_onewin_stop() {
+  local release="$1" sha="${1##*/}"
+  trap - ERR
+  set +e
+  if [[ ! -e "$ONEWIN_MARKER" && ! -L "$ONEWIN_MARKER" ]]; then
+    bind_onewin_marker "$sha"
+  fi
+  compose_release "$release" up --detach --no-build --wait --wait-timeout 120 \
+    onewin-cbe-bank-lookup onewin-cbe-bank-settlement \
+    onewin-receiver-sms-settlement onewin-credit api bot >/dev/null 2>&1
+  die '1win stop failed; the 1win worker and customer-flow restoration was attempted'
+}
+
 # Hold the same host lock throughout activation, including its internal ERR rollback.
 case "${1:-}" in
-  preflight|prepare-incoming|cleanup-incoming|install|activate|finalize|rollback|stop|check-rollback)
+  preflight|prepare-incoming|cleanup-incoming|install|activate|finalize|rollback|stop|check-rollback|onewin-start|onewin-stop)
     acquire_operation_lock
     ;;
 esac
@@ -944,6 +1132,20 @@ case "${1:-}" in
         "$(<"$release/.image-tag")" == "$tag" ]] || die 'an unsafe conflicting release already exists'
       [[ "$(release_deployment_mode "$release")" == "$deployment_mode" ]] ||
         die 'the exact commit already exists with a different deployment mode'
+      if [[ -f "$incoming/compose.production.onewin.yaml" ]]; then
+        [[ -f "$release/compose.production.onewin.yaml" ]] ||
+          die 'the exact commit already exists without the staged 1win package'
+      else
+        [[ ! -e "$release/compose.production.onewin.yaml" ]] ||
+          die 'the exact commit already exists with a staged 1win package'
+      fi
+      if [[ -f "$incoming/compose.production.onewin-customer-flow.yaml" ]]; then
+        [[ -f "$release/compose.production.onewin-customer-flow.yaml" ]] ||
+          die 'the exact commit already exists without the staged 1win customer flow'
+      else
+        [[ ! -e "$release/compose.production.onewin-customer-flow.yaml" ]] ||
+          die 'the exact commit already exists with a staged 1win customer flow'
+      fi
       rm -rf -- "$incoming"
       verify_release_files "$release"
       verify_images "$sha" "$tag" "$release"
@@ -1066,6 +1268,31 @@ case "${1:-}" in
     if grep -Fq '  production-companion-device-bridge:' "$incoming/compose.production.yaml"; then
       expected_count=$((expected_count + 5))
     fi
+    if [[ -e "$incoming/compose.production.onewin.yaml" ||
+          -L "$incoming/compose.production.onewin.yaml" ]]; then
+      [[ ! -L "$incoming/compose.production.onewin.yaml" &&
+        -f "$incoming/compose.production.onewin.yaml" &&
+        -s "$incoming/compose.production.onewin.yaml" ]] ||
+        die 'the incoming 1win overlay is unsafe'
+      expected_count=$((expected_count + 6))
+      for name in onewin-cbe-bank-lookup-database-url \
+        onewin-cbe-bank-settlement-database-url \
+        onewin-receiver-sms-settlement-database-url \
+        onewin-credit-database-url onewin-credit-api-key; do
+        [[ ! -L "$incoming/$name" && -f "$incoming/$name" &&
+          -s "$incoming/$name" ]] || die 'the incoming 1win secret is missing'
+      done
+    fi
+    if [[ -e "$incoming/compose.production.onewin-customer-flow.yaml" ||
+          -L "$incoming/compose.production.onewin-customer-flow.yaml" ]]; then
+      [[ -f "$incoming/compose.production.onewin.yaml" &&
+        ! -L "$incoming/compose.production.onewin-customer-flow.yaml" &&
+        -f "$incoming/compose.production.onewin-customer-flow.yaml" &&
+        -s "$incoming/compose.production.onewin-customer-flow.yaml" &&
+        "$(sha256sum "$incoming/compose.production.onewin-customer-flow.yaml" | cut -d ' ' -f 1)" == '3dfa4e4ef4d56a5b81d5a96bdf2b56e48efce0d9f0c0b222f65152f00c358095' ]] ||
+        die 'the incoming 1win customer-flow overlay is unsafe or modified'
+      expected_count=$((expected_count + 1))
+    fi
     [[ "$local_count" -eq "$expected_count" && -z "$(find -P "$incoming" -mindepth 1 -maxdepth 1 ! -type f -print -quit)" ]] ||
       die "the incoming production bundle shape is wrong (files=$local_count expected=$expected_count)"
     [[ -s "$incoming/fetanagent-production-images.tar" && -s "$incoming/compose.production.yaml" &&
@@ -1073,7 +1300,7 @@ case "${1:-}" in
     install -d -m 0700 "$incoming/secrets"
     for file in "$incoming"/*; do
       case "${file##*/}" in
-        fetanagent-production-images.tar|compose.production.yaml|compose.production.companion-execution-v2.yaml|compose.production.routine-deposits.yaml|compose.production.shadow-review.yaml|compose.production.inert-maintenance.yaml|runtime-deployment-mode|telebirr-assignment-signer-key-id|secrets) ;;
+        fetanagent-production-images.tar|compose.production.yaml|compose.production.companion-execution-v2.yaml|compose.production.routine-deposits.yaml|compose.production.shadow-review.yaml|compose.production.inert-maintenance.yaml|compose.production.onewin.yaml|compose.production.onewin-customer-flow.yaml|runtime-deployment-mode|telebirr-assignment-signer-key-id|secrets) ;;
         *) mv -- "$file" "$incoming/secrets/" ;;
       esac
     done
@@ -1105,6 +1332,12 @@ case "${1:-}" in
       "$incoming/runtime-deployment-mode" \
       "$incoming/telebirr-assignment-signer-key-id" \
       "$incoming/.release-sha" "$incoming/.image-tag"
+    if [[ -f "$incoming/compose.production.onewin.yaml" ]]; then
+      chmod 0444 "$incoming/compose.production.onewin.yaml"
+    fi
+    if [[ -f "$incoming/compose.production.onewin-customer-flow.yaml" ]]; then
+      chmod 0444 "$incoming/compose.production.onewin-customer-flow.yaml"
+    fi
     if grep -Fq '  production-companion-device-bridge:' "$incoming/compose.production.yaml"; then
       chown root:root "$incoming/secrets/companion-bridge-runtime-manifest.v2.json"
       chown root:root "$incoming/secrets/companion-bridge-runtime-manifest.v3.json"
@@ -1119,11 +1352,23 @@ case "${1:-}" in
     ;;
 
   activate)
-    [[ $# -eq 2 || ( $# -eq 3 && "$3" == 'carry-routine-marker' ) ]] ||
-      die 'activate requires one exact commit SHA and an optional reviewed routine-marker handoff'
+    [[ $# -ge 2 && $# -le 4 ]] ||
+      die 'activate requires one exact commit SHA and reviewed marker handoffs'
     sha="$2"
     carry_routine_marker=false
-    if [[ $# -eq 3 ]]; then carry_routine_marker=true; fi
+    carry_onewin_marker=false
+    shift 2
+    for marker_option in "$@"; do
+      case "$marker_option" in
+        carry-routine-marker)
+          [[ "$carry_routine_marker" == false ]] || die 'duplicate routine marker handoff'
+          carry_routine_marker=true ;;
+        carry-onewin-marker)
+          [[ "$carry_onewin_marker" == false ]] || die 'duplicate 1win marker handoff'
+          carry_onewin_marker=true ;;
+        *) die 'unreviewed release marker handoff' ;;
+      esac
+    done
     release="$(require_release "$sha")"
     previous_file="$STATE_ROOT/pending-$sha.previous"
     [[ ! -e "$previous_file" && ! -L "$previous_file" ]] ||
@@ -1138,6 +1383,17 @@ case "${1:-}" in
     elif [[ -e "$CURRENT_LINK" ]]; then
       die 'the current production release marker is unsafe'
     fi
+    if [[ -e "$ONEWIN_MARKER" || -L "$ONEWIN_MARKER" ]]; then
+      [[ "$carry_onewin_marker" == true && -n "$previous" ]] ||
+        die 'an active 1win profile requires a reviewed handoff'
+      onewin_enabled_for_release "$previous" ||
+        die 'the active 1win marker does not match the predecessor'
+    else
+      [[ "$carry_onewin_marker" == false ]] || die 'no 1win profile exists to carry'
+    fi
+    # The protected main workflow arms the database credit drain and waits for
+    # idle before requesting this exact marker handoff. Keep that marker and
+    # its predecessor receipt bound to the activation rollback boundary.
     tag="$(<"$release/.image-tag")"
     verify_release_files "$release"
     verify_images "$sha" "$tag" "$release"
@@ -1147,6 +1403,9 @@ case "${1:-}" in
     if [[ "$carry_routine_marker" == true ]]; then
       handoff_routine_marker "$sha" "$previous" "$release"
     fi
+    if [[ "$carry_onewin_marker" == true ]]; then
+      handoff_onewin_marker "$sha" "$previous" "$release"
+    fi
     compose_release "$release" config --quiet
     core_services=(owner-control customer-web api telebirr-assignment-broker telebirr-device-state-broker)
     if grep -Fq '  cbe-bank-lookup:' "$release/compose.production.yaml"; then
@@ -1154,6 +1413,10 @@ case "${1:-}" in
     fi
     if grep -Fq '  beta-admission:' "$release/compose.production.yaml"; then
       core_services+=(beta-admission)
+    fi
+    if [[ "$carry_onewin_marker" == true ]]; then
+      core_services+=(onewin-cbe-bank-lookup onewin-cbe-bank-settlement
+        onewin-receiver-sms-settlement onewin-credit)
     fi
     start_release_services_with_session_handoff_retry "$release" "${core_services[@]}"
     if [[ "$(release_deployment_mode "$release")" == 'inert-maintenance' ]] &&
@@ -1210,6 +1473,10 @@ case "${1:-}" in
     if grep -Fq '  production-companion-device-bridge:' "$release/compose.production.yaml"; then
       services+=(production-companion-device-bridge)
     fi
+    if onewin_enabled_for_release "$release"; then
+      services+=(onewin-cbe-bank-lookup onewin-cbe-bank-settlement
+        onewin-receiver-sms-settlement onewin-credit)
+    fi
     if [[ "$(release_deployment_mode "$release")" == 'inert-maintenance' ]] &&
       grep -Fq "INTERNAL_ROUTINE_PAID_SETTLEMENT_WORKER_ENABLED: 'true'" \
         "$release/compose.production.inert-maintenance.yaml"; then
@@ -1237,9 +1504,124 @@ case "${1:-}" in
     else
       printf '%s\n' 'Legacy release: Telegram polling health is unverified; only process and revision were checked.' >&2
     fi
+    if onewin_enabled_for_release "$release"; then
+      api_id="$(container_for "$PROJECT_NAME" api)"
+      docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$api_id" |
+        grep -Fxq 'INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED=true' ||
+        die 'the 1win API customer flow is not active'
+      docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$id" |
+        grep -Fxq 'INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED=true' ||
+        die 'the 1win Telegram customer flow is not active'
+      docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$id" |
+        grep -Fxq 'INTERNAL_TELEGRAM_ONEWIN_OUTCOME_NOTIFIER_ENABLED=true' ||
+        die 'the 1win outcome notifier is not active'
+    fi
     negative_telebirr_public_smoke
     negative_receiver_sms_public_smoke "$release"
     negative_companion_public_smoke "$release"
+    ;;
+
+  onewin-state)
+    [[ $# -eq 2 ]] || die 'onewin-state requires one exact current commit SHA'
+    sha="$2"
+    release="$(require_release "$sha")"
+    [[ -L "$CURRENT_LINK" && "$(readlink -f -- "$CURRENT_LINK")" == "$release" ]] ||
+      die 'the requested 1win state does not belong to the current release'
+    if onewin_enabled_for_release "$release"; then
+      printf 'active\n'
+    elif [[ -e "$ONEWIN_MARKER" || -L "$ONEWIN_MARKER" ]]; then
+      die 'the 1win marker is bound to another release'
+    else
+      for service in onewin-cbe-bank-lookup onewin-cbe-bank-settlement \
+        onewin-receiver-sms-settlement onewin-credit; do
+        [[ -z "$(container_for "$PROJECT_NAME" "$service")" ]] ||
+          die 'a 1win worker container remains after the profile became inactive'
+      done
+      for service in api bot; do
+        id="$(container_for "$PROJECT_NAME" "$service")"
+        [[ -n "$id" ]] || die "$service is missing while checking the inactive 1win profile"
+        if docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$id" |
+          grep -Eq '^INTERNAL_TELEGRAM_ONEWIN_(CUSTOMER_FLOW|OUTCOME_NOTIFIER)_ENABLED=true$'; then
+          die "$service still has the 1win customer-flow overlay while the profile is inactive"
+        fi
+      done
+      printf 'inactive\n'
+    fi
+    ;;
+
+  onewin-capacity)
+    [[ $# -eq 2 ]] || die 'onewin-capacity requires one exact current commit SHA'
+    sha="$2"
+    release="$(require_release "$sha")"
+    [[ -L "$CURRENT_LINK" && "$(readlink -f -- "$CURRENT_LINK")" == "$release" &&
+      -f "$release/compose.production.onewin.yaml" &&
+      -f "$release/compose.production.onewin-customer-flow.yaml" ]] ||
+      die 'the exact current release lacks the sealed 1win package'
+    onewin_capacity_preflight
+    ;;
+
+  onewin-start)
+    [[ $# -eq 2 ]] || die 'onewin-start requires one exact current commit SHA'
+    sha="$2"
+    release="$(require_release "$sha")"
+    [[ -L "$CURRENT_LINK" && "$(readlink -f -- "$CURRENT_LINK")" == "$release" &&
+      ! -e "$ONEWIN_MARKER" && ! -L "$ONEWIN_MARKER" &&
+      -f "$release/compose.production.onewin.yaml" &&
+      -f "$release/compose.production.onewin-customer-flow.yaml" ]] ||
+      die 'the current release is not eligible for first 1win activation'
+    verify_release_files "$release"
+    verify_images "$sha" "$(<"$release/.image-tag")" "$release"
+    onewin_capacity_preflight
+    for service in onewin-cbe-bank-lookup onewin-cbe-bank-settlement \
+      onewin-receiver-sms-settlement onewin-credit; do
+      [[ -z "$(container_for "$PROJECT_NAME" "$service")" ]] ||
+        die 'a 1win container already exists; inspect before activation'
+    done
+    require_no_other_telegram_bot exactly-one
+    bind_onewin_marker "$sha"
+    trap 'rollback_onewin_start "$release"' ERR
+    compose_release "$release" config --quiet
+    start_release_services_with_session_handoff_retry "$release" \
+      onewin-cbe-bank-lookup onewin-cbe-bank-settlement \
+      onewin-receiver-sms-settlement onewin-credit
+    compose_release "$release" up --detach --no-build --wait --wait-timeout 120 api
+    compose_release "$release" up --detach --no-build --wait --wait-timeout 120 bot
+    require_no_other_telegram_bot exactly-one
+    for service in onewin-cbe-bank-lookup onewin-cbe-bank-settlement \
+      onewin-receiver-sms-settlement onewin-credit api bot; do
+      id="$(container_for "$PROJECT_NAME" "$service")"
+      container_running "$id" || die 'a 1win activation service is not running'
+      [[ "$(docker inspect --format '{{.State.Health.Status}}' "$id")" == 'healthy' ]] ||
+        die 'a 1win activation service is not healthy'
+    done
+    trap - ERR
+    ;;
+
+  onewin-stop)
+    [[ $# -eq 3 && "$3" == 'ROUTE_OFF_AND_WORK_DRAINED' ]] ||
+      die 'onewin-stop requires the exact current commit and a reviewed off-and-drained preflight'
+    sha="$2"
+    release="$(require_release "$sha")"
+    [[ -L "$CURRENT_LINK" && "$(readlink -f -- "$CURRENT_LINK")" == "$release" ]] ||
+      die 'only the current 1win release can be stopped'
+    onewin_enabled_for_release "$release" || die 'the 1win profile is not active'
+    require_no_other_telegram_bot exactly-one
+    trap 'restore_onewin_stop "$release"' ERR
+    compose_release "$release" stop onewin-cbe-bank-lookup onewin-cbe-bank-settlement \
+      onewin-receiver-sms-settlement onewin-credit
+    rm -f -- "$ONEWIN_MARKER"
+    compose_release "$release" up --detach --no-build --wait --wait-timeout 120 api bot
+    require_no_other_telegram_bot exactly-one
+    for service in onewin-cbe-bank-lookup onewin-cbe-bank-settlement \
+      onewin-receiver-sms-settlement onewin-credit; do
+      id="$(container_for "$PROJECT_NAME" "$service")"
+      if [[ -n "$id" ]]; then
+        [[ "$(docker inspect --format '{{.State.Running}}' "$id")" == 'false' ]] ||
+          die 'a 1win worker continued running after stop'
+        docker container rm -- "$id" >/dev/null
+      fi
+    done
+    trap - ERR
     ;;
 
   finalize)
@@ -1249,6 +1631,7 @@ case "${1:-}" in
     [[ -L "$CURRENT_LINK" && "$(readlink -f -- "$CURRENT_LINK")" == "$release" ]] ||
       die 'only the current production release can be finalized'
     routine_receipt="$STATE_ROOT/pending-$sha.routine-marker"
+    onewin_receipt="$STATE_ROOT/pending-$sha.onewin-marker"
     if [[ -e "$routine_receipt" || -L "$routine_receipt" ]]; then
       previous_file="$STATE_ROOT/pending-$sha.previous"
       [[ ! -L "$previous_file" && -f "$previous_file" &&
@@ -1264,6 +1647,20 @@ case "${1:-}" in
       routine_deposits_enabled_for_release "$release" ||
         die 'the signed routine transport was not retained'
     fi
+    if [[ -e "$onewin_receipt" || -L "$onewin_receipt" ]]; then
+      previous_file="$STATE_ROOT/pending-$sha.previous"
+      [[ ! -L "$previous_file" && -f "$previous_file" &&
+        "$(stat --format='%u:%g:%a' "$previous_file")" == '0:0:600' ]] ||
+        die 'the 1win predecessor receipt is unsafe'
+      previous="$(<"$previous_file")"
+      previous_sha="${previous##*/}"
+      [[ "$previous" == "$(require_release "$previous_sha")" &&
+        ! -L "$onewin_receipt" && -f "$onewin_receipt" &&
+        "$(stat --format='%u:%g:%a:%h' "$onewin_receipt")" == '0:0:600:1' &&
+        "$(<"$onewin_receipt")" == "$previous_sha" ]] ||
+        die 'the 1win handoff receipt is unsafe'
+      onewin_enabled_for_release "$release" || die 'the 1win runtime was not retained'
+    fi
     id="$(container_for "$PROJECT_NAME" beta-admission)"
     if [[ -n "$id" ]] && ! grep -Fq '  beta-admission:' "$release/compose.production.yaml"; then
       stop_if_running "$id"
@@ -1278,6 +1675,9 @@ case "${1:-}" in
     # an ERR-triggered workflow rollback can still restore the old marker.
     if [[ -e "$routine_receipt" || -L "$routine_receipt" ]]; then
       rm -f -- "$routine_receipt"
+    fi
+    if [[ -e "$onewin_receipt" || -L "$onewin_receipt" ]]; then
+      rm -f -- "$onewin_receipt"
     fi
     ;;
 
@@ -1310,6 +1710,8 @@ case "${1:-}" in
 
   stop)
     [[ $# -eq 1 ]] || die 'stop accepts no arguments'
+    [[ ! -e "$ONEWIN_MARKER" && ! -L "$ONEWIN_MARKER" ]] ||
+      die 'an active 1win profile requires the guarded 1win profile stop first'
     if [[ -L "$CURRENT_LINK" ]]; then
       release="$(readlink -f -- "$CURRENT_LINK")"
       [[ "$release" == "$RELEASE_ROOT/"* && -d "$release" ]] || die 'the current release link is unsafe'
@@ -1321,6 +1723,6 @@ case "${1:-}" in
     ;;
 
   *)
-    die 'expected verify, preflight, current-state, current-sha, check-release-mode, prepare-incoming, cleanup-incoming, install, activate, status, finalize, rollback, check-rollback, or stop'
+    die 'expected verify, preflight, current-state, current-sha, check-release-mode, prepare-incoming, cleanup-incoming, install, activate, status, finalize, rollback, check-rollback, stop, or a guarded 1win operation'
     ;;
 esac

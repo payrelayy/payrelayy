@@ -1,0 +1,12 @@
+# Deliberate, sealed 1win customer-flow opt-in. The ordinary production release
+# does not load this overlay. Keep it loaded after turning the SQL route Off
+# until already admitted payment sessions, corrections, and notices drain.
+services:
+  api:
+    environment:
+      INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED: 'true'
+
+  bot:
+    environment:
+      INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED: 'true'
+      INTERNAL_TELEGRAM_ONEWIN_OUTCOME_NOTIFIER_ENABLED: 'true'

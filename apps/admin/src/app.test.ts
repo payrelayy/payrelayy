@@ -23,6 +23,7 @@ import {
 } from './owner-kemerbet-session-control.js';
 import { OWNER_DASHBOARD_JAVASCRIPT } from './owner-dashboard.js';
 import { OwnerManualPaymentConflictError } from './owner-manual-payments.js';
+import { OwnerOnewinRouteConflictError } from './owner-onewin-route-control.js';
 import {
   OwnerCompanionDevicePairingNotReadyError,
   type OwnerCompanionDevicePairingReceipt,
@@ -84,6 +85,165 @@ const receiverMasterProfile = JSON.stringify({
     .update(Buffer.from(receiverFingerprintMaster, 'hex'))
     .digest('hex')}`,
   version: 2,
+});
+
+describe('separate read-only 1win Owner reviews', () => {
+  it('requires Owner authentication and a dedicated read projection', async () => {
+    const list = vi.fn(async (_limit: number, _offset: number) => []);
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
+      fetch: verifiedAuthFetch(),
+      runtime: runtime({ onewinPaymentReviews: { list } }),
+    });
+    try {
+      const path = '/v1/owner/onewin-payment-reviews?limit=25&offset=0';
+      expect((await app.inject({ method: 'GET', url: path })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'GET', url: path + '&extra=1',
+        headers: { authorization: `Bearer ${bearer}` } })).statusCode).toBe(400);
+      const response = await app.inject({ method: 'GET', url: path,
+        headers: { authorization: `Bearer ${bearer}` } });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['cache-control']).toContain('no-store');
+      expect(response.json()).toEqual({ cases: [] });
+      expect(list).toHaveBeenCalledWith(25, 0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('guards separate two-stage 1win manual decisions and completion', async () => {
+    const caseId = '33333333-3333-4333-8333-333333333333';
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    const decide = vi.fn(async () => ({ caseId, status: 'awaiting_manual_credit' as const }));
+    const complete = vi.fn(async () => ({ caseId, status: 'resolved' as const }));
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
+      fetch: verifiedAuthFetch(),
+      runtime: runtime({ onewinPaymentReviews: { list: async () => [], decide, complete } }),
+    });
+    const decisionUrl = `/v1/owner/onewin-payment-reviews/${caseId}/decision`;
+    const completeUrl = `/v1/owner/onewin-payment-reviews/${caseId}/complete`;
+    const headers = {
+      authorization: `Bearer ${bearer}`,
+      'content-type': 'application/json',
+      origin: 'http://127.0.0.1:3002',
+      'x-fetanagent-owner-csrf': 'owner-onewin-review-v1',
+      'x-idempotency-key': requestId,
+    };
+    try {
+      expect((await app.inject({ method: 'POST', url: decisionUrl,
+        payload: { decision: 'approve', reason: null, requestId, confirmed: true },
+      })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'POST', url: decisionUrl,
+        headers: { ...headers, 'x-fetanagent-owner-csrf': 'owner-manual-payment-v1' },
+        payload: { decision: 'approve', reason: null, requestId, confirmed: true },
+      })).statusCode).toBe(400);
+      expect(decide).not.toHaveBeenCalled();
+      const approved = await app.inject({ method: 'POST', url: decisionUrl,
+        headers, payload: { decision: 'approve', reason: null, requestId, confirmed: true },
+      });
+      expect(approved.statusCode).toBe(200);
+      expect(approved.json()).toEqual({ decision: { caseId, status: 'awaiting_manual_credit' } });
+      expect(decide).toHaveBeenCalledWith(authUserId, caseId, 'approve', null);
+      expect((await app.inject({ method: 'POST', url: completeUrl,
+        headers, payload: { playerCreditedConfirmed: false, requestId },
+      })).statusCode).toBe(400);
+      expect(complete).not.toHaveBeenCalled();
+      const completed = await app.inject({ method: 'POST', url: completeUrl,
+        headers, payload: { playerCreditedConfirmed: true, requestId },
+      });
+      expect(completed.statusCode).toBe(200);
+      expect(completed.json()).toEqual({ completed: { caseId, status: 'resolved' } });
+      expect(complete).toHaveBeenCalledWith(authUserId, caseId, true);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('requires both attestations for the separate 1win fenced outside-credit record', async () => {
+    const caseId = '33333333-3333-4333-8333-333333333333';
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    const recordFencedOutsideCredit = vi.fn(async () => ({
+      caseId, status: 'resolved' as const,
+    }));
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
+      fetch: verifiedAuthFetch(),
+      runtime: runtime({ onewinPaymentReviews: {
+        list: async () => [], recordFencedOutsideCredit,
+      } }),
+    });
+    const url = `/v1/owner/onewin-payment-reviews/${caseId}/record-fenced-outside-credit`;
+    const headers = {
+      authorization: `Bearer ${bearer}`,
+      'content-type': 'application/json',
+      origin: 'http://127.0.0.1:3002',
+      'x-fetanagent-owner-csrf': 'owner-onewin-review-v1',
+      'x-idempotency-key': requestId,
+    };
+    try {
+      for (const [playerCreditedConfirmed, originalAttemptReviewed] of [
+        [false, true], [true, false],
+      ]) {
+        expect((await app.inject({ method: 'POST', url, headers,
+          payload: { playerCreditedConfirmed, originalAttemptReviewed, requestId },
+        })).statusCode).toBe(400);
+      }
+      expect((await app.inject({ method: 'POST', url,
+        headers: { ...headers, 'x-fetanagent-owner-csrf': 'owner-manual-payment-v1' },
+        payload: { playerCreditedConfirmed: true, originalAttemptReviewed: true, requestId },
+      })).statusCode).toBe(400);
+      expect(recordFencedOutsideCredit).not.toHaveBeenCalled();
+      const recorded = await app.inject({ method: 'POST', url, headers,
+        payload: { playerCreditedConfirmed: true, originalAttemptReviewed: true, requestId },
+      });
+      expect(recorded.statusCode).toBe(200);
+      expect(recorded.json()).toEqual({ recorded: { caseId, status: 'resolved' } });
+      expect(recordFencedOutsideCredit).toHaveBeenCalledWith(authUserId, caseId, true, true);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('guards a separate 1win platform switch with a stale-click timestamp', async () => {
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    const changedAt = '2027-01-01T12:00:00.000Z';
+    const get = vi.fn(async () => ({ enabled: false, changedAt,
+      readinessCode: 'ready' as const }));
+    const set = vi.fn(async () => true);
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
+      fetch: verifiedAuthFetch(),
+      runtime: runtime({ onewinRouteControl: { get, set } }),
+    });
+    const url = '/v1/owner/onewin-route-control';
+    const headers = {
+      authorization: `Bearer ${bearer}`,
+      'content-type': 'application/json',
+      origin: 'http://127.0.0.1:3002',
+      'x-fetanagent-owner-csrf': 'owner-onewin-route-v1',
+      'x-idempotency-key': requestId,
+    };
+    const payload = { confirmation: 'owner_confirmed_onewin_route_control',
+      enabled: true, expectedChangedAt: changedAt, requestId };
+    try {
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'GET', url,
+        headers: { authorization: `Bearer ${bearer}` } })).json())
+        .toEqual({ control: { enabled: false, changedAt, readinessCode: 'ready' } });
+      expect((await app.inject({ method: 'POST', url,
+        headers: { ...headers, 'x-fetanagent-owner-csrf': 'owner-payment-methods-v1' },
+        payload })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'POST', url, headers,
+        payload: { ...payload, expectedChangedAt: '2027-01-01T12:00:00Z' },
+      })).statusCode).toBe(400);
+      expect(set).not.toHaveBeenCalled();
+      const updated = await app.inject({ method: 'POST', url, headers, payload });
+      expect(updated.statusCode).toBe(200);
+      expect(updated.json()).toEqual({ enabled: true });
+      expect(set).toHaveBeenCalledWith(authUserId, requestId, true, changedAt);
+      set.mockRejectedValueOnce(new OwnerOnewinRouteConflictError());
+      expect((await app.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(409);
+    } finally {
+      await app.close();
+    }
+  });
 });
 const cbeLookupMasterProfile = JSON.stringify({
   encryptionMasterFingerprint: `sha256:${createHash('sha256')

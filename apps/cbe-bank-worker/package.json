@@ -6,6 +6,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
+    "start:onewin-lookup": "node dist/onewin-production-main.js lookup",
+    "start:onewin-settlement": "node dist/onewin-production-main.js settlement",
     "test": "vitest run src --passWithNoTests"
   },
   "dependencies": {

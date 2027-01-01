@@ -21,6 +21,8 @@ import { PostgresOwnerTelebirrFastAlerts } from './owner-telebirr-fast-alerts.js
 import { PostgresOwnerTelebirrOldPayments } from './owner-telebirr-old-payments.js';
 import { PostgresOwnerReceiverSmsOldPayments } from './owner-receiver-sms-old-payments.js';
 import { PostgresOwnerManualPayments } from './owner-manual-payments.js';
+import { PostgresOwnerOnewinPaymentReviews } from './owner-onewin-payment-reviews.js';
+import { PostgresOwnerOnewinRouteControl } from './owner-onewin-route-control.js';
 import { PostgresOwnerTelebirrTransactions } from './owner-telebirr-transactions.js';
 import { PostgresOwnerSupportContact } from './owner-support-contact.js';
 import { PostgresOwnerKemerbetSignin } from './owner-kemerbet-signin.js';
@@ -80,6 +82,11 @@ export interface OwnerControlPostgresRuntime {
           >
         >)
     | undefined;
+  readonly onewinPaymentReviews?:
+    (Pick<PostgresOwnerOnewinPaymentReviews, 'list'> &
+      Partial<Pick<PostgresOwnerOnewinPaymentReviews,
+        'decide' | 'complete' | 'recordFencedOutsideCredit'>>) | undefined;
+  readonly onewinRouteControl?: Pick<PostgresOwnerOnewinRouteControl, 'get' | 'set'> | undefined;
   readonly telebirrTransactions?: Pick<PostgresOwnerTelebirrTransactions, 'list'> | undefined;
   readonly supportContact?:
     Pick<PostgresOwnerSupportContact, 'get' | 'set' | 'publicContact'> | undefined;
@@ -619,6 +626,24 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
             'execute'), false)::integer
         + (to_regprocedure('app.reject_owner_paused_stopped_wallet_payment(uuid,uuid,uuid,boolean)') is not null)::integer
         + (to_regprocedure('app.record_owner_paused_wallet_credit(uuid,uuid,bigint,uuid,boolean,boolean)') is not null)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.get_owner_onewin_route_control(uuid)')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.set_owner_onewin_route_control(uuid,uuid,boolean,timestamptz)')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.list_owner_onewin_review_cases(integer,integer)')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.decide_owner_onewin_review_case(uuid,uuid,text,text)')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.complete_owner_onewin_manual_credit(uuid,uuid,boolean)')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.record_owner_onewin_fenced_outside_credit(uuid,uuid,boolean,boolean)')::oid,
+            'execute'), false)::integer
       from pg_proc procedure
       join pg_namespace namespace on namespace.oid = procedure.pronamespace
       where namespace.nspname = 'app'
@@ -749,6 +774,12 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
           ,coalesce(to_regprocedure('app.public_deposit_registry()')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.get_owner_deposit_availability(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.set_owner_deposit_availability(uuid,uuid,boolean)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.get_owner_onewin_route_control(uuid)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.set_owner_onewin_route_control(uuid,uuid,boolean,timestamptz)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.list_owner_onewin_review_cases(integer,integer)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.decide_owner_onewin_review_case(uuid,uuid,text,text)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.complete_owner_onewin_manual_credit(uuid,uuid,boolean)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.record_owner_onewin_fenced_outside_credit(uuid,uuid,boolean,boolean)')::oid, 0::oid)
         )
     ) as all_other_app_functions_denied
 `;
@@ -906,6 +937,12 @@ export async function createOwnerControlPostgresRuntime(
           }
         : undefined,
     ),
+    onewinPaymentReviews: new PostgresOwnerOnewinPaymentReviews({
+      query: async (sql, values) => pool.query(sql, [...values]),
+    }),
+    onewinRouteControl: new PostgresOwnerOnewinRouteControl({
+      query: async (sql, values) => pool.query(sql, [...values]),
+    }),
     telebirrTransactions: new PostgresOwnerTelebirrTransactions({
       query: async (sql, values) => pool.query(sql, [...values]),
     }),

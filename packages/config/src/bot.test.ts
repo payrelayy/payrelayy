@@ -438,6 +438,43 @@ describe('Player-ID Find intake cutover', () => {
     const config = loadBotConfig(enabledBot);
     expect(config.playerValidationIntakeEnabled).toBe(false);
     expect(redactedBotConfigForLog(config).playerValidationIntakeEnabled).toBe(false);
+    expect(config.onewinCustomerFlowEnabled).toBe(false);
+    expect(redactedBotConfigForLog(config).onewinCustomerFlowEnabled).toBe(false);
+    expect(config.onewinOutcomeNotifierEnabled).toBe(false);
+    expect(redactedBotConfigForLog(config).onewinOutcomeNotifierEnabled).toBe(false);
+  });
+
+  it('can deliver existing 1win outcomes while new customer flow is disabled', () => {
+    const config = loadBotConfig({
+      ...enabledBot,
+      INTERNAL_TELEGRAM_ONEWIN_OUTCOME_NOTIFIER_ENABLED: 'true',
+    });
+    expect(config.onewinCustomerFlowEnabled).toBe(false);
+    expect(config.onewinOutcomeNotifierEnabled).toBe(true);
+    expect(redactedBotConfigForLog(config).onewinOutcomeNotifierEnabled).toBe(true);
+    expect(() =>
+      loadBotConfig({
+        ...enabledBot,
+        INTERNAL_TELEGRAM_ACTION_CHANNEL_ENABLED: 'false',
+        INTERNAL_TELEGRAM_ONEWIN_OUTCOME_NOTIFIER_ENABLED: 'true',
+      }),
+    ).toThrow('1win outcome notifier requires the private Telegram action channel.');
+  });
+
+  it('requires the private action channel before enabling the 1win customer flow', () => {
+    expect(
+      loadBotConfig({
+        ...enabledBot,
+        INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED: 'true',
+      }).onewinCustomerFlowEnabled,
+    ).toBe(true);
+    expect(() =>
+      loadBotConfig({
+        ...enabledBot,
+        INTERNAL_TELEGRAM_ACTION_CHANNEL_ENABLED: 'false',
+        INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED: 'true',
+      }),
+    ).toThrow('1win customer flow requires the private Telegram action channel.');
   });
 
   it('requires the exact opt-in and an enabled private action channel', () => {

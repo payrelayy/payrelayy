@@ -9,6 +9,19 @@ import {
   isTelegramCbeSmsDepositStartCallback,
   isTelegramCbeSmsDepositStartCommand,
   isTelegramSavedPlayerChangeCallback,
+  reduceOnewinCaptureProbeAction,
+  reduceOnewinDepositMenuCallbackAction,
+  reduceOnewinMenuCallbackAction,
+  reduceOnewinMenuCommandAction,
+  reduceOnewinMediaEnqueueAction,
+  reduceOnewinLeasedMediaProofAction,
+  reduceOnewinMethodCallback,
+  reduceOnewinPaymentSessionDescriptorAction,
+  reduceOnewinPaymentSessionProbeAction,
+  reduceOnewinPaymentMethodCallbackAction,
+  reduceOnewinTextProofAction,
+  reduceOnewinUserIdBeginCallbackAction,
+  reduceOnewinUserIdTextAction,
   isCbeBirrReceiptText,
   isTelegramPrivateHelpCommand,
   reduceTelegramAutoReceiverSmsMediaSubmission,
@@ -49,6 +62,13 @@ import {
   buildTelegramCbeSmsPaymentPrompt,
   isTelegramCbeSmsPaymentPromptReply,
 } from './telegram-guided-deposit.js';
+import {
+  TELEGRAM_ONEWIN_MENU_CALLBACK_DATA,
+  TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
+  TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA,
+  TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
+} from './telegram-onewin-account.js';
+import { reduceOnewinSessionProofCandidate } from './telegram-onewin-proof-candidate.js';
 
 const privateMetadata = {
   updateId: 123456,
@@ -82,6 +102,278 @@ const priorPaymentPrompt = [
 ].join('\n');
 
 describe('private Telegram action reducers', () => {
+  it('keeps 1win User ID actions behind a server-confirmed capture and private chat', () => {
+    expect(reduceOnewinMenuCommandAction({ ...privateMetadata, command: '/onewin' })).toMatchObject(
+      {
+        kind: 'onewin_platform_select_command',
+      },
+    );
+    expect(
+      reduceOnewinMenuCallbackAction({
+        ...privateMetadata,
+        callbackData: TELEGRAM_ONEWIN_MENU_CALLBACK_DATA,
+      }),
+    ).toMatchObject({ kind: 'onewin_platform_select_command' });
+    expect(
+      reduceOnewinDepositMenuCallbackAction({
+        ...privateMetadata,
+        callbackData: TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
+      }),
+    ).toMatchObject({ kind: 'onewin_platform_select_command' });
+    expect(
+      reduceOnewinDepositMenuCallbackAction({
+        ...privateMetadata,
+        chat: { id: 123456789, type: 'group' },
+        callbackData: TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
+      }),
+    ).toBeUndefined();
+    expect(
+      reduceOnewinMethodCallback({
+        ...privateMetadata,
+        callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA.cbe_bank,
+      }),
+    ).toBe('cbe_bank');
+    expect(
+      reduceOnewinMethodCallback({
+        ...privateMetadata,
+        chat: { id: 123456789, type: 'group' },
+        callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA.cbe_bank,
+      }),
+    ).toBeUndefined();
+    expect(
+      reduceOnewinPaymentMethodCallbackAction({
+        ...privateMetadata,
+        callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA.telebirr,
+      }),
+    ).toMatchObject({ kind: 'onewin_payment_method_command', providerCode: 'telebirr' });
+    expect(
+      reduceOnewinPaymentMethodCallbackAction({
+        ...privateMetadata,
+        chat: { id: 123456789, type: 'group' },
+        callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA.telebirr,
+      }),
+    ).toBeUndefined();
+    expect(
+      reduceOnewinUserIdBeginCallbackAction({
+        ...privateMetadata,
+        callbackData: TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
+      }),
+    ).toMatchObject({ kind: 'onewin_user_id_begin_command' });
+    const input = { ...privateMetadata, text: 'User ID: 123456789' };
+    expect(reduceOnewinCaptureProbeAction(input)).toMatchObject({
+      kind: 'onewin_capture_probe_command',
+    });
+    expect(
+      reduceOnewinCaptureProbeAction({ ...input, chat: { id: 123456789, type: 'group' } }),
+    ).toBeUndefined();
+    expect(reduceOnewinPaymentSessionProbeAction(privateMetadata)).toMatchObject({
+      kind: 'onewin_payment_session_probe_command',
+    });
+    expect(reduceOnewinPaymentSessionDescriptorAction(privateMetadata)).toMatchObject({
+      kind: 'onewin_payment_session_descriptor_command',
+    });
+    expect(
+      reduceOnewinPaymentSessionProbeAction({
+        ...privateMetadata,
+        chat: { id: 123456789, type: 'group' },
+      }),
+    ).toBeUndefined();
+    expect(
+      reduceOnewinPaymentSessionDescriptorAction({
+        ...privateMetadata,
+        chat: { id: 123456789, type: 'group' },
+      }),
+    ).toBeUndefined();
+    expect(reduceOnewinUserIdTextAction(input, false)).toBeUndefined();
+    expect(reduceOnewinUserIdTextAction(input, true)).toMatchObject({
+      kind: 'onewin_user_id_text_command',
+      userId: '123456789',
+    });
+    expect(reduceOnewinUserIdTextAction({ ...input, text: '0' }, true)).toBeUndefined();
+    expect(reduceOnewinUserIdTextAction({ ...input, text: '12345678' }, true)).toMatchObject({
+      kind: 'onewin_user_id_text_command',
+      userId: '12345678',
+    });
+    expect(
+      reduceOnewinUserIdTextAction({ ...input, text: '1234567890123456' }, true),
+    ).toBeUndefined();
+    expect(reduceOnewinUserIdTextAction({ ...input, text: '001234' }, true)).toBeUndefined();
+    expect(
+      reduceOnewinUserIdTextAction({ ...input, chat: { id: 123456789, type: 'group' } }, true),
+    ).toBeUndefined();
+  });
+  it('binds only extracted 1win text proof candidates to signed private actions', () => {
+    const session = { sessionToken: 'A'.repeat(22), providerCode: 'cbe_bank' as const };
+    const descriptor = {
+      version: 1 as const,
+      outcome: 'onewin_payment_session_descriptor' as const,
+      status: 'active' as const,
+      platformCode: 'onewin' as const,
+      ...session,
+      paymentDeadline: '2027-01-02T12:00:00.000Z',
+    };
+    const reference = reduceOnewinSessionProofCandidate({
+      session,
+      sourceKind: 'sms',
+      text: 'FT26001ABCDE',
+    });
+    expect(reduceOnewinTextProofAction(privateMetadata, descriptor, reference)).toMatchObject({
+      kind: 'onewin_payment_reference_command',
+      sessionToken: session.sessionToken,
+      providerCode: 'cbe_bank',
+      proofKind: 'text',
+      transactionReference: 'FT26001ABCDE',
+    });
+    const v2 = reduceOnewinSessionProofCandidate({
+      session,
+      sourceKind: 'sms',
+      text: 'FT26001ABCDE https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+    });
+    expect(reduceOnewinTextProofAction(privateMetadata, descriptor, v2)).toMatchObject({
+      kind: 'onewin_cbe_bank_v2_command',
+      sessionToken: session.sessionToken,
+      proofKind: 'v2_link',
+      claimedReference: 'FT26001ABCDE',
+    });
+    expect(
+      reduceOnewinTextProofAction(
+        { ...privateMetadata, chat: { id: 123456789, type: 'group' } },
+        descriptor,
+        reference,
+      ),
+    ).toBeUndefined();
+    expect(
+      reduceOnewinTextProofAction(
+        privateMetadata,
+        descriptor,
+        reduceOnewinSessionProofCandidate({
+          session,
+          sourceKind: 'ocr_text',
+          text: 'FT26001ABCDE',
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      reduceOnewinTextProofAction(
+        privateMetadata,
+        descriptor,
+        reduceOnewinSessionProofCandidate({ session, sourceKind: 'sms', text: 'invalid' }),
+      ),
+    ).toBeUndefined();
+    expect(
+      reduceOnewinTextProofAction(privateMetadata, { ...descriptor, status: 'proof_pending' }, v2),
+    ).toMatchObject({
+      kind: 'onewin_cbe_bank_v2_command',
+      sessionToken: session.sessionToken,
+      claimedReference: 'FT26001ABCDE',
+    });
+    for (const status of ['proof_pending', 'expired_review', 'correction_pending'] as const) {
+      expect(
+        reduceOnewinTextProofAction(privateMetadata, { ...descriptor, status }, reference),
+      ).toBeUndefined();
+    }
+    for (const status of ['expired_review', 'correction_pending'] as const)
+      expect(
+        reduceOnewinTextProofAction(privateMetadata, { ...descriptor, status }, v2),
+      ).toBeUndefined();
+    expect(
+      reduceOnewinTextProofAction(
+        privateMetadata,
+        { ...descriptor, status: 'proof_pending', providerCode: 'telebirr' },
+        v2,
+      ),
+    ).toBeUndefined();
+    const walletSession = { sessionToken: session.sessionToken, providerCode: 'telebirr' as const };
+    const walletReference = reduceOnewinSessionProofCandidate({
+      session: walletSession,
+      sourceKind: 'sms',
+      text: 'AB12CD3456',
+    });
+    expect(
+      reduceOnewinTextProofAction(
+        privateMetadata,
+        { ...descriptor, status: 'proof_pending', providerCode: 'telebirr' },
+        walletReference,
+      ),
+    ).toMatchObject({
+      kind: 'onewin_payment_reference_command',
+      providerCode: 'telebirr',
+      transactionReference: 'AB12CD3456',
+    });
+    expect(
+      reduceOnewinTextProofAction(
+        privateMetadata,
+        { ...descriptor, sessionToken: 'B'.repeat(22) },
+        reference,
+      ),
+    ).toBeUndefined();
+  });
+  it('binds 1win media before OCR and uses the original lease for its candidate', () => {
+    const session = { sessionToken: 'A'.repeat(22), providerCode: 'telebirr' as const };
+    expect(
+      reduceOnewinMediaEnqueueAction(
+        privateMetadata,
+        session,
+        { kind: 'photo', fileId: 'AgAC_safe=', fileSize: 1024 },
+        'AB12CD3456',
+      ),
+    ).toMatchObject({
+      kind: 'onewin_media_enqueue',
+      sessionToken: session.sessionToken,
+      providerCode: 'telebirr',
+      caption: 'AB12CD3456',
+    });
+    expect(
+      reduceOnewinMediaEnqueueAction(
+        { ...privateMetadata, chat: { id: 123456789, type: 'group' } },
+        session,
+        { kind: 'photo', fileId: 'AgAC_safe=', fileSize: 1024 },
+        null,
+      ),
+    ).toBeUndefined();
+    const lease = {
+      updateId: '123456',
+      leaseToken: '03618c2d-47d4-44ea-b681-9c4a0a4d1fab',
+    };
+    const candidate = reduceOnewinSessionProofCandidate({
+      session,
+      sourceKind: 'ocr_text',
+      text: 'Transaction ID: AB12CD3456',
+    });
+    if (candidate.kind !== 'reference_candidate')
+      throw new Error('Expected a reference candidate.');
+    expect(reduceOnewinLeasedMediaProofAction(lease, session, candidate)).toEqual({
+      version: 1,
+      kind: 'onewin_media_reference_candidate',
+      ...lease,
+      transactionReference: 'AB12CD3456',
+    });
+    expect(
+      reduceOnewinLeasedMediaProofAction(
+        lease,
+        { ...session, sessionToken: 'B'.repeat(22) },
+        candidate,
+      ),
+    ).toBeUndefined();
+    expect(
+      reduceOnewinLeasedMediaProofAction(lease, session, {
+        ...candidate,
+        sourceKind: 'sms',
+      }),
+    ).toBeUndefined();
+    const bankSession = { sessionToken: 'B'.repeat(22), providerCode: 'cbe_bank' as const };
+    const v2 = reduceOnewinSessionProofCandidate({
+      session: bankSession,
+      sourceKind: 'pdf_text',
+      text: 'FT26001ABCDE https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst',
+    });
+    expect(reduceOnewinLeasedMediaProofAction(lease, bankSession, v2)).toMatchObject({
+      kind: 'onewin_media_cbe_bank_v2_candidate',
+      updateId: lease.updateId,
+      leaseToken: lease.leaseToken,
+      claimedReference: 'FT26001ABCDE',
+    });
+  });
   it('accepts exact referral deep links and payout callbacks only from the private chat', () => {
     const code = 'a'.repeat(32);
     expect(

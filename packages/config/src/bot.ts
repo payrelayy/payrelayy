@@ -76,6 +76,8 @@ export interface BotConfig extends RuntimeConfig {
   readonly telegramBetaAdmission: BotTelegramBetaAdmissionConfig;
   readonly telegramActionChannel: BotTelegramActionChannelConfig;
   readonly playerValidationIntakeEnabled: boolean;
+  readonly onewinCustomerFlowEnabled: boolean;
+  readonly onewinOutcomeNotifierEnabled: boolean;
   readonly receiverSmsCandidateEnabled: boolean;
   readonly cbeBankCandidateEnabled?: boolean;
   readonly depositMediaQueueEnabled: boolean;
@@ -372,6 +374,16 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
     false,
     'INTERNAL_TELEGRAM_PLAYER_VALIDATION_INTAKE_ENABLED',
   );
+  const onewinCustomerFlowEnabled = booleanFromEnv(
+    environment.INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED,
+    false,
+    'INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED',
+  );
+  const onewinOutcomeNotifierEnabled = booleanFromEnv(
+    environment.INTERNAL_TELEGRAM_ONEWIN_OUTCOME_NOTIFIER_ENABLED,
+    false,
+    'INTERNAL_TELEGRAM_ONEWIN_OUTCOME_NOTIFIER_ENABLED',
+  );
   const receiverSmsCandidateEnabled = booleanFromEnv(
     environment.BOT_RECEIVER_SMS_CANDIDATE_ENABLED,
     false,
@@ -475,6 +487,12 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
   if (playerValidationIntakeEnabled && (!enabled || !telegramActionChannel.enabled)) {
     throw new Error('Player validation intake requires the private Telegram action channel.');
   }
+  if (onewinCustomerFlowEnabled && (!enabled || !telegramActionChannel.enabled)) {
+    throw new Error('1win customer flow requires the private Telegram action channel.');
+  }
+  if (onewinOutcomeNotifierEnabled && (!enabled || !telegramActionChannel.enabled)) {
+    throw new Error('1win outcome notifier requires the private Telegram action channel.');
+  }
 
   if (!enabled) {
     return {
@@ -491,6 +509,8 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
       telegramBetaAdmission,
       telegramActionChannel,
       playerValidationIntakeEnabled,
+      onewinCustomerFlowEnabled,
+      onewinOutcomeNotifierEnabled,
       receiverSmsCandidateEnabled,
       cbeBankCandidateEnabled,
       depositMediaQueueEnabled,
@@ -541,6 +561,8 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
     telegramBetaAdmission,
     telegramActionChannel,
     playerValidationIntakeEnabled,
+    onewinCustomerFlowEnabled,
+    onewinOutcomeNotifierEnabled,
     receiverSmsCandidateEnabled,
     cbeBankCandidateEnabled,
     depositMediaQueueEnabled,
@@ -572,6 +594,8 @@ export function redactedBotConfigForLog(config: BotConfig): Omit<
     readonly secretsConfigured: boolean;
   };
   readonly playerValidationIntakeEnabled: boolean;
+  readonly onewinCustomerFlowEnabled: boolean;
+  readonly onewinOutcomeNotifierEnabled: boolean;
   readonly receiverSmsCandidateEnabled: boolean;
   readonly depositMediaQueueEnabled: boolean;
   readonly depositMediaWorkerEnabled: boolean;
@@ -602,6 +626,8 @@ export function redactedBotConfigForLog(config: BotConfig): Omit<
       secretsConfigured: config.telegramActionChannel.enabled,
     },
     playerValidationIntakeEnabled: config.playerValidationIntakeEnabled,
+    onewinCustomerFlowEnabled: config.onewinCustomerFlowEnabled,
+    onewinOutcomeNotifierEnabled: config.onewinOutcomeNotifierEnabled,
     receiverSmsCandidateEnabled: config.receiverSmsCandidateEnabled,
     depositMediaQueueEnabled: config.depositMediaQueueEnabled,
     depositMediaWorkerEnabled: config.depositMediaWorkerEnabled,

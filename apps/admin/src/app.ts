@@ -12,6 +12,14 @@ import {
   OwnerManualPaymentConflictError,
   OwnerManualPaymentRejectedError,
 } from './owner-manual-payments.js';
+import {
+  OwnerOnewinReviewConflictError,
+  OwnerOnewinReviewRejectedError,
+} from './owner-onewin-payment-reviews.js';
+import {
+  OwnerOnewinRouteConflictError,
+  OwnerOnewinRouteRejectedError,
+} from './owner-onewin-route-control.js';
 import { OwnerBusinessAnalyticsRejectedError } from './owner-business-analytics.js';
 import { OwnerReferralsConflictError, OwnerReferralsRejectedError } from './owner-referrals.js';
 import Fastify, { LogController } from 'fastify';
@@ -3375,6 +3383,205 @@ export function buildOwnerControlApp(
         if (error instanceof OwnerAuthenticationRejectedError)
           return reply.code(403).send({ error: 'forbidden' });
         request.log.warn('Owner CBE Bank submitted payments are unavailable.');
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      }
+    },
+  );
+
+  app.get<{ Querystring: Record<string, string> }>(
+    '/v1/owner/onewin-route-control',
+    async (request, reply) => {
+      if (Object.keys(request.query).length !== 0)
+        return reply.code(400).send({ error: 'invalid_request' });
+      try {
+        const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.onewinRouteControl?.get)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const control = await dependencies.runtime.onewinRouteControl.get(actor);
+        return reply.header('Cache-Control', 'no-store').code(200).send({ control });
+      } catch (error) {
+        if (error instanceof OwnerAuthenticationRejectedError)
+          return reply.code(403).send({ error: 'forbidden' });
+        if (error instanceof OwnerOnewinRouteRejectedError)
+          return reply.code(400).send({ error: 'invalid_request' });
+        request.log.warn('Owner 1win route status is unavailable.');
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      }
+    },
+  );
+
+  app.post('/v1/owner/onewin-route-control', async (request, reply) => {
+    try {
+      const body = exactObject(request.body, [
+        'confirmation', 'enabled', 'expectedChangedAt', 'requestId',
+      ]);
+      if (!body || body.confirmation !== 'owner_confirmed_onewin_route_control' ||
+        typeof body.enabled !== 'boolean' ||
+        typeof body.requestId !== 'string' || !UUID_V4_PATTERN.test(body.requestId) ||
+        typeof body.expectedChangedAt !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(body.expectedChangedAt) ||
+        !Number.isFinite(Date.parse(body.expectedChangedAt)) ||
+        new Date(body.expectedChangedAt).toISOString() !== body.expectedChangedAt ||
+        Object.keys(request.query as object).length !== 0 ||
+        exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
+        !privatePilotMutationOrigins.has(exactRawHeader(request.raw.rawHeaders, 'origin') ?? '') ||
+        exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
+          'owner-onewin-route-v1' ||
+        exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId)
+        return reply.code(400).send({ error: 'invalid_request' });
+      const actor = await ownerSubject(request.raw.rawHeaders);
+      if (!dependencies.runtime.onewinRouteControl?.set)
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      const enabled = await dependencies.runtime.onewinRouteControl.set(
+        actor, body.requestId, body.enabled, body.expectedChangedAt,
+      );
+      return reply.header('Cache-Control', 'no-store').code(200).send({ enabled });
+    } catch (error) {
+      if (error instanceof OwnerAuthenticationRejectedError)
+        return reply.code(403).send({ error: 'forbidden' });
+      if (error instanceof OwnerOnewinRouteRejectedError)
+        return reply.code(400).send({ error: 'invalid_request' });
+      if (error instanceof OwnerOnewinRouteConflictError)
+        return reply.code(409).send({ error: 'onewin_route_not_ready' });
+      request.log.warn('Owner 1win route change is unavailable.');
+      return reply.code(503).send({ error: 'owner_control_unavailable' });
+    }
+  });
+
+  app.get<{ Querystring: { limit?: string; offset?: string } }>(
+    '/v1/owner/onewin-payment-reviews',
+    async (request, reply) => {
+      try {
+        if (Object.keys(request.query).some((key) => !['limit', 'offset'].includes(key)))
+          return reply.code(400).send({ error: 'invalid_request' });
+        const limit = request.query.limit === undefined ? 25 : Number(request.query.limit);
+        const offset = request.query.offset === undefined ? 0 : Number(request.query.offset);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50 ||
+          !Number.isSafeInteger(offset) || offset < 0 || offset > 10000)
+          return reply.code(400).send({ error: 'invalid_request' });
+        await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.onewinPaymentReviews?.list)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const cases = await dependencies.runtime.onewinPaymentReviews.list(limit, offset);
+        return reply.header('Cache-Control', 'no-store').code(200).send({ cases });
+      } catch (error) {
+        if (error instanceof OwnerAuthenticationRejectedError)
+          return reply.code(403).send({ error: 'forbidden' });
+        if (error instanceof OwnerOnewinReviewRejectedError)
+          return reply.code(400).send({ error: 'invalid_request' });
+        request.log.warn('Owner 1win payment reviews are unavailable.');
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      }
+    },
+  );
+
+  app.post<{ Params: { caseId: string } }>(
+    '/v1/owner/onewin-payment-reviews/:caseId/decision',
+    async (request, reply) => {
+      try {
+        const body = exactObject(request.body, ['decision', 'reason', 'requestId', 'confirmed']);
+        if (!body || !UUID_V4_PATTERN.test(request.params.caseId) ||
+          typeof body.requestId !== 'string' || !UUID_V4_PATTERN.test(body.requestId) ||
+          (body.decision !== 'approve' && body.decision !== 'reject') ||
+          (body.decision === 'approve' && body.reason !== null) ||
+          (body.decision === 'reject' && (typeof body.reason !== 'string' ||
+            body.reason.trim() !== body.reason || body.reason.length < 10 ||
+            body.reason.length > 240 || /[\u0000-\u001f\u007f]/u.test(body.reason))) ||
+          body.confirmed !== true || Object.keys(request.query as object).length !== 0 ||
+          exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
+          !privatePilotMutationOrigins.has(exactRawHeader(request.raw.rawHeaders, 'origin') ?? '') ||
+          exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
+            'owner-onewin-review-v1' ||
+          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId)
+          return reply.code(400).send({ error: 'invalid_request' });
+        const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.onewinPaymentReviews?.decide)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const decision = await dependencies.runtime.onewinPaymentReviews.decide(
+          actor, request.params.caseId, body.decision,
+          body.reason as string | null,
+        );
+        return reply.header('Cache-Control', 'no-store').code(200).send({ decision });
+      } catch (error) {
+        if (error instanceof OwnerAuthenticationRejectedError)
+          return reply.code(403).send({ error: 'forbidden' });
+        if (error instanceof OwnerOnewinReviewRejectedError)
+          return reply.code(400).send({ error: 'invalid_request' });
+        if (error instanceof OwnerOnewinReviewConflictError)
+          return reply.code(409).send({ error: 'payment_not_ready' });
+        request.log.warn('Owner 1win payment decision is unavailable.');
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      }
+    },
+  );
+
+  app.post<{ Params: { caseId: string } }>(
+    '/v1/owner/onewin-payment-reviews/:caseId/complete',
+    async (request, reply) => {
+      try {
+        const body = exactObject(request.body, ['playerCreditedConfirmed', 'requestId']);
+        if (!body || !UUID_V4_PATTERN.test(request.params.caseId) ||
+          typeof body.requestId !== 'string' || !UUID_V4_PATTERN.test(body.requestId) ||
+          body.playerCreditedConfirmed !== true ||
+          Object.keys(request.query as object).length !== 0 ||
+          exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
+          !privatePilotMutationOrigins.has(exactRawHeader(request.raw.rawHeaders, 'origin') ?? '') ||
+          exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
+            'owner-onewin-review-v1' ||
+          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId)
+          return reply.code(400).send({ error: 'invalid_request' });
+        const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.onewinPaymentReviews?.complete)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const completed = await dependencies.runtime.onewinPaymentReviews.complete(
+          actor, request.params.caseId, true,
+        );
+        return reply.header('Cache-Control', 'no-store').code(200).send({ completed });
+      } catch (error) {
+        if (error instanceof OwnerAuthenticationRejectedError)
+          return reply.code(403).send({ error: 'forbidden' });
+        if (error instanceof OwnerOnewinReviewRejectedError)
+          return reply.code(400).send({ error: 'invalid_request' });
+        if (error instanceof OwnerOnewinReviewConflictError)
+          return reply.code(409).send({ error: 'payment_not_ready' });
+        request.log.warn('Owner 1win manual credit completion is unavailable.');
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      }
+    },
+  );
+
+  app.post<{ Params: { caseId: string } }>(
+    '/v1/owner/onewin-payment-reviews/:caseId/record-fenced-outside-credit',
+    async (request, reply) => {
+      try {
+        const body = exactObject(request.body, [
+          'playerCreditedConfirmed', 'originalAttemptReviewed', 'requestId',
+        ]);
+        if (!body || !UUID_V4_PATTERN.test(request.params.caseId) ||
+          typeof body.requestId !== 'string' || !UUID_V4_PATTERN.test(body.requestId) ||
+          body.playerCreditedConfirmed !== true || body.originalAttemptReviewed !== true ||
+          Object.keys(request.query as object).length !== 0 ||
+          exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
+          !privatePilotMutationOrigins.has(exactRawHeader(request.raw.rawHeaders, 'origin') ?? '') ||
+          exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
+            'owner-onewin-review-v1' ||
+          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId)
+          return reply.code(400).send({ error: 'invalid_request' });
+        const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.onewinPaymentReviews?.recordFencedOutsideCredit)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const recorded = await dependencies.runtime.onewinPaymentReviews.recordFencedOutsideCredit(
+          actor, request.params.caseId, true, true,
+        );
+        return reply.header('Cache-Control', 'no-store').code(200).send({ recorded });
+      } catch (error) {
+        if (error instanceof OwnerAuthenticationRejectedError)
+          return reply.code(403).send({ error: 'forbidden' });
+        if (error instanceof OwnerOnewinReviewRejectedError)
+          return reply.code(400).send({ error: 'invalid_request' });
+        if (error instanceof OwnerOnewinReviewConflictError)
+          return reply.code(409).send({ error: 'payment_not_ready' });
+        request.log.warn('Owner 1win reviewed outside-credit record is unavailable.');
         return reply.code(503).send({ error: 'owner_control_unavailable' });
       }
     },

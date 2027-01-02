@@ -322,6 +322,36 @@ describe('Player-ID action catalog preflight', () => {
     }
   });
 
+  it('accepts the staged KemerBet enqueue independently of the existing media queue grants', () => {
+    const sql = PLAYER_ACTION_RECEIVER_SMS_CATALOG_PREFLIGHT_SQL;
+    const signature =
+      'app.enqueue_telegram_kemerbet_deposit_media(bigint,bigint,text,text,integer,text,text)';
+    const exactSurface = sql
+      .split('as no_app_base_object_access,')[1]
+      ?.split('as exact_function_surface_allowed')[0];
+    const hardening = sql
+      .split('as exact_function_surface_allowed,')[1]
+      ?.split('as allowed_functions_hardened')[0];
+    const privateExecution = sql
+      .split('as allowed_functions_hardened,')[1]
+      ?.split('as allowed_functions_execution_private')[0];
+    expect(exactSurface).toBeDefined();
+    expect(hardening).toBeDefined();
+    expect(privateExecution).toBeDefined();
+    expect(exactSurface).toContain(`pg_catalog.to_regprocedure('${signature}')`);
+    expect(exactSurface).toContain(
+      `coalesce(pg_catalog.has_function_privilege(current_user, pg_catalog.to_regprocedure('${signature}')::oid, 'EXECUTE'), false)::integer`,
+    );
+    expect(exactSurface).toContain('in (0, 3)');
+    expect(hardening).toContain(
+      `(pg_catalog.to_regprocedure('${signature}') is not null)::integer`,
+    );
+    expect(hardening).toContain(`pg_catalog.to_regprocedure('${signature}')`);
+    expect(hardening).toContain("then array['search_path=pg_catalog, pg_temp']::text[]");
+    expect(privateExecution).toContain(`pg_catalog.to_regprocedure('${signature}')`);
+    expect(privateExecution).toContain("rolname = 'fetanagent_player_actions_runtime'");
+  });
+
   it('requires the exact private candidate RPC only when the staging route is selected', async () => {
     const queries: string[] = [];
     await expect(

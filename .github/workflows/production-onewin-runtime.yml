@@ -1,0 +1,461 @@
+name: Production 1win runtime profile
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Inspect, start, stop, or retire inactive 1win credentials on the exact current release
+        required: true
+        type: choice
+        default: status
+        options:
+          - status
+          - start
+          - stop
+          - retire
+      confirm_main_commit_sha:
+        description: Exact full reviewed main commit SHA
+        required: true
+        type: string
+      confirm_droplet_id:
+        description: Exact production DigitalOcean droplet ID
+        required: true
+        type: string
+      confirm_operation:
+        description: Type the exact confirmation phrase for the selected guarded operation
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fetanagent-production-runtime
+  cancel-in-progress: false
+
+jobs:
+  operate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    env:
+      PRODUCTION_PROJECT_REF: xzztugbgtulptnbpoelr
+      PRODUCTION_DROPLET_ID: '593344964'
+      PRODUCTION_DATABASE_POOLER_HOST: aws-0-eu-west-1.pooler.supabase.com
+      PRODUCTION_DATABASE_ADMIN_POOLER_PORT: '6543'
+    steps:
+      - name: Check out the exact reviewed main commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Bind the exact production target and operation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_ACTION: ${{ inputs.action }}
+          CONFIRMED_COMMIT: ${{ inputs.confirm_main_commit_sha }}
+          CONFIRMED_DROPLET: ${{ inputs.confirm_droplet_id }}
+          CONFIRMED_OPERATION: ${{ inputs.confirm_operation }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == 'refs/heads/main' && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CONFIRMED_COMMIT" == "$GITHUB_SHA" && "$CONFIRMED_DROPLET" == "$PRODUCTION_DROPLET_ID" ]]
+          case "$REQUESTED_ACTION:$CONFIRMED_OPERATION" in
+            'status:STATUS 1WIN'|'start:START SEALED 1WIN PROFILE WITH ROUTE OFF'|'stop:STOP DRAINED 1WIN PROFILE'|'retire:RETIRE INACTIVE 1WIN WORKER CREDENTIALS') ;;
+            *) echo '::error::The exact 1win operation confirmation is required.'; exit 1 ;;
+          esac
+          node infra/operations/require-production-ci.mjs
+
+      - name: Prepare pinned protected production connections
+        id: connection
+        shell: bash
+        env:
+          PRODUCTION_VM_HOST: ${{ secrets.PRODUCTION_VM_HOST }}
+          PRODUCTION_VM_KNOWN_HOSTS: ${{ secrets.PRODUCTION_VM_KNOWN_HOSTS }}
+          PRODUCTION_VM_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_VM_SSH_PRIVATE_KEY }}
+          SUPABASE_CA_CERTIFICATE_PEM: ${{ secrets.SUPABASE_CA_CERTIFICATE_PEM }}
+        run: |
+          set -euo pipefail
+          protected="$RUNNER_TEMP/onewin-production-connection"
+          install -d -m 0700 "$protected"
+          printf '%s\n' "$PRODUCTION_VM_SSH_PRIVATE_KEY" >"$protected/deploy-key"
+          printf '%s\n' "$PRODUCTION_VM_KNOWN_HOSTS" >"$protected/known-hosts"
+          printf '%s\n' "$SUPABASE_CA_CERTIFICATE_PEM" >"$protected/supabase-ca.crt"
+          chmod 0600 "$protected"/*
+          [[ "$PRODUCTION_VM_HOST" =~ ^[A-Za-z0-9.-]+$ ]]
+          ssh-keygen -y -f "$protected/deploy-key" >/dev/null
+          ssh-keygen -F "$PRODUCTION_VM_HOST" -f "$protected/known-hosts" >/dev/null
+          openssl x509 -in "$protected/supabase-ca.crt" -noout -checkend 0 >/dev/null
+          echo "protected=$protected" >>"$GITHUB_OUTPUT"
+          echo "vm_host=$PRODUCTION_VM_HOST" >>"$GITHUB_OUTPUT"
+          echo "helper_sha=$(sha256sum infra/operations/fetanagent-production-deploy-helper-v2.sh | cut -d ' ' -f 1)" >>"$GITHUB_OUTPUT"
+
+      - name: Verify the current sealed release and 1win profile state
+        id: profile
+        shell: bash
+        env:
+          REQUESTED_ACTION: ${{ inputs.action }}
+          PROTECTED: ${{ steps.connection.outputs.protected }}
+          VM_HOST: ${{ steps.connection.outputs.vm_host }}
+          HELPER_SHA: ${{ steps.connection.outputs.helper_sha }}
+        run: |
+          set -euo pipefail
+          ssh_opts=(-F /dev/null -i "$PROTECTED/deploy-key" -o BatchMode=yes
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$PROTECTED/known-hosts")
+          remote="fetanagent-admin@$VM_HOST"
+          helper='/usr/local/sbin/fetanagent-production-deploy-helper-v2'
+          ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' verify '$HELPER_SHA'"
+          current_sha="$(ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' current-sha")"
+          [[ "$current_sha" == "$GITHUB_SHA" ]] || {
+            echo '::error::The current VM release differs from this reviewed commit.'
+            exit 1
+          }
+          profile_state="$(ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' onewin-state '$GITHUB_SHA'")"
+          [[ "$profile_state" == 'active' || "$profile_state" == 'inactive' ]]
+          case "$REQUESTED_ACTION:$profile_state" in
+            'status:active'|'status:inactive'|'start:inactive'|'stop:active'|'retire:inactive') ;;
+            *) echo '::error::The requested 1win profile transition does not match current state.'; exit 1 ;;
+          esac
+          echo "state=$profile_state" >>"$GITHUB_OUTPUT"
+          if [[ "$REQUESTED_ACTION" == 'start' ]]; then
+            ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' onewin-capacity '$GITHUB_SHA'"
+          fi
+
+      - name: Require route Off and fully notified 1win work for the profile transition
+        if: inputs.action == 'start' || inputs.action == 'stop'
+        shell: bash
+        env:
+          REQUESTED_ACTION: ${{ inputs.action }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.connection.outputs.protected }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_profile_preflight
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+          PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=10000'
+        run: |
+          set -euo pipefail
+          if [[ "$REQUESTED_ACTION" == 'start' ]]; then
+            gate='infra/sql/production-onewin-profile-empty-and-off.sql'
+            gate_result="$(psql -X --quiet --tuples-only --no-align \
+              --set=ON_ERROR_STOP=1 --file="$gate")"
+            if [[ "$gate_result" != 'ready' ]]; then
+              gate='infra/sql/production-onewin-profile-restart-and-off.sql'
+              gate_result="$(psql -X --quiet --tuples-only --no-align \
+                --set=ON_ERROR_STOP=1 --file="$gate")"
+            fi
+          else
+            gate='infra/sql/production-onewin-profile-stop-drained.sql'
+            gate_result="$(psql -X --quiet --tuples-only --no-align \
+              --set=ON_ERROR_STOP=1 --file="$gate")"
+          fi
+          [[ "$gate_result" == 'ready' ]] || {
+            echo '::error::1win route is On, work remains, or a final notice has not reached sent/unavailable. Keep the outcome notifier running until Owner cases and notices resolve.'
+            exit 1
+          }
+
+      - name: Require a working public Support button before 1win notices start
+        if: inputs.action == 'start'
+        shell: bash
+        run: |
+          set -euo pipefail
+          support="$(curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
+            --max-time 10 https://owner.fetanagent.com/v1/public/support-contact)"
+          jq -e '.supportContact.telegramUsername | type == "string" and test("^[A-Za-z0-9_]{5,32}$")' \
+            <<<"$support" >/dev/null || {
+            echo '::error::The public Telegram Support contact is not configured.'
+            exit 1
+          }
+
+      - name: Provision four dedicated 1win worker logins
+        id: provision_credentials
+        if: inputs.action == 'start'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.connection.outputs.protected }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_profile_credential_provision
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+          ONE_WIN_CBE_BANK_LOOKUP_RUNTIME_PASSWORD: ${{ secrets.ONE_WIN_CBE_BANK_LOOKUP_RUNTIME_PASSWORD }}
+          ONE_WIN_CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD: ${{ secrets.ONE_WIN_CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD }}
+          ONE_WIN_RECEIVER_SMS_SETTLEMENT_RUNTIME_PASSWORD: ${{ secrets.ONE_WIN_RECEIVER_SMS_SETTLEMENT_RUNTIME_PASSWORD }}
+          ONE_WIN_CREDIT_RUNTIME_PASSWORD: ${{ secrets.ONE_WIN_CREDIT_RUNTIME_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo 'attempted=true' >>"$GITHUB_OUTPUT"
+          psql -X --quiet --set=lookup_password="$ONE_WIN_CBE_BANK_LOOKUP_RUNTIME_PASSWORD" \
+            --set=bank_settlement_password="$ONE_WIN_CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD" \
+            --set=sms_settlement_password="$ONE_WIN_RECEIVER_SMS_SETTLEMENT_RUNTIME_PASSWORD" \
+            --set=credit_password="$ONE_WIN_CREDIT_RUNTIME_PASSWORD" \
+            --file=infra/sql/production-onewin-worker-credentials-enable.sql >/dev/null
+
+      - name: Drain exact 1win credit lease before profile stop
+        id: stop_drain
+        if: inputs.action == 'stop'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.connection.outputs.protected }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_profile_stop_drain
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          echo 'attempted=true' >>"$GITHUB_OUTPUT"
+          psql -X --set=release_sha="$GITHUB_SHA" \
+            --file=infra/sql/production-onewin-release-drain-arm.sql >/dev/null
+          for attempt in {1..45}; do
+            if psql -X --set=release_sha="$GITHUB_SHA" \
+              --file=infra/sql/production-onewin-release-drain-idle.sql \
+              >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo '::error::A 1win credit is still prepared or uncertain. Reconcile it before stopping the profile.'
+          exit 1
+
+      - name: Clear 1win source and credit readiness before stopping workers
+        id: stop_readiness
+        if: inputs.action == 'stop'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.connection.outputs.protected }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_profile_stop_readiness
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          psql -X --set=release_sha="$GITHUB_SHA" --set=request_purpose=stop \
+            --set=request_scope="$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" \
+            --set=ready=false --file=infra/sql/production-onewin-profile-ready.sql >/dev/null
+          echo 'cleared=true' >>"$GITHUB_OUTPUT"
+
+      - name: Apply the guarded 1win profile operation
+        id: profile_operation
+        shell: bash
+        env:
+          REQUESTED_ACTION: ${{ inputs.action }}
+          PROTECTED: ${{ steps.connection.outputs.protected }}
+          VM_HOST: ${{ steps.connection.outputs.vm_host }}
+          HELPER_SHA: ${{ steps.connection.outputs.helper_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$REQUESTED_ACTION" == 'start' ]]; then
+            echo 'start_attempted=true' >>"$GITHUB_OUTPUT"
+          fi
+          ssh_opts=(-F /dev/null -i "$PROTECTED/deploy-key" -o BatchMode=yes
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$PROTECTED/known-hosts")
+          remote="fetanagent-admin@$VM_HOST"
+          helper='/usr/local/sbin/fetanagent-production-deploy-helper-v2'
+          case "$REQUESTED_ACTION" in
+            status|retire) ;;
+            start) ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' verify '$HELPER_SHA' && sudo -n '$helper' onewin-start '$GITHUB_SHA'" ;;
+            stop) ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' verify '$HELPER_SHA' && sudo -n '$helper' onewin-stop '$GITHUB_SHA' ROUTE_OFF_AND_WORK_DRAINED" ;;
+          esac
+          ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' status '$GITHUB_SHA'"
+          resulting_state="$(ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' onewin-state '$GITHUB_SHA'")"
+          case "$REQUESTED_ACTION:$resulting_state" in
+            'status:active'|'status:inactive'|'start:active'|'stop:inactive'|'retire:inactive') ;;
+            *) echo '::error::The 1win profile did not reach the reviewed state.'; exit 1 ;;
+          esac
+          echo "1win workers: $resulting_state. The payment-admission route was not changed by this workflow." >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Mark 1win source and credit ready after all profiled services are healthy
+        id: start_readiness
+        if: inputs.action == 'start'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.connection.outputs.protected }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_profile_start_readiness
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          psql -X --set=release_sha="$GITHUB_SHA" --set=request_purpose=start \
+            --set=request_scope="$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" \
+            --set=ready=true --file=infra/sql/production-onewin-profile-ready.sql >/dev/null
+          echo '1win source and credit readiness are active. The Owner 1win admission route remains Off.' >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Restore the base profile after an incomplete 1win start
+        if: always() && inputs.action == 'start' && steps.profile_operation.outputs.start_attempted == 'true' && (steps.profile_operation.outcome == 'failure' || steps.start_readiness.outcome == 'failure')
+        shell: bash
+        env:
+          PROTECTED: ${{ steps.connection.outputs.protected }}
+          VM_HOST: ${{ steps.connection.outputs.vm_host }}
+          HELPER_SHA: ${{ steps.connection.outputs.helper_sha }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.connection.outputs.protected }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_profile_start_restore
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          ssh_opts=(-F /dev/null -i "$PROTECTED/deploy-key" -o BatchMode=yes
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$PROTECTED/known-hosts")
+          remote="fetanagent-admin@$VM_HOST"
+          helper='/usr/local/sbin/fetanagent-production-deploy-helper-v2'
+          ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' verify '$HELPER_SHA'"
+          state="$(ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' onewin-state '$GITHUB_SHA'")"
+          if [[ "$state" == 'inactive' ]]; then
+            ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' status '$GITHUB_SHA'"
+            echo '1win startup did not leave an active profile; base services are healthy.' >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$state" == 'active' ]] || {
+            echo '::error::The 1win profile state is uncertain. Do not retire credentials or retry startup until inspected.'
+            exit 1
+          }
+          psql -X --set=release_sha="$GITHUB_SHA" \
+            --file=infra/sql/production-onewin-release-drain-arm.sql >/dev/null
+          trap 'psql -X --set=release_sha="$GITHUB_SHA" --file=infra/sql/production-onewin-release-drain-disarm.sql >/dev/null' EXIT
+          psql -X --set=release_sha="$GITHUB_SHA" \
+            --file=infra/sql/production-onewin-release-drain-idle.sql >/dev/null
+          psql -X --set=release_sha="$GITHUB_SHA" --set=request_purpose=rollback-start \
+            --set=request_scope="$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" \
+            --set=ready=false --file=infra/sql/production-onewin-profile-ready.sql >/dev/null
+          ssh "${ssh_opts[@]}" "$remote" \
+            "sudo -n '$helper' verify '$HELPER_SHA' && sudo -n '$helper' onewin-stop '$GITHUB_SHA' ROUTE_OFF_AND_WORK_DRAINED"
+          [[ "$(ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' onewin-state '$GITHUB_SHA'")" == 'inactive' ]]
+          ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' status '$GITHUB_SHA'"
+
+      - name: Release 1win stop drain after stop or failure
+        if: always() && steps.stop_drain.outputs.attempted == 'true'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.connection.outputs.protected }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_profile_stop_disarm
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          psql -X --set=release_sha="$GITHUB_SHA" \
+            --file=infra/sql/production-onewin-release-drain-disarm.sql >/dev/null
+
+      - name: Restore 1win readiness if a failed stop restored healthy workers
+        if: always() && inputs.action == 'stop' && steps.stop_readiness.outputs.cleared == 'true' && steps.profile_operation.outcome == 'failure'
+        shell: bash
+        env:
+          PROTECTED: ${{ steps.connection.outputs.protected }}
+          VM_HOST: ${{ steps.connection.outputs.vm_host }}
+          HELPER_SHA: ${{ steps.connection.outputs.helper_sha }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.connection.outputs.protected }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_profile_stop_restore
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          ssh_opts=(-F /dev/null -i "$PROTECTED/deploy-key" -o BatchMode=yes
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$PROTECTED/known-hosts")
+          remote="fetanagent-admin@$VM_HOST"
+          helper='/usr/local/sbin/fetanagent-production-deploy-helper-v2'
+          ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' verify '$HELPER_SHA'"
+          state="$(ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' onewin-state '$GITHUB_SHA'")"
+          if [[ "$state" == 'inactive' ]]; then
+            echo '1win workers stopped despite a later profile error; readiness stays Off.' >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$state" == 'active' ]]
+          ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' status '$GITHUB_SHA'"
+          psql -X --set=release_sha="$GITHUB_SHA" --set=request_purpose=restore-after-failed-stop \
+            --set=request_scope="$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" \
+            --set=ready=true --file=infra/sql/production-onewin-profile-ready.sql >/dev/null
+          echo 'Failed stop restored healthy 1win workers and source/credit readiness; Owner route stayed Off.' >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Retire dedicated 1win logins after confirmed inactive profile
+        if: always() && (inputs.action == 'retire' || (inputs.action == 'stop' && steps.profile_operation.outcome == 'success') || (inputs.action == 'start' && steps.provision_credentials.outputs.attempted == 'true' && steps.start_readiness.outcome != 'success'))
+        shell: bash
+        env:
+          PROTECTED: ${{ steps.connection.outputs.protected }}
+          VM_HOST: ${{ steps.connection.outputs.vm_host }}
+          HELPER_SHA: ${{ steps.connection.outputs.helper_sha }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.connection.outputs.protected }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_profile_credential_retirement
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          ssh_opts=(-F /dev/null -i "$PROTECTED/deploy-key" -o BatchMode=yes
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$PROTECTED/known-hosts")
+          remote="fetanagent-admin@$VM_HOST"
+          helper='/usr/local/sbin/fetanagent-production-deploy-helper-v2'
+          ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' verify '$HELPER_SHA'"
+          [[ "$(ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' onewin-state '$GITHUB_SHA'")" == 'inactive' ]] || {
+            echo '::error::The 1win profile is still active or its marker is uncertain; worker credentials remain intact.'
+            exit 1
+          }
+          for attempt in 1 2 3; do
+            if psql -X --quiet --set=ON_ERROR_STOP=1 \
+              --file=infra/sql/production-onewin-worker-credentials-retire.sql >/dev/null; then
+              echo 'Dedicated 1win worker logins are disabled, passwordless, and disconnected.' >>"$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo '::error::The inactive 1win profile still has a credential-retirement issue. Use the guarded retire operation after inspection.'
+          exit 1

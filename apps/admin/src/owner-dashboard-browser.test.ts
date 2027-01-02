@@ -6356,3 +6356,378 @@ describe('Owner dashboard readiness mutation transport boundary', () => {
     );
   });
 });
+
+describe('read-only 1win Owner reviews', () => {
+  it('labels an exact invalid-ID payment as uncredited and hides unsafe manual actions', async () => {
+    const at = '2027-01-01T12:00:00.000Z';
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url.startsWith('/v1/owner/onewin-payment-reviews?')
+          ? response(200, {
+              cases: [
+                {
+                  caseId: '11111111-1111-4111-8111-111111111111',
+                  candidateId: '22222222-2222-4222-8222-222222222222',
+                  paymentSessionId: '33333333-3333-4333-8333-333333333333',
+                  userId: '1234567890',
+                  providerCode: 'cbe_bank',
+                  referenceMasked: '***V39R',
+                  submittedAt: at,
+                  paymentOccurredAt: at,
+                  paymentAmountMinor: '10000',
+                  receiverAccountId: null,
+                  receiverAccountVersion: null,
+                  paymentClaimId: '44444444-4444-4444-8444-444444444444',
+                  depositIntentId: '55555555-5555-4555-8555-555555555555',
+                  creditAttemptId: '66666666-6666-4666-8666-666666666666',
+                  attemptStatus: 'invalid_user_id',
+                  finalActionFencedAt: at,
+                  reasonCode: 'correction_unresolved',
+                  status: 'open',
+                  createdAt: at,
+                  canApprove: true,
+                  canReject: true,
+                  canComplete: false,
+                  canRecordFencedOutsideCredit: false,
+                  reviewNoticeStatus: 'sent',
+                },
+              ],
+            })
+          : undefined,
+    });
+    await browser.signIn();
+    await browser.call('loadOnewinPaymentReviews', true);
+    const card = browser.element('#onewin-payment-reviews-list').children[0] as FakeElement;
+    const rendered = JSON.stringify(card);
+    expect(rendered).toContain('Rejected 1win User ID');
+    expect(rendered).toContain('made no credit for this exact attempt');
+    expect(rendered).toContain('Do not credit the rejected ID');
+    expect(paymentActionLabels(card)).toEqual([]);
+  });
+
+  it('shows a verified paid case without KemerBet actions or manual-credit instructions', async () => {
+    const at = '2027-01-01T12:00:00.000Z';
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url.startsWith('/v1/owner/onewin-payment-reviews?')
+          ? response(200, {
+              cases: [
+                {
+                  caseId: '11111111-1111-4111-8111-111111111111',
+                  candidateId: '22222222-2222-4222-8222-222222222222',
+                  paymentSessionId: '33333333-3333-4333-8333-333333333333',
+                  userId: '1234567890',
+                  providerCode: 'cbe_bank',
+                  referenceMasked: '***V39R',
+                  submittedAt: at,
+                  paymentOccurredAt: at,
+                  paymentAmountMinor: '10000',
+                  receiverAccountId: null,
+                  receiverAccountVersion: null,
+                  paymentClaimId: null,
+                  depositIntentId: null,
+                  creditAttemptId: null,
+                  attemptStatus: null,
+                  finalActionFencedAt: null,
+                  reasonCode: 'payment_too_old',
+                  status: 'open',
+                  createdAt: at,
+                  canApprove: false,
+                  canReject: false,
+                  canComplete: false,
+                  canRecordFencedOutsideCredit: false,
+                  reviewNoticeStatus: null,
+                },
+              ],
+            })
+          : undefined,
+    });
+    await browser.signIn();
+    await browser.call('loadOnewinPaymentReviews', true);
+    const panel = browser.element('#onewin-payment-reviews');
+    const cards = browser.element('#onewin-payment-reviews-list').children;
+    expect(panel.hidden).toBe(false);
+    expect(cards).toHaveLength(1);
+    const card = cards[0] as FakeElement;
+    expect((card.children[0] as FakeElement).textContent).toContain('1win');
+    expect(JSON.stringify(card)).toContain('1234567890');
+    expect(paymentActionLabels(card)).toEqual([]);
+    expect(JSON.stringify(card)).not.toContain('KemerBet');
+  });
+
+  it('shows approval as awaiting manual 1win credit, not as completed', async () => {
+    const at = '2027-01-01T12:00:00.000Z';
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url.startsWith('/v1/owner/onewin-payment-reviews?')
+          ? response(200, {
+              cases: [
+                {
+                  caseId: '11111111-1111-4111-8111-111111111111',
+                  candidateId: '22222222-2222-4222-8222-222222222222',
+                  paymentSessionId: '33333333-3333-4333-8333-333333333333',
+                  userId: '123456789',
+                  providerCode: 'telebirr',
+                  referenceMasked: '***V39R',
+                  submittedAt: at,
+                  paymentOccurredAt: at,
+                  paymentAmountMinor: '10000',
+                  receiverAccountId: null,
+                  receiverAccountVersion: null,
+                  paymentClaimId: null,
+                  depositIntentId: null,
+                  creditAttemptId: null,
+                  attemptStatus: null,
+                  finalActionFencedAt: null,
+                  reasonCode: 'payment_too_old',
+                  status: 'awaiting_manual_credit',
+                  createdAt: at,
+                  canApprove: false,
+                  canReject: false,
+                  canComplete: false,
+                  canRecordFencedOutsideCredit: false,
+                  reviewNoticeStatus: 'unavailable',
+                },
+              ],
+            })
+          : undefined,
+    });
+    await browser.signIn();
+    await browser.call('loadOnewinPaymentReviews', true);
+    const card = browser.element('#onewin-payment-reviews-list').children[0] as FakeElement;
+    const rendered = JSON.stringify(card);
+    expect(rendered).toContain('Awaiting manual 1win credit');
+    expect(rendered).toContain('deposit is not complete');
+    expect(rendered).toContain('review notice could not be delivered');
+    expect(paymentActionLabels(card)).toEqual([]);
+  });
+
+  it('records a fenced credit after history review with one action and two attestations', async () => {
+    const at = '2027-01-01T12:00:00.000Z';
+    const caseId = '11111111-1111-4111-8111-111111111111';
+    let review: Record<string, unknown> | null = {
+      caseId,
+      candidateId: '22222222-2222-4222-8222-222222222222',
+      paymentSessionId: '33333333-3333-4333-8333-333333333333',
+      userId: '1234567890',
+      providerCode: 'telebirr',
+      referenceMasked: '***V39R',
+      submittedAt: at,
+      paymentOccurredAt: at,
+      paymentAmountMinor: '10000',
+      receiverAccountId: null,
+      receiverAccountVersion: null,
+      paymentClaimId: '44444444-4444-4444-8444-444444444444',
+      depositIntentId: '55555555-5555-4555-8555-555555555555',
+      creditAttemptId: '66666666-6666-4666-8666-666666666666',
+      attemptStatus: 'review_required',
+      finalActionFencedAt: at,
+      reasonCode: 'credit_uncertain',
+      status: 'open',
+      createdAt: at,
+      canApprove: false,
+      canReject: false,
+      canComplete: false,
+      canRecordFencedOutsideCredit: true,
+      reviewNoticeStatus: 'sent',
+    };
+    const browser = ownerBrowserHarness(503, {
+      confirm: true,
+      fetchOverride: (url, init) => {
+        if (url.startsWith('/v1/owner/onewin-payment-reviews?'))
+          return response(200, { cases: review ? [review] : [] });
+        if (url === `/v1/owner/onewin-payment-reviews/${caseId}/record-fenced-outside-credit`) {
+          expect(init.method).toBe('POST');
+          expect(JSON.parse(String(init.body))).toMatchObject({
+            playerCreditedConfirmed: true,
+            originalAttemptReviewed: true,
+          });
+          review = null;
+          return response(200, { recorded: { caseId, status: 'resolved' } });
+        }
+        return undefined;
+      },
+    });
+    await browser.signIn();
+    await browser.call('loadOnewinPaymentReviews', true);
+    const card = browser.element('#onewin-payment-reviews-list').children[0] as FakeElement;
+    const rendered = JSON.stringify(card);
+    expect(rendered).toContain('Record credit after review');
+    expect(rendered).toContain('either by the original attempt or one manual credit');
+    expect(rendered).toContain('I checked the earlier 1win attempt and history');
+    expect(rendered).not.toContain('Approve');
+    expect(rendered).not.toContain('Mark manually credited');
+    await browser.call(
+      'recordOnewinFencedOutsideCredit',
+      review,
+      { checked: true },
+      { checked: false },
+    );
+    expect(
+      browser.fetchCalls.some(({ url }) => url.endsWith('/record-fenced-outside-credit')),
+    ).toBe(false);
+    await browser.call(
+      'recordOnewinFencedOutsideCredit',
+      review,
+      { checked: true },
+      { checked: true },
+    );
+    expect(
+      browser.fetchCalls.filter(({ url }) => url.endsWith('/record-fenced-outside-credit')),
+    ).toHaveLength(1);
+    expect(browser.element('#notice').textContent).toContain(
+      'original API outcome remains in the audit record',
+    );
+  });
+
+  it('keeps approval and confirmed manual completion as two separate 1win actions', async () => {
+    const at = '2027-01-01T12:00:00.000Z';
+    const caseId = '11111111-1111-4111-8111-111111111111';
+    let review: Record<string, unknown> | null = {
+      caseId,
+      candidateId: '22222222-2222-4222-8222-222222222222',
+      paymentSessionId: '33333333-3333-4333-8333-333333333333',
+      userId: '123456789',
+      providerCode: 'cbe_birr',
+      referenceMasked: '***V39R',
+      submittedAt: at,
+      paymentOccurredAt: at,
+      paymentAmountMinor: '10000',
+      receiverAccountId: null,
+      receiverAccountVersion: null,
+      paymentClaimId: null,
+      depositIntentId: null,
+      creditAttemptId: null,
+      attemptStatus: null,
+      finalActionFencedAt: null,
+      reasonCode: 'payment_too_old',
+      status: 'open',
+      createdAt: at,
+      canApprove: true,
+      canReject: true,
+      canComplete: false,
+      canRecordFencedOutsideCredit: false,
+      reviewNoticeStatus: 'sent',
+    };
+    const browser = ownerBrowserHarness(503, {
+      confirm: true,
+      fetchOverride: (url, init) => {
+        if (url.startsWith('/v1/owner/onewin-payment-reviews?'))
+          return response(200, { cases: review ? [review] : [] });
+        if (url === `/v1/owner/onewin-payment-reviews/${caseId}/decision`) {
+          expect(init.method).toBe('POST');
+          expect(JSON.parse(String(init.body))).toMatchObject({
+            decision: 'approve',
+            reason: null,
+            confirmed: true,
+          });
+          review = {
+            ...review,
+            status: 'awaiting_manual_credit',
+            canApprove: false,
+            canReject: false,
+            canComplete: true,
+          };
+          return response(200, { decision: { caseId, status: 'awaiting_manual_credit' } });
+        }
+        if (url === `/v1/owner/onewin-payment-reviews/${caseId}/complete`) {
+          expect(JSON.parse(String(init.body))).toMatchObject({
+            playerCreditedConfirmed: true,
+          });
+          review = null;
+          return response(200, { completed: { caseId, status: 'resolved' } });
+        }
+        return undefined;
+      },
+    });
+    await browser.signIn();
+    await browser.call('loadOnewinPaymentReviews', true);
+    const openCard = browser.element('#onewin-payment-reviews-list').children[0] as FakeElement;
+    expect(paymentActionLabels(openCard)).toEqual(['Approve', 'Reject']);
+    await browser.call('decideOnewinReviewCase', review, 'approve');
+    const pendingCard = browser.element('#onewin-payment-reviews-list').children[0] as FakeElement;
+    expect(JSON.stringify(pendingCard)).toContain('Mark manually credited');
+    expect(browser.element('#notice').textContent).toContain(
+      'has not received a deposit-complete notice',
+    );
+    await browser.call('completeOnewinManualCredit', review, { checked: false });
+    expect(
+      browser.fetchCalls.filter(({ url }) => url.endsWith(`/${caseId}/complete`)),
+    ).toHaveLength(0);
+    await browser.call('completeOnewinManualCredit', review, { checked: true });
+    expect(browser.element('#onewin-payment-reviews-list').children).toHaveLength(0);
+    expect(browser.element('#notice').textContent).toContain('deposit-complete notice is queued');
+    expect(
+      browser.fetchCalls.filter(({ url }) => url.endsWith(`/${caseId}/decision`)),
+    ).toHaveLength(1);
+    expect(
+      browser.fetchCalls.filter(({ url }) => url.endsWith(`/${caseId}/complete`)),
+    ).toHaveLength(1);
+  });
+});
+
+describe('separate 1win platform control', () => {
+  it('stays hidden without a grant and never changes shared payment switches', async () => {
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url === '/v1/owner/onewin-route-control'
+          ? response(503, { error: 'owner_control_unavailable' })
+          : undefined,
+    });
+    await browser.signIn();
+    await browser.call('loadOnewinRouteControl');
+    expect(browser.element('#onewin-route-card').hidden).toBe(true);
+    expect(browser.element('#onewin-route-toggle').disabled).toBe(true);
+    expect(
+      browser.fetchCalls.some(
+        ({ url, init }) => url === '/v1/owner/payment-methods' && init.method === 'POST',
+      ),
+    ).toBe(false);
+  });
+
+  it('uses the fresh 1win revision for On and Off without editing payment methods', async () => {
+    let enabled = false;
+    let changedAt = '2027-01-01T12:00:00.000Z';
+    const browser = ownerBrowserHarness(503, {
+      confirm: true,
+      fetchOverride: (url, init) => {
+        if (url !== '/v1/owner/onewin-route-control') return undefined;
+        if (init.method === 'GET')
+          return response(200, {
+            control: {
+              enabled,
+              changedAt,
+              readinessCode: 'ready',
+            },
+          });
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        expect(body).toMatchObject({
+          confirmation: 'owner_confirmed_onewin_route_control',
+          enabled: !enabled,
+          expectedChangedAt: changedAt,
+        });
+        enabled = !enabled;
+        changedAt = enabled ? '2027-01-01T12:01:00.000Z' : '2027-01-01T12:02:00.000Z';
+        return response(200, { enabled });
+      },
+    });
+    await browser.signIn();
+    await browser.call('loadOnewinRouteControl');
+    expect(browser.element('#onewin-route-card').hidden).toBe(false);
+    expect(browser.element('#onewin-route-toggle').textContent).toBe('Turn on 1win');
+    await browser.call('setOnewinRouteControl');
+    expect(browser.element('#onewin-route-toggle').textContent).toBe('Turn off 1win');
+    await browser.call('setOnewinRouteControl');
+    expect(browser.element('#onewin-route-toggle').textContent).toBe('Turn on 1win');
+    expect(
+      browser.fetchCalls.filter(
+        ({ url, init }) => url === '/v1/owner/onewin-route-control' && init.method === 'POST',
+      ),
+    ).toHaveLength(2);
+    expect(
+      browser.fetchCalls.some(
+        ({ url, init }) => url === '/v1/owner/payment-methods' && init.method === 'POST',
+      ),
+    ).toBe(false);
+  });
+});

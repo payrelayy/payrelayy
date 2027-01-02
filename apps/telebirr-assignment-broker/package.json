@@ -16,6 +16,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/telebirr-assignment-broker-main.js",
+    "start:onewin-sms-settlement": "node dist/onewin-receiver-sms-settlement-main.js",
     "test": "vitest run src --passWithNoTests"
   }
 }

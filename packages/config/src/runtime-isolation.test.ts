@@ -129,6 +129,32 @@ describe('runtime configuration isolation', () => {
     expect(redacted).not.toContain('2'.repeat(64));
   });
 
+  it('keeps the API 1win customer flow off until the protected action runtime is explicitly enabled', () => {
+    const config = loadApiConfig({
+      ...playerActionEnvironment,
+      PLAYER_ACTION_DATABASE_URL:
+        'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
+    });
+    expect(config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled).toBe(false);
+    expect(
+      redactedApiConfigForLog(config).telegramPlayerActionRuntime.onewinCustomerFlowEnabled,
+    ).toBe(false);
+    expect(
+      loadApiConfig({
+        ...playerActionEnvironment,
+        PLAYER_ACTION_DATABASE_URL:
+          'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
+        INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED: 'true',
+      }).telegramPlayerActionRuntime.onewinCustomerFlowEnabled,
+    ).toBe(true);
+    expect(() =>
+      loadApiConfig({
+        NODE_ENV: 'test',
+        INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED: 'true',
+      }),
+    ).toThrow('1win customer flow requires the Player-action runtime.');
+  });
+
   it('accepts the exact production Player-ID action runtime target', () => {
     const config = loadApiConfig({
       ...playerActionEnvironment,
@@ -429,6 +455,8 @@ describe('runtime configuration isolation', () => {
       receiverSmsCandidateEnabled: false,
       depositMediaQueueEnabled: false,
       depositMediaWorkerEnabled: false,
+      onewinCustomerFlowEnabled: false,
+      onewinOutcomeNotifierEnabled: false,
       screenshotReferenceReader: {
         enabled: false,
         keyConfigured: false,

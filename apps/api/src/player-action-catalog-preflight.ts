@@ -57,6 +57,37 @@ const OPTIONAL_MEDIA_QUEUE_FUNCTIONS = [
   'app.complete_telegram_deposit_media(bigint,uuid,text)',
 ] as const;
 
+// Stage 1win protocols before granting them. The existing API must accept both
+// an ungranted migration and the later exact private grants without relaxing the
+// remaining Player-action surface.
+const OPTIONAL_ONEWIN_CATALOG_FUNCTIONS = [
+  'app.begin_telegram_onewin_user_id_capture(uuid)',
+  'app.submit_telegram_onewin_user_id(uuid,text,text)',
+  'app.probe_telegram_onewin_capture(bigint,bigint)',
+  'app.probe_telegram_onewin_payment_session(bigint,bigint)',
+  'app.describe_active_telegram_onewin_payment_session(bigint,bigint)',
+  'app.admit_telegram_onewin_payment_method(uuid,text)',
+  'app.bind_telegram_onewin_proof_event(uuid,uuid,text,text)',
+  'app.capture_telegram_onewin_payment_candidate(uuid,uuid,text,text,text,text,smallint,smallint,text,text,text)',
+  'app.enqueue_telegram_onewin_deposit_media(uuid,uuid,text,text,text,integer,text)',
+  'app.get_leased_telegram_onewin_media_binding(bigint,uuid)',
+  'app.claim_telegram_onewin_deposit_media()',
+  'app.capture_leased_telegram_onewin_media_candidate(bigint,uuid,text,text,text,text,smallint,smallint,text,text,text)',
+] as const;
+const OPTIONAL_ONEWIN_TEMP_FUNCTIONS = [
+  'app.get_telegram_onewin_menu(uuid)',
+  'app.probe_telegram_deposit_platform_mode(bigint,bigint)',
+  'app.select_telegram_onewin_platform_mode(uuid)',
+  'app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)',
+  'app.claim_telegram_onewin_outcome()',
+  'app.claim_telegram_onewin_sms_source_unavailable()',
+  'app.complete_telegram_onewin_outcome(uuid,uuid,text,bigint)',
+] as const;
+const OPTIONAL_ONEWIN_FUNCTIONS = [
+  ...OPTIONAL_ONEWIN_CATALOG_FUNCTIONS,
+  ...OPTIONAL_ONEWIN_TEMP_FUNCTIONS,
+] as const;
+
 const ROUTINE_CANDIDATE_FUNCTION =
   'app.capture_telegram_routine_telebirr_untrusted_proof(uuid,text,text,text,text,text,smallint,smallint,text)';
 const RECEIVER_SMS_CANDIDATE_FUNCTION =
@@ -103,6 +134,7 @@ function buildPlayerActionCatalogPreflightSql(
     OWNER_PAYMENT_METHOD_FUNCTION,
     ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
     ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
+    ...OPTIONAL_ONEWIN_FUNCTIONS,
     ...(routineCandidateEnabled ? [ROUTINE_CANDIDATE_FUNCTION] : []),
     ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
     ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
@@ -122,6 +154,7 @@ function buildPlayerActionCatalogPreflightSql(
     OWNER_PAYMENT_METHOD_FUNCTION,
     ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
     ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
+    ...OPTIONAL_ONEWIN_FUNCTIONS,
     ...(cbeBankCandidateEnabled
       ? [
           CBE_BANK_V2_CANDIDATE_FUNCTION,
@@ -310,6 +343,9 @@ function buildPlayerActionCatalogPreflightSql(
             ),
             ${OPTIONAL_MEDIA_QUEUE_FUNCTIONS.map(
               (signature) => `pg_catalog.to_regprocedure('${signature}')`,
+            ).join(',\n            ')},
+            ${OPTIONAL_ONEWIN_CATALOG_FUNCTIONS.map(
+              (signature) => `pg_catalog.to_regprocedure('${signature}')`,
             ).join(',\n            ')}${
               routineCandidateEnabled
                 ? `,
@@ -329,6 +365,7 @@ function buildPlayerActionCatalogPreflightSql(
               'app.claim_telegram_referral_notification()',
               'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
               OWNER_PAYMENT_METHOD_FUNCTION,
+              ...OPTIONAL_ONEWIN_TEMP_FUNCTIONS,
               ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
               ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
               ...(cbeBankCandidateEnabled
@@ -366,6 +403,16 @@ function buildPlayerActionCatalogPreflightSql(
         and privilege.grantee not in (
           routine.proowner,
           (select oid from pg_catalog.pg_roles where rolname = '${GROUP_ROLE}')
+        )
+        and not (
+          routine.oid in (
+            ${OPTIONAL_ONEWIN_FUNCTIONS.map(
+              (signature) => `pg_catalog.to_regprocedure('${signature}')`,
+            ).join(',\n            ')}
+          )
+          and privilege.grantee = (
+            select oid from pg_catalog.pg_roles where rolname = '${RUNTIME_ROLE}'
+          )
         )
     ) and exists (
       select 1

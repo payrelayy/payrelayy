@@ -23,7 +23,8 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function jobFromRow(value: unknown): CbeBankLookupJob {
+/** Shared strict source-row parser for platform-specific CBE Bank queues. */
+export function jobFromRow(value: unknown): CbeBankLookupJob {
   const row = record(value);
   const hasV2Columns =
     row !== undefined &&

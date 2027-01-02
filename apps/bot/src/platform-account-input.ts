@@ -5,6 +5,7 @@ export interface PlatformAccountInputPolicy {
   readonly accountLabel: 'player' | 'user' | 'account';
   readonly minimumDigits: number;
   readonly maximumDigits: number;
+  readonly firstDigitNonzero?: boolean;
 }
 
 export const KEMERBET_ACCOUNT_INPUT_POLICY: PlatformAccountInputPolicy = Object.freeze({
@@ -12,6 +13,15 @@ export const KEMERBET_ACCOUNT_INPUT_POLICY: PlatformAccountInputPolicy = Object.
   accountLabel: 'player',
   minimumDigits: 8,
   maximumDigits: 8,
+});
+
+/** 1win's numeric API field accepts one to fifteen digits without a leading zero. */
+export const ONEWIN_ACCOUNT_INPUT_POLICY: PlatformAccountInputPolicy = Object.freeze({
+  platformCode: 'onewin',
+  accountLabel: 'user',
+  minimumDigits: 1,
+  maximumDigits: 15,
+  firstDigitNonzero: true,
 });
 
 const UNSAFE_ACCOUNT_MESSAGE_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
@@ -36,6 +46,7 @@ export function parseStandalonePlatformAccountId(
     policy.minimumDigits < 1 ||
     policy.maximumDigits < policy.minimumDigits ||
     policy.maximumDigits > TELEGRAM_PRIVATE_ACTION_PLAYER_ID_MAX_CODE_POINTS ||
+    (policy.firstDigitNonzero !== undefined && typeof policy.firstDigitNonzero !== 'boolean') ||
     !['player', 'user', 'account'].includes(policy.accountLabel) ||
     typeof text !== 'string' ||
     text.length > 1024 ||
@@ -43,8 +54,11 @@ export function parseStandalonePlatformAccountId(
   )
     return undefined;
 
-  const digits =
-    policy.minimumDigits === policy.maximumDigits
+  const digits = policy.firstDigitNonzero
+    ? policy.minimumDigits === policy.maximumDigits
+      ? `[1-9][0-9]{${policy.minimumDigits - 1}}`
+      : `[1-9][0-9]{${policy.minimumDigits - 1},${policy.maximumDigits - 1}}`
+    : policy.minimumDigits === policy.maximumDigits
       ? `[0-9]{${policy.minimumDigits}}`
       : `[0-9]{${policy.minimumDigits},${policy.maximumDigits}}`;
   const account = '(?:`(' + digits + ')`|(' + digits + '))';

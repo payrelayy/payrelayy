@@ -1,0 +1,19 @@
+{
+  "name": "@fetanagent/onewin-credit-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fetanagent/agent-platform-1win": "workspace:*",
+    "@fetanagent/config": "workspace:*",
+    "pg": "8.22.0"
+  },
+  "devDependencies": {
+    "@types/pg": "8.21.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "vitest run src"
+  }
+}

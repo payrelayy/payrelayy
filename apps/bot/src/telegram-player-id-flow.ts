@@ -124,6 +124,29 @@ export function presentTelegramPlayerIdFlowResult(
         kind: 'message',
         text: '🔎 Checking your Player ID. We’ll update you here.',
       };
+    case 'onewin_menu':
+    case 'onewin_capture_probe':
+    case 'onewin_payment_session_probe':
+    case 'onewin_payment_session_descriptor':
+    case 'onewin_media_enqueued':
+    case 'onewin_media_binding':
+    case 'onewin_media_none':
+    case 'onewin_media_delivery':
+    case 'onewin_outcome_none':
+    case 'onewin_outcome_delivery':
+    case 'onewin_outcome_completed':
+    case 'deposit_platform_mode':
+    case 'kemerbet_platform_selected':
+    case 'onewin_user_id_prompt':
+    case 'onewin_user_id_confirmation_needed':
+    case 'onewin_user_id_mismatch':
+    case 'onewin_user_id_received':
+    case 'onewin_payment_destination':
+    case 'onewin_payment_candidate_received':
+    case 'onewin_cbe_bank_v2_reference_needed':
+    case 'onewin_payment_proof_invalid':
+    case 'onewin_unavailable':
+      throw new Error('1win results use the dedicated provisional User ID screen.');
     case 'menu':
       return {
         kind: 'menu',

@@ -210,6 +210,22 @@ importers:
         specifier: 8.21.0
         version: 8.21.0
 
+  apps/onewin-credit-worker:
+    dependencies:
+      '@fetanagent/agent-platform-1win':
+        specifier: workspace:*
+        version: link:../../packages/agent-platform-1win
+      '@fetanagent/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      pg:
+        specifier: 8.22.0
+        version: 8.22.0
+    devDependencies:
+      '@types/pg':
+        specifier: 8.21.0
+        version: 8.21.0
+
   apps/telebirr-assignment-broker:
     dependencies:
       '@fetanagent/contracts':
@@ -312,6 +328,8 @@ importers:
       '@fetanagent/deposit-reference-protection':
         specifier: workspace:*
         version: link:../../packages/deposit-reference-protection
+
+  packages/agent-platform-1win: {}
 
   packages/agent-platform-companion-activation-issuer:
     dependencies:

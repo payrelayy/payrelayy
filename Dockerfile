@@ -85,6 +85,12 @@ RUN pnpm --filter @fetanagent/cbe-bank-worker... run build \
   && pnpm --filter @fetanagent/cbe-bank-worker deploy --prod /deploy/workspace/apps/cbe-bank-worker \
   && mv /deploy/workspace/apps/cbe-bank-worker/node_modules /deploy/workspace/node_modules
 
+FROM build-base AS onewin-credit-worker-build
+
+RUN pnpm --filter @fetanagent/onewin-credit-worker... run build \
+  && pnpm --filter @fetanagent/onewin-credit-worker deploy --prod /deploy/workspace/apps/onewin-credit-worker \
+  && mv /deploy/workspace/apps/onewin-credit-worker/node_modules /deploy/workspace/node_modules
+
 FROM --platform=linux/amd64 docker.io/library/node:22-bookworm-slim@sha256:a17d50af28002a160548bd4225b3cfcb12c5efcb171f79e68758f2885fb1b066 AS runtime-base
 
 RUN groupadd --gid 10001 fetanagent \
@@ -333,6 +339,30 @@ ENV HOME=/tmp \
 COPY --from=cbe-bank-worker-build --chown=10001:10001 /deploy/workspace ./
 
 CMD ["node", "apps/cbe-bank-worker/dist/production-main.js"]
+
+# The 1win API key exists only as a protected runtime secret. This image has no
+# credit authority without a dedicated database role, an enabled worker flag,
+# and a separate Owner route switch admitted by the ledger.
+FROM runtime-base AS onewin-credit-worker
+
+ARG VCS_REF=unknown
+
+LABEL org.opencontainers.image.title="fetanagent-onewin-credit-worker" \
+      org.opencontainers.image.revision="${VCS_REF}"
+
+ENV HOME=/tmp \
+    HTTP_PROXY= \
+    http_proxy= \
+    HTTPS_PROXY= \
+    https_proxy= \
+    NO_PROXY= \
+    no_proxy= \
+    ALL_PROXY= \
+    all_proxy=
+
+COPY --from=onewin-credit-worker-build --chown=10001:10001 /deploy/workspace ./
+
+CMD ["node", "apps/onewin-credit-worker/dist/index.js"]
 
 # The executor uses the distribution-provided Chromium at the production-pinned
 # /usr/bin/chromium path. playwright-core does not download or bundle another browser.

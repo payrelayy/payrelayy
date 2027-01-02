@@ -1,0 +1,193 @@
+# Explicit, separate 1win runtime overlay. The ordinary production Compose file never loads this
+# overlay. Even when loaded, these services require --profile onewin, four dedicated database
+# credentials with exact grants, a real protected API key, and the separately controlled SQL route.
+# Compose startup alone cannot enable 1win admission or authorize a credit.
+x-onewin-runtime-defaults: &onewin-runtime-defaults
+  profiles: [onewin]
+  platform: linux/amd64
+  pull_policy: never
+  init: true
+  user: '10001:10001'
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 128
+  mem_limit: 256m
+  cpus: 0.50
+  stop_grace_period: 20s
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
+
+services:
+  onewin-cbe-bank-lookup:
+    <<: *onewin-runtime-defaults
+    image: fetanagent-cbe-bank-worker:${FETANAGENT_IMAGE_TAG:?set the exact commit-derived image tag}
+    command: [node, apps/cbe-bank-worker/dist/onewin-production-main.js, lookup]
+    environment:
+      NODE_ENV: production
+      ONEWIN_CBE_BANK_SOURCE_ENABLED: 'true'
+    secrets:
+      - source: onewin_cbe_bank_lookup_database_url
+        target: onewin_cbe_bank_lookup_database_url
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+      - source: deposit_proof_reference_encryption_master
+        target: deposit_proof_reference_encryption_master
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+      - source: deposit_proof_reference_fingerprint_master
+        target: deposit_proof_reference_fingerprint_master
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+    configs:
+      - source: supabase_ca_certificate
+        target: /run/configs/supabase_ca_certificate
+        uid: '10001'
+        gid: '10001'
+        mode: 0444
+    networks: [onewin_cbe_bank_lookup_egress]
+    healthcheck:
+      test: [CMD, node, apps/cbe-bank-worker/dist/onewin-production-healthcheck.js]
+      interval: 15s
+      timeout: 3s
+      start_period: 75s
+      retries: 4
+
+  onewin-cbe-bank-settlement:
+    <<: *onewin-runtime-defaults
+    image: fetanagent-cbe-bank-worker:${FETANAGENT_IMAGE_TAG:?set the exact commit-derived image tag}
+    command: [node, apps/cbe-bank-worker/dist/onewin-production-main.js, settlement]
+    environment:
+      NODE_ENV: production
+      ONEWIN_CBE_BANK_SOURCE_ENABLED: 'true'
+    secrets:
+      - source: onewin_cbe_bank_settlement_database_url
+        target: onewin_cbe_bank_settlement_database_url
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+    configs:
+      - source: supabase_ca_certificate
+        target: /run/configs/supabase_ca_certificate
+        uid: '10001'
+        gid: '10001'
+        mode: 0444
+    networks: [onewin_cbe_bank_settlement_egress]
+    healthcheck:
+      test: [CMD, node, apps/cbe-bank-worker/dist/onewin-production-healthcheck.js]
+      interval: 15s
+      timeout: 3s
+      start_period: 75s
+      retries: 4
+
+  onewin-receiver-sms-settlement:
+    <<: *onewin-runtime-defaults
+    image: fetanagent-telebirr-assignment-broker:${FETANAGENT_IMAGE_TAG:?set the exact commit-derived image tag}
+    command: [node, apps/telebirr-assignment-broker/dist/onewin-receiver-sms-settlement-main.js]
+    environment:
+      NODE_ENV: production
+      ONEWIN_RECEIVER_SMS_SETTLEMENT_ENABLED: 'true'
+      ONEWIN_RECEIVER_SMS_SETTLEMENT_DATABASE_URL_FILE: /run/secrets/onewin_receiver_sms_settlement_database_url
+    secrets:
+      - source: onewin_receiver_sms_settlement_database_url
+        target: onewin_receiver_sms_settlement_database_url
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+    configs:
+      - source: supabase_ca_certificate
+        target: /run/configs/supabase_ca_certificate
+        uid: '10001'
+        gid: '10001'
+        mode: 0444
+    networks: [onewin_receiver_sms_settlement_egress]
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          apps/telebirr-assignment-broker/dist/onewin-receiver-sms-settlement-healthcheck.js,
+        ]
+      interval: 15s
+      timeout: 3s
+      start_period: 75s
+      retries: 4
+
+  onewin-credit:
+    <<: *onewin-runtime-defaults
+    image: fetanagent-onewin-credit-worker:${FETANAGENT_IMAGE_TAG:?set the exact commit-derived image tag}
+    command: [node, apps/onewin-credit-worker/dist/index.js]
+    environment:
+      NODE_ENV: production
+      ONEWIN_CREDIT_WORKER_ENABLED: 'true'
+      ONEWIN_CREDIT_DATABASE_URL_FILE: /run/secrets/onewin_credit_database_url
+      ONEWIN_CREDIT_API_KEY_FILE: /run/secrets/onewin_credit_api_key
+    secrets:
+      - source: onewin_credit_database_url
+        target: onewin_credit_database_url
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+      - source: onewin_credit_api_key
+        target: onewin_credit_api_key
+        uid: '10001'
+        gid: '10001'
+        mode: 0400
+    configs:
+      - source: supabase_ca_certificate
+        target: /run/configs/supabase_ca_certificate
+        uid: '10001'
+        gid: '10001'
+        mode: 0444
+    networks: [onewin_credit_egress]
+    healthcheck:
+      test: [CMD, node, apps/onewin-credit-worker/dist/healthcheck.js]
+      interval: 15s
+      timeout: 3s
+      start_period: 75s
+      retries: 4
+
+networks:
+  onewin_cbe_bank_lookup_egress:
+    driver: bridge
+    enable_ipv6: true
+    internal: false
+    attachable: false
+  onewin_cbe_bank_settlement_egress:
+    driver: bridge
+    enable_ipv6: true
+    internal: false
+    attachable: false
+  onewin_receiver_sms_settlement_egress:
+    driver: bridge
+    enable_ipv6: true
+    internal: false
+    attachable: false
+  onewin_credit_egress:
+    driver: bridge
+    enable_ipv6: true
+    internal: false
+    attachable: false
+
+secrets:
+  onewin_cbe_bank_lookup_database_url:
+    file: ${FETANAGENT_PRODUCTION_SECRET_DIR:?set the protected production secret directory}/onewin-cbe-bank-lookup-database-url
+  onewin_cbe_bank_settlement_database_url:
+    file: ${FETANAGENT_PRODUCTION_SECRET_DIR:?set the protected production secret directory}/onewin-cbe-bank-settlement-database-url
+  onewin_receiver_sms_settlement_database_url:
+    file: ${FETANAGENT_PRODUCTION_SECRET_DIR:?set the protected production secret directory}/onewin-receiver-sms-settlement-database-url
+  onewin_credit_database_url:
+    file: ${FETANAGENT_PRODUCTION_SECRET_DIR:?set the protected production secret directory}/onewin-credit-database-url
+  onewin_credit_api_key:
+    file: ${FETANAGENT_PRODUCTION_SECRET_DIR:?set the protected production secret directory}/onewin-credit-api-key

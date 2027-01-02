@@ -32,6 +32,7 @@ export type TelegramActionSemanticConsumer =
   | 'capture_telegram_cbe_bank_candidate'
   | 'prepare_telegram_telebirr_destination'
   | 'prepare_telegram_live_telebirr_destination'
+  | 'submit_telegram_onewin_user_id'
   | 'open_live_deposit_intent'
   | 'capture_live_deposit_reference';
 
@@ -52,6 +53,13 @@ type PlayerIdSubmissionSemanticInput = {
    * callback payload.
    */
   readonly playerId: string;
+  readonly semanticHmacSecret: string;
+};
+
+type OnewinUserIdSubmissionSemanticInput = {
+  readonly consumer: 'submit_telegram_onewin_user_id';
+  readonly originInboundEventId: string;
+  readonly userId: string;
   readonly semanticHmacSecret: string;
 };
 
@@ -121,16 +129,31 @@ type CbeBirrBoundProofSemanticInput = Omit<
   readonly instructionId: string;
 };
 
+type OnewinPaymentCandidateSemanticInput = {
+  readonly consumer: 'capture_telegram_onewin_payment_candidate';
+  readonly originInboundEventId: string;
+  readonly paymentSessionId: string;
+  readonly providerCode: DepositProofProviderCode;
+  readonly referenceFingerprint: string;
+  readonly referenceMasked: string;
+  readonly keyVersion: typeof DEPOSIT_PROOF_REFERENCE_KEY_VERSION;
+  readonly profileVersion: typeof DEPOSIT_PROOF_REFERENCE_PROFILE_VERSION;
+  readonly v2TokenFingerprint?: string;
+  readonly semanticHmacSecret: string;
+};
+
 export type TelegramActionSemanticHmacInput =
   | CapabilityBoundSemanticInput
   | PlayerIdSubmissionSemanticInput
+  | OnewinUserIdSubmissionSemanticInput
   | TelebirrDestinationSemanticInput
   | CbeBirrInstructionSemanticInput
   | PlayerIdExpirySemanticInput
   | DepositIntentSemanticInput
   | DepositReferenceSemanticInput
   | DepositProofSemanticInput
-  | CbeBirrBoundProofSemanticInput;
+  | CbeBirrBoundProofSemanticInput
+  | OnewinPaymentCandidateSemanticInput;
 
 export interface TelegramActionCapabilityKeys {
   /** API-only 32-byte hexadecimal key; never send it to the bot or database. */
@@ -302,6 +325,16 @@ export function createTelegramActionSemanticHmac(input: TelegramActionSemanticHm
         normalizedPlayerId: canonicalPlayerIdForSemanticHmac(input.playerId),
       });
       break;
+    case 'submit_telegram_onewin_user_id':
+      if (!/^[1-9][0-9]{0,14}$/u.test(input.userId)) {
+        throw new Error('The 1win User ID must contain 1–15 digits and start with 1–9.');
+      }
+      canonicalPayload = JSON.stringify({
+        ...basePayload,
+        platformCode: 'onewin',
+        userId: input.userId,
+      });
+      break;
     case 'prepare_telegram_telebirr_destination':
       canonicalPayload = JSON.stringify({
         ...basePayload,
@@ -421,6 +454,33 @@ export function createTelegramActionSemanticHmac(input: TelegramActionSemanticHm
                   : input.consumer === 'capture_telegram_cbe_bank_candidate'
                     ? 'cbe_bank_candidate'
                     : 'dry_run',
+      });
+      break;
+    case 'capture_telegram_onewin_payment_candidate':
+      if (
+        (input.providerCode !== 'cbe_birr' &&
+          input.providerCode !== 'telebirr' &&
+          input.providerCode !== 'cbe_bank') ||
+        !/^[0-9a-f]{64}$/u.test(input.referenceFingerprint) ||
+        !/^\*{3}[A-Z0-9]{4}$/u.test(input.referenceMasked) ||
+        input.keyVersion !== DEPOSIT_PROOF_REFERENCE_KEY_VERSION ||
+        input.profileVersion !== DEPOSIT_PROOF_REFERENCE_PROFILE_VERSION ||
+        (input.v2TokenFingerprint !== undefined &&
+          (input.providerCode !== 'cbe_bank' || !/^[0-9a-f]{64}$/u.test(input.v2TokenFingerprint)))
+      )
+        throw new Error('The protected 1win payment candidate semantics are invalid.');
+      canonicalPayload = JSON.stringify({
+        ...basePayload,
+        platformCode: 'onewin',
+        paymentSessionId: canonicalUuid(input.paymentSessionId, 'The 1win payment session ID'),
+        providerCode: input.providerCode,
+        referenceFingerprint: input.referenceFingerprint,
+        referenceMasked: input.referenceMasked,
+        keyVersion: input.keyVersion,
+        profileVersion: input.profileVersion,
+        ...(input.v2TokenFingerprint === undefined
+          ? {}
+          : { v2TokenFingerprint: input.v2TokenFingerprint }),
       });
       break;
     default:

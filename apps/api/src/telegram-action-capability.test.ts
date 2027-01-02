@@ -118,6 +118,42 @@ describe('Telegram Player ID capability protection', () => {
     expect(startSemanticHmac).not.toBe(presentation.issueSemanticInputHmac);
   });
 
+  it('binds a 1win candidate to its exact payment session and method', () => {
+    const input = {
+      consumer: 'capture_telegram_onewin_payment_candidate' as const,
+      originInboundEventId,
+      paymentSessionId: '58eeef22-21eb-4fe6-9f64-8637daed6874',
+      providerCode: 'telebirr' as const,
+      referenceFingerprint: 'c'.repeat(64),
+      referenceMasked: '***1234',
+      keyVersion: DEPOSIT_PROOF_REFERENCE_KEY_VERSION,
+      profileVersion: DEPOSIT_PROOF_REFERENCE_PROFILE_VERSION,
+      semanticHmacSecret: keys.semanticHmacSecret,
+    };
+    const first = createTelegramActionSemanticHmac(input);
+    expect(first).toMatch(/^hmac-sha256-v1:[0-9a-f]{64}$/);
+    expect(first).toBe(createTelegramActionSemanticHmac(input));
+    expect(first).not.toBe(
+      createTelegramActionSemanticHmac({
+        ...input,
+        paymentSessionId: '6ced797e-7155-4537-b527-cfc969b721f0',
+      }),
+    );
+    expect(first).not.toBe(
+      createTelegramActionSemanticHmac({ ...input, providerCode: 'cbe_birr' }),
+    );
+    expect(() =>
+      createTelegramActionSemanticHmac({ ...input, v2TokenFingerprint: 'd'.repeat(64) }),
+    ).toThrow();
+    expect(first).not.toBe(
+      createTelegramActionSemanticHmac({
+        ...input,
+        providerCode: 'cbe_bank',
+        v2TokenFingerprint: 'd'.repeat(64),
+      }),
+    );
+  });
+
   it('binds the recorded origin, operation, platform, and HMAC-only Player ID normalization', () => {
     const first = createTelegramActionSemanticHmac({
       consumer: 'submit_player_registration_input',
@@ -203,6 +239,35 @@ describe('Telegram Player ID capability protection', () => {
     expect(destination).toBe(retry);
     expect(destination).toMatch(/^hmac-sha256-v1:[0-9a-f]{64}$/u);
     expect(destination).not.toBe(registration);
+  });
+
+  it('binds provisional 1win confirmation to the exact User ID and inbound event', () => {
+    const base = {
+      consumer: 'submit_telegram_onewin_user_id' as const,
+      originInboundEventId,
+      userId: '123456789',
+      semanticHmacSecret: keys.semanticHmacSecret,
+    };
+    const first = createTelegramActionSemanticHmac(base);
+    expect(first).toBe(createTelegramActionSemanticHmac(base));
+    expect(first).toMatch(/^hmac-sha256-v1:[0-9a-f]{64}$/u);
+    expect(first).not.toBe(createTelegramActionSemanticHmac({ ...base, userId: '123456788' }));
+    expect(first).not.toBe(
+      createTelegramActionSemanticHmac({
+        ...base,
+        originInboundEventId: '58eeef22-21eb-4fe6-9f64-8637daed6874',
+      }),
+    );
+    expect(() => createTelegramActionSemanticHmac({ ...base, userId: '012345678' })).toThrow();
+    expect(createTelegramActionSemanticHmac({ ...base, userId: '12345678' })).toMatch(
+      /^hmac-sha256-v1:[0-9a-f]{64}$/u,
+    );
+    expect(createTelegramActionSemanticHmac({ ...base, userId: '123456789012345' })).toMatch(
+      /^hmac-sha256-v1:[0-9a-f]{64}$/u,
+    );
+    expect(() =>
+      createTelegramActionSemanticHmac({ ...base, userId: '1234567890123456' }),
+    ).toThrow();
   });
 
   it('binds amount-free proof semantics to the provider, destination, and v2 protected reference', () => {

@@ -1,1 +1,1 @@
-fetanagent-admin ALL=(root) NOPASSWD: sha256:0263922632b157fac3eb862c2445df71f1d8f3fd5461bb8cdcdba8a58ab8f292 /usr/local/sbin/fetanagent-production-deploy-helper-v2 *
+fetanagent-admin ALL=(root) NOPASSWD: sha256:a63d4777f1e8f88e69643795c23cc86f704181831dfbcc545f22b852ad99e485 /usr/local/sbin/fetanagent-production-deploy-helper-v2 *

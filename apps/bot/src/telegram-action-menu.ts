@@ -5,6 +5,7 @@ import {
   TELEGRAM_GUIDED_COMBINED_CALLBACK_DATA,
   TELEGRAM_GUIDED_TELEBIRR_CALLBACK_DATA,
 } from './telegram-guided-deposit.js';
+import { TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA } from './telegram-onewin-account.js';
 import type { PrivateTelegramMenuButton } from './private-menu.js';
 
 export const PLAY_BUTTON_TEXT = '▶️ Play';
@@ -13,6 +14,7 @@ export const WITHDRAW_BUTTON_TEXT = '💸 Withdraw';
 export function isDepositMenuButton(button: PrivateTelegramMenuButton): boolean {
   return (
     button.callbackData === TELEGRAM_GUIDED_COMBINED_CALLBACK_DATA ||
+    button.callbackData === TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA ||
     button.callbackData === TELEGRAM_GUIDED_TELEBIRR_CALLBACK_DATA ||
     button.callbackData === TELEGRAM_GUIDED_CBE_CALLBACK_DATA
   );

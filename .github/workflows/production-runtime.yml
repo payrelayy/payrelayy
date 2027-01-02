@@ -71,6 +71,22 @@ on:
         options:
           - pooler
           - direct
+      confirm_onewin_package:
+        description: Stage the sealed 1win runtime and credentials without starting it or enabling payment admission
+        required: true
+        default: disabled
+        type: choice
+        options:
+          - disabled
+          - prepared
+      confirm_onewin_customer_flow:
+        description: Separately stage the sealed 1win API and bot customer flow and outcome notifier overlay; do not load it
+        required: true
+        default: disabled
+        type: choice
+        options:
+          - disabled
+          - prepared
 
 permissions:
   contents: read
@@ -111,6 +127,8 @@ jobs:
           CONFIRMED_IDLE_PROBE_V2: ${{ inputs.confirm_routine_idle_probe_v2 }}
           CONFIRMED_FINANCIAL_PROFILE: ${{ inputs.confirm_financial_switch_profile }}
           CONFIRMED_DATABASE_ROUTE: ${{ inputs.confirm_database_route }}
+          CONFIRMED_ONEWIN_PACKAGE: ${{ inputs.confirm_onewin_package }}
+          CONFIRMED_ONEWIN_CUSTOMER_FLOW: ${{ inputs.confirm_onewin_customer_flow }}
           REQUESTED_MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
@@ -118,6 +136,25 @@ jobs:
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$CONFIRMED_COMMIT" == "$GITHUB_SHA" ]]
           [[ "$CONFIRMED_PROJECT" == "$PRODUCTION_PROJECT_REF" ]]
           [[ "$CONFIRMED_DROPLET" == "$PRODUCTION_DROPLET_ID" ]]
+          [[ "$CONFIRMED_ONEWIN_PACKAGE" == 'disabled' ||
+            "$CONFIRMED_ONEWIN_PACKAGE" == 'prepared' ]]
+          [[ "$CONFIRMED_ONEWIN_CUSTOMER_FLOW" == 'disabled' ||
+            "$CONFIRMED_ONEWIN_CUSTOMER_FLOW" == 'prepared' ]]
+          if [[ "$CONFIRMED_ONEWIN_CUSTOMER_FLOW" == 'prepared' ]]; then
+            [[ "$CONFIRMED_ONEWIN_PACKAGE" == 'prepared' ]] || {
+              echo '::error::The sealed 1win customer-flow overlay requires the staged 1win runtime.'
+              exit 1
+            }
+          fi
+          if [[ "$CONFIRMED_ONEWIN_PACKAGE" == 'prepared' ]]; then
+            [[ "$REQUESTED_MODE" == 'deploy-inert' &&
+              "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' &&
+              "$CONFIRMED_DATABASE_ROUTE" == 'pooler' &&
+              "$CONFIRMED_OPERATION" == 'STAGE 1WIN WITHOUT ACTIVATION' ]] || {
+              echo '::error::The 1win package requires the live CBE Birr runtime and exact staging confirmation.'
+              exit 1
+            }
+          fi
           [[ "$CONFIRMED_ROUTINE_TRANSPORT" == 'disabled' ||
             "$CONFIRMED_ROUTINE_TRANSPORT" == 'enabled' ]]
           [[ "$CONFIRMED_IDLE_PROBE_V2" == 'disabled' ||
@@ -153,7 +190,9 @@ jobs:
             *) exit 1 ;;
           esac
           if [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ]]; then
-            if [[ "$CONFIRMED_IDLE_PROBE_V2" == 'enabled' ]]; then
+            if [[ "$CONFIRMED_ONEWIN_PACKAGE" == 'prepared' ]]; then
+              : # Exact 1win staging phrase was checked above.
+            elif [[ "$CONFIRMED_IDLE_PROBE_V2" == 'enabled' ]]; then
               [[ "$CONFIRMED_OPERATION" == 'DEPLOY CBE BIRR LIVE WITH SIGNED ROUTINE IDLE V2' ]] || {
                 echo '::error::The broker idle v2 opt-in confirmation is not exact.'
                 exit 1
@@ -313,6 +352,7 @@ jobs:
           bash -n infra/operations/fetanagent-production-v2-inline-numbers-rotation-v10.sh
           bash -n infra/operations/fetanagent-production-v2-short-player-id-menu-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-player-credit-speed-helper-rotation-v1.sh
+          bash -n infra/operations/fetanagent-production-v2-onewin-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-deposit-range-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-cbe-reference-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-owner-full-stage1-helper-rotation-v1.sh
@@ -371,6 +411,13 @@ jobs:
             [[ "$(docker image inspect "fetanagent-$image:$tag" \
               --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" == "$GITHUB_SHA" ]]
           done
+          if [[ '${{ inputs.confirm_onewin_package }}' == 'prepared' ]]; then
+            docker build --pull=false --target onewin-credit-worker \
+              --build-arg "VCS_REF=$GITHUB_SHA" \
+              -t "fetanagent-onewin-credit-worker:$tag" .
+            [[ "$(docker image inspect "fetanagent-onewin-credit-worker:$tag" \
+              --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" == "$GITHUB_SHA" ]]
+          fi
 
       - name: Save sealed image bundle
         if: inputs.mode == 'deploy' || inputs.mode == 'deploy-shadow' || inputs.mode == 'deploy-shadow-intake' || inputs.mode == 'deploy-inert'
@@ -378,17 +425,22 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_SHA:0:12}"
-          docker save --output "$RUNNER_TEMP/fetanagent-production-images.tar" \
-            "fetanagent-owner-control:$tag" \
-            "fetanagent-customer-web:$tag" \
-            "fetanagent-api:$tag" \
-            "fetanagent-bot:$tag" \
-            "fetanagent-cbe-bank-worker:$tag" \
-            "fetanagent-telebirr-assignment-broker:$tag" \
-            "fetanagent-telebirr-device-state-broker:$tag" \
-            "fetanagent-telebirr-device-bridge:$tag" \
-            "fetanagent-companion-device-bridge:$tag" \
+          images=(
+            "fetanagent-owner-control:$tag"
+            "fetanagent-customer-web:$tag"
+            "fetanagent-api:$tag"
+            "fetanagent-bot:$tag"
+            "fetanagent-cbe-bank-worker:$tag"
+            "fetanagent-telebirr-assignment-broker:$tag"
+            "fetanagent-telebirr-device-state-broker:$tag"
+            "fetanagent-telebirr-device-bridge:$tag"
+            "fetanagent-companion-device-bridge:$tag"
             "fetanagent-gateway:$tag"
+          )
+          if [[ '${{ inputs.confirm_onewin_package }}' == 'prepared' ]]; then
+            images+=("fetanagent-onewin-credit-worker:$tag")
+          fi
+          docker save --output "$RUNNER_TEMP/fetanagent-production-images.tar" "${images[@]}"
 
       - name: Upload sealed image bundle
         if: inputs.mode == 'deploy' || inputs.mode == 'deploy-shadow' || inputs.mode == 'deploy-shadow-intake' || inputs.mode == 'deploy-inert'
@@ -484,6 +536,8 @@ jobs:
         env:
           REQUESTED_MODE: ${{ inputs.mode }}
           REQUESTED_DATABASE_ROUTE: ${{ inputs.confirm_database_route }}
+          CONFIRMED_ONEWIN_PACKAGE: ${{ inputs.confirm_onewin_package }}
+          CONFIRMED_ONEWIN_CUSTOMER_FLOW: ${{ inputs.confirm_onewin_customer_flow }}
           CONFIRMED_FINANCIAL_PROFILE: ${{ inputs.confirm_financial_switch_profile }}
           REQUESTED_IDLE_PROBE_V2: ${{ inputs.confirm_routine_idle_probe_v2 }}
           API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET: ${{ secrets.API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET }}
@@ -494,6 +548,11 @@ jobs:
           CBE_DEPOSIT_REFERENCE_FINGERPRINT_SECRET: ${{ secrets.CBE_DEPOSIT_REFERENCE_FINGERPRINT_SECRET }}
           CBE_BANK_LOOKUP_RUNTIME_PASSWORD: ${{ secrets.CBE_BANK_LOOKUP_RUNTIME_PASSWORD }}
           CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD: ${{ secrets.CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD }}
+          ONE_WIN_CBE_BANK_LOOKUP_RUNTIME_PASSWORD: ${{ secrets.ONE_WIN_CBE_BANK_LOOKUP_RUNTIME_PASSWORD }}
+          ONE_WIN_CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD: ${{ secrets.ONE_WIN_CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD }}
+          ONE_WIN_RECEIVER_SMS_SETTLEMENT_RUNTIME_PASSWORD: ${{ secrets.ONE_WIN_RECEIVER_SMS_SETTLEMENT_RUNTIME_PASSWORD }}
+          ONE_WIN_CREDIT_RUNTIME_PASSWORD: ${{ secrets.ONE_WIN_CREDIT_RUNTIME_PASSWORD }}
+          ONE_WIN_AGENT_API_KEY: ${{ secrets.ONE_WIN_AGENT_API_KEY }}
           CBE_DEPOSIT_REFERENCE_KEY_PROFILE_V1_JSON: ${{ vars.CBE_DEPOSIT_REFERENCE_KEY_PROFILE_V1_JSON }}
           COMPANION_DEVICE_BRIDGE_RUNTIME_PASSWORD: ${{ secrets.COMPANION_DEVICE_BRIDGE_RUNTIME_PASSWORD }}
           COMPANION_SIGNER_VERSION: ${{ vars.PRODUCTION_COMPANION_SIGNER_VERSION || 'v1' }}
@@ -649,6 +708,18 @@ jobs:
           cmp --silent -- "$inert_overlay_source" \
             "$RUNNER_TEMP/release/compose.production.inert-maintenance.yaml"
           chmod 0600 "$RUNNER_TEMP/release/runtime-deployment-mode"
+          if [[ "$CONFIRMED_ONEWIN_PACKAGE" == 'prepared' ]]; then
+            install -m 0600 -- infra/compose.production.onewin.yaml \
+              "$RUNNER_TEMP/release/compose.production.onewin.yaml"
+            cmp --silent -- infra/compose.production.onewin.yaml \
+              "$RUNNER_TEMP/release/compose.production.onewin.yaml"
+          fi
+          if [[ "$CONFIRMED_ONEWIN_CUSTOMER_FLOW" == 'prepared' ]]; then
+            install -m 0600 -- infra/compose.production.onewin-customer-flow.yaml \
+              "$RUNNER_TEMP/release/compose.production.onewin-customer-flow.yaml"
+            cmp --silent -- infra/compose.production.onewin-customer-flow.yaml \
+              "$RUNNER_TEMP/release/compose.production.onewin-customer-flow.yaml"
+          fi
 
           values=(
             "$API_TELEGRAM_ACTION_SEMANTIC_HMAC_SECRET"
@@ -673,6 +744,24 @@ jobs:
           )
           for value in "${values[@]}"; do [[ "$value" =~ ^[0-9a-f]{64}$ ]]; done
           [[ "$(printf '%s\n' "${values[@]}" | sort -u | wc -l)" -eq "${#values[@]}" ]]
+          if [[ "$CONFIRMED_ONEWIN_PACKAGE" == 'prepared' ]]; then
+            onewin_passwords=(
+              "$ONE_WIN_CBE_BANK_LOOKUP_RUNTIME_PASSWORD"
+              "$ONE_WIN_CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD"
+              "$ONE_WIN_RECEIVER_SMS_SETTLEMENT_RUNTIME_PASSWORD"
+              "$ONE_WIN_CREDIT_RUNTIME_PASSWORD"
+            )
+            for value in "${onewin_passwords[@]}"; do
+              [[ "$value" =~ ^[0-9a-f]{64}$ ]]
+              [[ ! " ${values[*]} " == *" $value "* ]]
+            done
+            [[ "$(printf '%s\n' "${onewin_passwords[@]}" | sort -u | wc -l)" -eq 4 ]]
+            [[ "${#ONE_WIN_AGENT_API_KEY}" -ge 1 &&
+              "${#ONE_WIN_AGENT_API_KEY}" -le 4096 &&
+              "$ONE_WIN_AGENT_API_KEY" != *$'\n'* &&
+              "$ONE_WIN_AGENT_API_KEY" != *$'\r'* ]]
+            printf '%s' "$ONE_WIN_AGENT_API_KEY" | LC_ALL=C grep -Eq '^[!-~]+$'
+          fi
           if [[ "$routine_proof_mode" == true ]]; then
             [[ "$ROUTINE_NO_MONEY_RUNTIME_PASSWORD" =~ ^[0-9a-f]{64}$ ]]
             [[ ! " ${values[*]} " == *" $ROUTINE_NO_MONEY_RUNTIME_PASSWORD "* ]]
@@ -777,6 +866,25 @@ jobs:
             "fetanagent_cbe_bank_lookup_runtime$runtime_role_suffix" "$CBE_BANK_LOOKUP_RUNTIME_PASSWORD" "$runtime_database_host" >"$secret_dir/cbe-bank-lookup-database-url"
           printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full\n' \
             "fetanagent_cbe_bank_settlement_runtime$runtime_role_suffix" "$CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD" "$runtime_database_host" >"$secret_dir/cbe-bank-settlement-database-url"
+          if [[ "$CONFIRMED_ONEWIN_PACKAGE" == 'prepared' ]]; then
+            printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full\n' \
+              "fetanagent_onewin_cbe_bank_lookup_runtime$runtime_role_suffix" \
+              "$ONE_WIN_CBE_BANK_LOOKUP_RUNTIME_PASSWORD" "$runtime_database_host" \
+              >"$secret_dir/onewin-cbe-bank-lookup-database-url"
+            printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full\n' \
+              "fetanagent_onewin_cbe_bank_settlement_runtime$runtime_role_suffix" \
+              "$ONE_WIN_CBE_BANK_SETTLEMENT_RUNTIME_PASSWORD" "$runtime_database_host" \
+              >"$secret_dir/onewin-cbe-bank-settlement-database-url"
+            printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full\n' \
+              "fetanagent_onewin_receiver_sms_settlement_runtime$runtime_role_suffix" \
+              "$ONE_WIN_RECEIVER_SMS_SETTLEMENT_RUNTIME_PASSWORD" "$runtime_database_host" \
+              >"$secret_dir/onewin-receiver-sms-settlement-database-url"
+            printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full\n' \
+              "fetanagent_onewin_credit_runtime$runtime_role_suffix" \
+              "$ONE_WIN_CREDIT_RUNTIME_PASSWORD" "$runtime_database_host" \
+              >"$secret_dir/onewin-credit-database-url"
+            printf '%s\n' "$ONE_WIN_AGENT_API_KEY" >"$secret_dir/onewin-credit-api-key"
+          fi
           printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full' \
             "$ASSIGNMENT_RUNTIME_ROLE$runtime_role_suffix" "$TELEBIRR_ASSIGNMENT_BROKER_RUNTIME_PASSWORD" "$runtime_database_host" >"$secret_dir/telebirr-assignment-database-url"
           printf 'postgresql://%s:%s@%s:5432/postgres?sslmode=verify-full' \
@@ -1386,6 +1494,26 @@ jobs:
           current_state="$(ssh "${ssh_opts[@]}" "$remote" \
             "id -u | grep -vx 0 >/dev/null && id -un | grep -Fx fetanagent-admin >/dev/null && sudo -n '$helper' verify '${{ steps.protected.outputs.helper_sha }}' && sudo -n '$helper' check-release-mode '$GITHUB_SHA' '$runtime_deployment_mode' && sudo -n '$helper' preflight '${{ steps.protected.outputs.bundle_bytes }}' && sudo -n '$helper' current-state")"
           [[ "$current_state" == 'present' || "$current_state" == 'absent' ]]
+          if [[ "$current_state" == 'present' ]]; then
+            predecessor_sha="$(ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' current-sha")"
+            [[ "$predecessor_sha" =~ ^[0-9a-f]{40}$ && "$predecessor_sha" != "$GITHUB_SHA" ]]
+            onewin_state="$(ssh "${ssh_opts[@]}" "$remote" \
+              "sudo -n '$helper' onewin-state '$predecessor_sha'")"
+            [[ "$onewin_state" == 'active' || "$onewin_state" == 'inactive' ]]
+            if [[ "$onewin_state" == 'active' ]]; then
+              [[ '${{ inputs.confirm_onewin_package }}' == 'prepared' &&
+                '${{ inputs.confirm_onewin_customer_flow }}' == 'prepared' &&
+                -s "$RUNNER_TEMP/release/compose.production.onewin.yaml" &&
+                -s "$RUNNER_TEMP/release/compose.production.onewin-customer-flow.yaml" ]] || {
+                echo '::error::The active 1win profile requires both sealed overlays in the successor.'
+                exit 1
+              }
+            fi
+            echo "predecessor_sha=$predecessor_sha" >>"$GITHUB_OUTPUT"
+            echo "onewin_state=$onewin_state" >>"$GITHUB_OUTPUT"
+          else
+            echo 'onewin_state=inactive' >>"$GITHUB_OUTPUT"
+          fi
           if [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ||
                 "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-v1' ||
                 "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-sms-v1' ]]; then
@@ -1393,12 +1521,8 @@ jobs:
               echo '::error::The guarded CBE Birr release requires the reviewed running predecessor.'
               exit 1
             }
-            predecessor_sha="$(ssh "${ssh_opts[@]}" "$remote" \
-              "sudo -n '$helper' current-sha")"
-            [[ "$predecessor_sha" =~ ^[0-9a-f]{40}$ && "$predecessor_sha" != "$GITHUB_SHA" ]]
             ssh "${ssh_opts[@]}" "$remote" \
               "sudo -n '$helper' status '$predecessor_sha'"
-            echo "predecessor_sha=$predecessor_sha" >>"$GITHUB_OUTPUT"
           fi
           if [[ '${{ inputs.confirm_database_route }}' == 'direct' ]]; then
             [[ "$current_state" == 'absent' ]] || {
@@ -1622,6 +1746,8 @@ jobs:
         shell: bash
         env:
           REQUESTED_MODE: ${{ inputs.mode }}
+          CONFIRMED_ONEWIN_PACKAGE: ${{ inputs.confirm_onewin_package }}
+          CONFIRMED_ONEWIN_CUSTOMER_FLOW: ${{ inputs.confirm_onewin_customer_flow }}
           SECRET_DIR: ${{ steps.protected.outputs.secret_dir }}
           VM_HOST: ${{ steps.protected.outputs.vm_host }}
         run: |
@@ -1683,6 +1809,19 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ "$CONFIRMED_ONEWIN_PACKAGE" == 'prepared' ]]; then
+            transfer_files+=(
+              "$RUNNER_TEMP/release/compose.production.onewin.yaml"
+              "$SECRET_DIR/onewin-cbe-bank-lookup-database-url"
+              "$SECRET_DIR/onewin-cbe-bank-settlement-database-url"
+              "$SECRET_DIR/onewin-receiver-sms-settlement-database-url"
+              "$SECRET_DIR/onewin-credit-database-url"
+              "$SECRET_DIR/onewin-credit-api-key"
+            )
+          fi
+          if [[ "$CONFIRMED_ONEWIN_CUSTOMER_FLOW" == 'prepared' ]]; then
+            transfer_files+=("$RUNNER_TEMP/release/compose.production.onewin-customer-flow.yaml")
+          fi
           scp "${ssh_opts[@]}" "${transfer_files[@]}" "$remote:$incoming/"
           ssh "${ssh_opts[@]}" "$remote" \
             "sudo -n '$helper' verify '${{ steps.protected.outputs.helper_sha }}' && sudo -n '$helper' install '$GITHUB_SHA' '${GITHUB_SHA:0:12}' '$incoming'"
@@ -1766,12 +1905,47 @@ jobs:
           echo '::error::An active or unresolved credit did not drain before deployment.'
           exit 1
 
+      - name: Drain active 1win credit leases before release handoff
+        id: onewin_drain
+        if: steps.boundary.outputs.onewin_state == 'active'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.protected.outputs.secret_dir }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_release_drain
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          # A failed or cancelled arm still gets an exact-request disarm.
+          echo 'attempted=true' >>"$GITHUB_OUTPUT"
+          psql -X --set=release_sha="$GITHUB_SHA" \
+            --file=infra/sql/production-onewin-release-drain-arm.sql >/dev/null
+          for attempt in {1..90}; do
+            if psql -X --set=release_sha="$GITHUB_SHA" \
+              --file=infra/sql/production-onewin-release-drain-idle.sql \
+              >/dev/null 2>&1; then
+              echo 'idle=true' >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo '::error::An active or uncertain 1win credit did not drain. Reconcile it; do not repost the final request.'
+          exit 1
+
       - name: Atomically activate production and switch the public edge
         id: activate
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           CONFIRMED_FINANCIAL_PROFILE: ${{ inputs.confirm_financial_switch_profile }}
+          ONEWIN_STATE: ${{ steps.boundary.outputs.onewin_state }}
           SECRET_DIR: ${{ steps.protected.outputs.secret_dir }}
           VM_HOST: ${{ steps.protected.outputs.vm_host }}
         run: |
@@ -1779,11 +1953,28 @@ jobs:
           node infra/operations/require-production-ci.mjs
           ssh_opts=(-F /dev/null -i "$SECRET_DIR/deploy-key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SECRET_DIR/known-hosts")
           echo 'attempted=true' >>"$GITHUB_OUTPUT"
+          routine_carry=false
           if [[ "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-live-v1' ||
                 "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-v1' ||
                 "$CONFIRMED_FINANCIAL_PROFILE" == 'cbe-stopped-sms-v1' ]]; then
+            routine_carry=true
+          fi
+          [[ "$ONEWIN_STATE" == 'active' || "$ONEWIN_STATE" == 'inactive' ]]
+          if [[ "$ONEWIN_STATE" == 'active' ]]; then
+            [[ '${{ steps.onewin_drain.outputs.idle }}' == 'true' ]] || {
+              echo '::error::The exact 1win credit release drain did not reach idle.'
+              exit 1
+            }
+          fi
+          if [[ "$routine_carry" == true && "$ONEWIN_STATE" == 'active' ]]; then
+            ssh "${ssh_opts[@]}" "fetanagent-admin@$VM_HOST" \
+              "sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 verify '${{ steps.protected.outputs.helper_sha }}' && sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 activate '$GITHUB_SHA' carry-routine-marker carry-onewin-marker"
+          elif [[ "$routine_carry" == true ]]; then
             ssh "${ssh_opts[@]}" "fetanagent-admin@$VM_HOST" \
               "sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 verify '${{ steps.protected.outputs.helper_sha }}' && sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 activate '$GITHUB_SHA' carry-routine-marker"
+          elif [[ "$ONEWIN_STATE" == 'active' ]]; then
+            ssh "${ssh_opts[@]}" "fetanagent-admin@$VM_HOST" \
+              "sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 verify '${{ steps.protected.outputs.helper_sha }}' && sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 activate '$GITHUB_SHA' carry-onewin-marker"
           else
             ssh "${ssh_opts[@]}" "fetanagent-admin@$VM_HOST" \
               "sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 verify '${{ steps.protected.outputs.helper_sha }}' && sudo -n /usr/local/sbin/fetanagent-production-deploy-helper-v2 activate '$GITHUB_SHA'"
@@ -1946,6 +2137,12 @@ jobs:
             echo 'Production web, Telegram, and the pilot-bound Android evidence transport are live in no-money shadow-intake mode. Receiver disclosure is disabled, proof submissions can create only advisory shadow work, every financial/provider switch remains disabled, and no trusted TeleBirr activation epoch exists.' >>"$GITHUB_STEP_SUMMARY"
           else
             echo 'Production web, Telegram, and the pilot-bound Android evidence transport are live; this deployment changes no database financial switch, and assignment leasing remains bound to the exact active pilot epoch.' >>"$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ '${{ inputs.confirm_onewin_package }}' == 'prepared' ]]; then
+            echo 'The sealed 1win worker overlay, image, and dedicated credentials were staged. The 1win profile was not started and the SQL payment route was not enabled.' >>"$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ '${{ inputs.confirm_onewin_customer_flow }}' == 'prepared' ]]; then
+            echo 'The separate 1win API and bot customer-flow/notifier overlay was staged but not loaded.' >>"$GITHUB_STEP_SUMMARY"
           fi
           echo 'The independently signed Windows companion production pairing and read-only transport is live on the production database.' >>"$GITHUB_STEP_SUMMARY"
 
@@ -2148,6 +2345,26 @@ jobs:
           set -euo pipefail
           psql -X --set=release_sha="$GITHUB_SHA" \
             --file=infra/sql/production-routine-release-drain-disarm.sql >/dev/null
+
+      - name: Release exact 1win credit drain after activation or rollback
+        if: always() && steps.onewin_drain.outputs.attempted == 'true'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGHOST: ${{ env.PRODUCTION_DATABASE_POOLER_HOST }}
+          PGPORT: ${{ env.PRODUCTION_DATABASE_ADMIN_POOLER_PORT }}
+          PGDATABASE: postgres
+          PGUSER: postgres.${{ env.PRODUCTION_PROJECT_REF }}
+          PGSSLMODE: verify-full
+          PGSSLROOTCERT: ${{ steps.protected.outputs.secret_dir }}/supabase-ca.crt
+          PGCONNECT_TIMEOUT: '5'
+          PGAPPNAME: fetanagent_onewin_release_disarm
+          PGSERVICEFILE: /dev/null
+          PGPASSFILE: /dev/null
+        run: |
+          set -euo pipefail
+          psql -X --set=release_sha="$GITHUB_SHA" \
+            --file=infra/sql/production-onewin-release-drain-disarm.sql >/dev/null
 
   operate:
     name: Inspect or stop production runtime

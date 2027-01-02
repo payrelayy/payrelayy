@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   KEMERBET_ACCOUNT_INPUT_POLICY,
+  ONEWIN_ACCOUNT_INPUT_POLICY,
   parseStandalonePlatformAccountId,
   type PlatformAccountInputPolicy,
 } from './platform-account-input.js';
@@ -64,6 +65,22 @@ describe('platform account input', () => {
         KEMERBET_ACCOUNT_INPUT_POLICY,
       ),
     ).toBeUndefined();
+  });
+
+  it('accepts one to fifteen nonzero-leading ASCII digits only under the selected 1win policy', () => {
+    for (const id of ['1', '12345678', '123456789', '123456789012345']) {
+      expect(parseStandalonePlatformAccountId(id, 'onewin', ONEWIN_ACCOUNT_INPUT_POLICY)).toBe(id);
+      expect(
+        parseStandalonePlatformAccountId(id, 'kemerbet', ONEWIN_ACCOUNT_INPUT_POLICY),
+      ).toBeUndefined();
+    }
+    expect(
+      parseStandalonePlatformAccountId('1234567890123456', 'onewin', ONEWIN_ACCOUNT_INPUT_POLICY),
+    ).toBeUndefined();
+    for (const id of ['0', '01234567', '１２３４５６７８'])
+      expect(
+        parseStandalonePlatformAccountId(id, 'onewin', ONEWIN_ACCOUNT_INPUT_POLICY),
+      ).toBeUndefined();
   });
 
   it('fails closed for absent or invalid platform policy', () => {

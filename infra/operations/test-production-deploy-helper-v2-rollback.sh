@@ -25,6 +25,9 @@ compose_release() {
 restore_routine_marker_for_rollback() {
   printf 'marker %s\n' "$2" >>"$call_log"
 }
+restore_onewin_marker_for_rollback() {
+  printf 'onewin marker %s\n' "$2" >>"$call_log"
+}
 restore_legacy_telebirr_bridge() { printf 'bridge %s\n' "$1" >>"$call_log"; }
 
 source <(sed -n '/^rollback_transition() {/,/^}/p' "$helper")
@@ -85,8 +88,9 @@ bot_ids='one-production-bot'
 rollback_transition "${candidate##*/}" "$candidate"
 [[ "$(readlink -f -- "$CURRENT_LINK")" == "$predecessor" ]] ||
   { printf 'production predecessor was not restored\n' >&2; exit 1; }
-cmp -s -- "$call_log" <(printf 'compose %s down\nmarker %s\ncompose %s up\nbridge %s\n' \
-  "$candidate" "$predecessor" "$predecessor" "${candidate##*/}") ||
+cmp -s -- "$call_log" <(printf 'compose %s down\nonewin marker %s\nmarker %s\ncompose %s up\nbridge %s\n' \
+  "$candidate" "$predecessor" \
+  "$predecessor" "$predecessor" "${candidate##*/}") ||
   { printf 'production rollback order changed\n' >&2; exit 1; }
 
 ROLLBACK_PREVIOUS=''
@@ -100,7 +104,7 @@ rollback_transition "${candidate##*/}" "$candidate" 2>"$test_root/no-predecessor
 grep -Fq 'No production predecessor exists; the failed release remains stopped' \
   "$test_root/no-predecessor.stderr" ||
   { printf 'missing explicit no-predecessor recovery notice\n' >&2; exit 1; }
-cmp -s -- "$call_log" <(printf 'compose %s down\nmarker \nbridge %s\n' \
+cmp -s -- "$call_log" <(printf 'compose %s down\nonewin marker \nmarker \nbridge %s\n' \
   "$candidate" "${candidate##*/}") ||
   { printf 'no-predecessor rollback restarted another service\n' >&2; exit 1; }
 

@@ -8,6 +8,7 @@ import {
   parseTelegramPlayerRegistrationCapabilityCallback,
   type TelegramPrivateActionEnvelope,
   type TelegramPrivateActionIdentity,
+  type TelegramPrivateActionResult,
 } from '@fetanagent/contracts';
 import { normalizeLocale } from '@fetanagent/i18n';
 import type { TelebirrCandidateSourceKind } from '@fetanagent/telebirr-verification-foundation/candidate-extraction';
@@ -33,8 +34,18 @@ import {
 } from './telegram-guided-deposit.js';
 import {
   KEMERBET_ACCOUNT_INPUT_POLICY,
+  ONEWIN_ACCOUNT_INPUT_POLICY,
   parseStandalonePlatformAccountId,
 } from './platform-account-input.js';
+import {
+  ONEWIN_PLATFORM_CODE,
+  TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
+  TELEGRAM_ONEWIN_MENU_CALLBACK_DATA,
+  TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
+  onewinPaymentProviderFromCallback,
+  type OnewinPaymentProviderCode,
+} from './telegram-onewin-account.js';
+import type { OnewinSessionProofCandidate } from './telegram-onewin-proof-candidate.js';
 
 export interface TelegramPrivateActionMetadata {
   readonly updateId: number;
@@ -209,6 +220,248 @@ export function isTelegramSavedPlayerChangeCallback(
     toTelegramPrivateActionIdentity(metadata) !== undefined &&
     metadata.callbackData === TELEGRAM_CHANGE_PLAYER_CALLBACK_DATA
   );
+}
+
+/** These reducers are inert until a separate default-off 1win customer-flow gate is enabled. */
+export function reduceOnewinMenuCallbackAction(
+  metadata: TelegramPlayerRegistrationCallbackMetadata,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_platform_select_command' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity && metadata.callbackData === TELEGRAM_ONEWIN_MENU_CALLBACK_DATA
+    ? { ...identity, kind: 'onewin_platform_select_command' }
+    : undefined;
+}
+
+/** A deposit click only rereads server-owned selected ID and admitted method availability. */
+export function reduceOnewinDepositMenuCallbackAction(
+  metadata: TelegramPlayerRegistrationCallbackMetadata,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_platform_select_command' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity && metadata.callbackData === TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA
+    ? { ...identity, kind: 'onewin_platform_select_command' }
+    : undefined;
+}
+
+export function reduceOnewinMethodCallback(
+  metadata: TelegramPlayerRegistrationCallbackMetadata,
+): OnewinPaymentProviderCode | undefined {
+  return toTelegramPrivateActionIdentity(metadata)
+    ? onewinPaymentProviderFromCallback(metadata.callbackData)
+    : undefined;
+}
+
+/** SQL rechecks method readiness and reserves the exact receiver before any instructions. */
+export function reduceOnewinPaymentMethodCallbackAction(
+  metadata: TelegramPlayerRegistrationCallbackMetadata,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_payment_method_command' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  const providerCode = identity
+    ? onewinPaymentProviderFromCallback(metadata.callbackData)
+    : undefined;
+  return identity && providerCode
+    ? { ...identity, kind: 'onewin_payment_method_command', providerCode }
+    : undefined;
+}
+
+export function reduceOnewinMenuCommandAction(
+  metadata: TelegramRootMenuMetadata,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_platform_select_command' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity && metadata.command === '/onewin'
+    ? { ...identity, kind: 'onewin_platform_select_command' }
+    : undefined;
+}
+
+export function reduceOnewinUserIdBeginCallbackAction(
+  metadata: TelegramPlayerRegistrationCallbackMetadata,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_user_id_begin_command' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity && metadata.callbackData === TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA
+    ? { ...identity, kind: 'onewin_user_id_begin_command' }
+    : undefined;
+}
+
+/** Probe is read-only and does not consume the update before the legacy ID router runs. */
+export function reduceOnewinCaptureProbeAction(
+  metadata: TelegramPlayerIdTextMetadata,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_capture_probe_command' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity ? { ...identity, kind: 'onewin_capture_probe_command' } : undefined;
+}
+
+/** Read-only and non-consuming: the same Telegram update may then submit its proof. */
+export function reduceOnewinPaymentSessionProbeAction(
+  metadata: TelegramPrivateActionMetadata,
+):
+  | Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_payment_session_probe_command' }>
+  | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity ? { ...identity, kind: 'onewin_payment_session_probe_command' } : undefined;
+}
+
+/** Read-only and non-consuming: only the server can describe this chat's bound session. */
+export function reduceOnewinPaymentSessionDescriptorAction(
+  metadata: TelegramPrivateActionMetadata,
+):
+  | Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_payment_session_descriptor_command' }>
+  | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity ? { ...identity, kind: 'onewin_payment_session_descriptor_command' } : undefined;
+}
+
+/** Read-only platform choice; numeric shape alone never chooses the destination platform. */
+export function reduceDepositPlatformModeProbeAction(
+  metadata: TelegramPrivateActionMetadata,
+):
+  | Extract<TelegramPrivateActionEnvelope, { kind: 'deposit_platform_mode_probe_command' }>
+  | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity ? { ...identity, kind: 'deposit_platform_mode_probe_command' } : undefined;
+}
+
+/** An explicit KemerBet choice cancels only a nonfinancial 1win selection capture. */
+export function reduceKemerbetPlatformSelectAction(
+  metadata: TelegramPrivateActionMetadata,
+):
+  Extract<TelegramPrivateActionEnvelope, { kind: 'kemerbet_platform_select_command' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity ? { ...identity, kind: 'kemerbet_platform_select_command' } : undefined;
+}
+
+/** Convert an extracted text candidate into a signed proof action for the original session. */
+export function reduceOnewinTextProofAction(
+  metadata: TelegramPrivateActionMetadata,
+  descriptor: Extract<
+    TelegramPrivateActionResult,
+    { readonly outcome: 'onewin_payment_session_descriptor' }
+  >,
+  candidate: OnewinSessionProofCandidate,
+):
+  | Extract<
+      TelegramPrivateActionEnvelope,
+      { kind: 'onewin_payment_reference_command' | 'onewin_cbe_bank_v2_command' }
+    >
+  | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  if (
+    !identity ||
+    (descriptor.status !== 'active' && descriptor.status !== 'proof_pending') ||
+    (candidate.kind !== 'reference_candidate' && candidate.kind !== 'cbe_bank_v2_candidate') ||
+    candidate.sourceKind !== 'sms' ||
+    candidate.sessionToken !== descriptor.sessionToken ||
+    candidate.providerCode !== descriptor.providerCode
+  )
+    return undefined;
+  // A pending wallet proof may repeat its exact reference while waiting for a signed SMS.
+  // After a bank FT, only an official v2 receipt may enrich the original candidate.
+  if (
+    descriptor.status === 'proof_pending' &&
+    descriptor.providerCode === 'cbe_bank' &&
+    candidate.kind !== 'cbe_bank_v2_candidate'
+  )
+    return undefined;
+  if (candidate.kind === 'reference_candidate')
+    return {
+      ...identity,
+      kind: 'onewin_payment_reference_command',
+      sessionToken: candidate.sessionToken,
+      providerCode: candidate.providerCode,
+      proofKind: 'text',
+      transactionReference: candidate.transactionReference,
+    };
+  if (candidate.kind === 'cbe_bank_v2_candidate')
+    return {
+      ...identity,
+      kind: 'onewin_cbe_bank_v2_command',
+      sessionToken: candidate.sessionToken,
+      proofKind: 'v2_link',
+      receiptUrl: candidate.receiptUrl,
+      ...(candidate.claimedReference ? { claimedReference: candidate.claimedReference } : {}),
+    };
+  return undefined;
+}
+
+/** The API atomically binds this Telegram media update to the selected 1win payment session. */
+export function reduceOnewinMediaEnqueueAction(
+  metadata: TelegramPrivateActionMetadata,
+  session: { readonly sessionToken: string; readonly providerCode: OnewinPaymentProviderCode },
+  media: {
+    readonly fileId: string;
+    readonly kind: 'photo' | 'image' | 'pdf';
+    readonly fileSize: number | undefined;
+  },
+  caption: string | null,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_media_enqueue' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  if (!identity || !/^[A-Za-z0-9_-]{22}$/u.test(session.sessionToken)) return undefined;
+  return {
+    ...identity,
+    kind: 'onewin_media_enqueue',
+    sessionToken: session.sessionToken,
+    providerCode: session.providerCode,
+    fileId: media.fileId,
+    fileKind: media.kind,
+    fileSize: media.fileSize ?? null,
+    caption,
+  };
+}
+
+/** A leased media proof action never reselects the customer's current account or platform. */
+export function reduceOnewinLeasedMediaProofAction(
+  delivery: { readonly updateId: string; readonly leaseToken: string },
+  session: { readonly sessionToken: string; readonly providerCode: OnewinPaymentProviderCode },
+  candidate: OnewinSessionProofCandidate,
+):
+  | Extract<
+      TelegramPrivateActionEnvelope,
+      { kind: 'onewin_media_reference_candidate' | 'onewin_media_cbe_bank_v2_candidate' }
+    >
+  | undefined {
+  if (
+    !/^(?:0|[1-9][0-9]{0,15})$/u.test(delivery.updateId) ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+      delivery.leaseToken,
+    ) ||
+    (candidate.kind !== 'reference_candidate' && candidate.kind !== 'cbe_bank_v2_candidate') ||
+    candidate.sourceKind === 'sms' ||
+    candidate.sessionToken !== session.sessionToken ||
+    candidate.providerCode !== session.providerCode
+  )
+    return undefined;
+  if (candidate.kind === 'reference_candidate')
+    return {
+      version: 1,
+      kind: 'onewin_media_reference_candidate',
+      updateId: delivery.updateId,
+      leaseToken: delivery.leaseToken,
+      transactionReference: candidate.transactionReference,
+    };
+  return {
+    version: 1,
+    kind: 'onewin_media_cbe_bank_v2_candidate',
+    updateId: delivery.updateId,
+    leaseToken: delivery.leaseToken,
+    receiptUrl: candidate.receiptUrl,
+    ...(candidate.claimedReference ? { claimedReference: candidate.claimedReference } : {}),
+  };
+}
+
+/** Only call after a durable server check says this chat has an active 1win capture. */
+export function reduceOnewinUserIdTextAction(
+  metadata: TelegramPlayerIdTextMetadata,
+  serverConfirmedCaptureActive: boolean,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_user_id_text_command' }> | undefined {
+  if (serverConfirmedCaptureActive !== true) return undefined;
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  if (!identity) return undefined;
+  const userId = parseStandalonePlatformAccountId(
+    metadata.text,
+    ONEWIN_PLATFORM_CODE,
+    ONEWIN_ACCOUNT_INPUT_POLICY,
+  );
+  return userId && /^[1-9][0-9]{0,14}$/u.test(userId)
+    ? { ...identity, kind: 'onewin_user_id_text_command', userId }
+    : undefined;
 }
 
 export function reduceTelegramSavedTelebirrDestinationAction(

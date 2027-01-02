@@ -138,7 +138,7 @@ export const OWNER_CONTROL_GROUPS = [
       },
       {
         label: 'Play destination',
-        description: 'Set the website opened by Play for a verified KemerBet Player ID.',
+        description: 'Set the website opened by Play for the selected platform.',
         effect: 'Changes customer link',
         view: 'system',
         section: 'platform-play-title',
@@ -456,6 +456,16 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
           <div class="request-list" id="receiver-sms-old-list"></div>
           <button class="secondary transactions-more" id="manual-payment-more" type="button" hidden>Show older payments</button>
         </section>
+        <section class="review-section" id="onewin-payment-reviews" aria-labelledby="onewin-payment-reviews-title" hidden>
+          <div class="panel-heading">
+            <h2 id="onewin-payment-reviews-title">1win payment reviews</h2>
+            <button class="secondary" id="onewin-payment-reviews-refresh" type="button">Refresh</button>
+          </div>
+          <p class="receipt-label">These cases are separate from KemerBet payments. Check the verified payment, 1win User ID, and credit attempt before making any decision.</p>
+          <p class="request-meta" id="onewin-payment-reviews-status" role="status" aria-live="polite"></p>
+          <div class="request-list" id="onewin-payment-reviews-list"></div>
+          <button class="secondary transactions-more" id="onewin-payment-reviews-more" type="button" hidden>Show older 1win reviews</button>
+        </section>
         <section class="review-section" aria-labelledby="cbe-bank-manual-title">
           <div class="panel-heading">
             <div>
@@ -627,7 +637,7 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
             <a id="platform-play-link" target="_blank" rel="noopener noreferrer" hidden>Check website preview</a>
             <label class="confirmation-row" for="platform-play-confirmation">
               <input id="platform-play-confirmation" name="confirmation" type="checkbox" />
-              I checked this destination and approve opening it for KemerBet Players; if blank, I approve disabling Play.
+              I checked this destination and approve opening it for users of the selected platform; if blank, I approve disabling Play.
             </label>
             <div class="actions">
               <button id="platform-play-save" type="submit" disabled>Save Play destination</button>
@@ -734,6 +744,15 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
           </div>
           <div class="request-list" id="payment-methods-list"></div>
           <p class="request-meta" id="payment-methods-feedback" role="status" aria-live="polite">Sign in to load payment methods.</p>
+          <div class="request-card payment-method-card" id="onewin-route-card" hidden>
+            <h3>1win platform</h3>
+            <p class="request-meta">This controls new 1win deposits. The TeleBirr, CBE Birr, and CBE Bank switches above still apply to each payment method.</p>
+            <p id="onewin-route-status" role="status" aria-live="polite"></p>
+            <div class="request-actions">
+              <button id="onewin-route-toggle" type="button" disabled>Checking…</button>
+              <button class="secondary" id="onewin-route-refresh" type="button">Refresh 1win</button>
+            </div>
+          </div>
         </section>
         <section class="review-section" aria-labelledby="receiver-title">
           <div class="panel-heading">
@@ -1661,6 +1680,11 @@ const receiverSmsOldList = document.querySelector('#receiver-sms-old-list');
 const receiverSmsOldRefresh = document.querySelector('#receiver-sms-old-refresh');
 const manualPaymentStatusFilter = document.querySelector('#manual-payment-status-filter');
 const manualPaymentMore = document.querySelector('#manual-payment-more');
+const onewinPaymentReviews = document.querySelector('#onewin-payment-reviews');
+const onewinPaymentReviewsStatus = document.querySelector('#onewin-payment-reviews-status');
+const onewinPaymentReviewsList = document.querySelector('#onewin-payment-reviews-list');
+const onewinPaymentReviewsRefresh = document.querySelector('#onewin-payment-reviews-refresh');
+const onewinPaymentReviewsMore = document.querySelector('#onewin-payment-reviews-more');
 const cbeBankManualForm = document.querySelector('#cbe-bank-manual-form');
 const cbeBankManualSubmit = document.querySelector('#cbe-bank-manual-submit');
 const cbeBankManualRefresh = document.querySelector('#cbe-bank-manual-refresh');
@@ -1683,6 +1707,9 @@ let receiverSmsOldBusy = false;
 let manualPaymentOffset = 0;
 let cbeBankSubmittedOffset = 0;
 let submittedPaymentShown = 0;
+let onewinPaymentReviewsOffset = 0;
+let onewinPaymentReviewsLoadGeneration = 0;
+let onewinPaymentReviewsBusy = false;
 let receiverSmsInboxOffset = 0;
 let receiverSmsInboxLoadGeneration = 0;
 let receiverSmsInboxAppliedFilters = {
@@ -1744,6 +1771,12 @@ const paymentMethodsRefresh = document.querySelector('#payment-methods-refresh')
 const depositAvailabilityStatus = document.querySelector('#deposit-availability-status');
 const depositAvailabilityToggle = document.querySelector('#deposit-availability-toggle');
 let depositAvailability = null;
+const onewinRouteCard = document.querySelector('#onewin-route-card');
+const onewinRouteStatus = document.querySelector('#onewin-route-status');
+const onewinRouteToggle = document.querySelector('#onewin-route-toggle');
+const onewinRouteRefresh = document.querySelector('#onewin-route-refresh');
+let onewinRouteControl = null;
+let onewinRouteBusy = false;
 const receiverForm = document.querySelector('#receiver-form');
 const receiverDisplayNameForm = document.querySelector('#receiver-display-name-form');
 const receiverDisplayNameStatus = document.querySelector('#receiver-display-name-status');
@@ -3219,6 +3252,11 @@ function clearPaymentMethods() {
   depositAvailabilityToggle.disabled = true;
   paymentMethodsList.replaceChildren();
   paymentMethodsFeedback.textContent = 'Sign in to load payment methods.';
+  onewinRouteControl = null;
+  onewinRouteBusy = false;
+  onewinRouteCard.hidden = true;
+  onewinRouteToggle.disabled = true;
+  onewinRouteStatus.textContent = '';
 }
 
 function updateKemerbetAgentProfileStatus() {
@@ -4523,6 +4561,12 @@ function signOut(message = 'Signed out.') {
   manualPaymentOffset = 0;
   cbeBankSubmittedOffset = 0;
   submittedPaymentShown = 0;
+  onewinPaymentReviewsLoadGeneration += 1;
+  onewinPaymentReviewsOffset = 0;
+  onewinPaymentReviewsList.replaceChildren();
+  onewinPaymentReviewsStatus.textContent = '';
+  onewinPaymentReviewsMore.hidden = true;
+  onewinPaymentReviews.hidden = true;
   receiverSmsInboxOffset = 0;
   receiverSmsInboxLoadGeneration += 1;
   receiverSmsInboxProviderFilter.value = 'all';
@@ -5206,6 +5250,110 @@ function validDepositAvailability(value) {
   return value && typeof value === 'object' &&
     typeof value.enabled === 'boolean' &&
     typeof value.changedAt === 'string' && Number.isFinite(Date.parse(value.changedAt));
+}
+
+const onewinRouteReadiness = {
+  ready: 'Ready',
+  policy_unavailable: '1win deposit policy unavailable',
+  source_unavailable: 'payment source unavailable',
+  credit_unavailable: '1win credit worker unavailable',
+  outcome_unavailable: 'customer outcome delivery unavailable',
+  receiver_unavailable: 'receiving account unavailable',
+};
+
+function validOnewinRouteControl(value) {
+  return value && typeof value === 'object' &&
+    Object.keys(value).sort().join(',') === 'changedAt,enabled,readinessCode' &&
+    typeof value.enabled === 'boolean' &&
+    typeof value.changedAt === 'string' &&
+    /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value.changedAt) &&
+    Number.isFinite(Date.parse(value.changedAt)) &&
+    Object.hasOwn(onewinRouteReadiness,value.readinessCode);
+}
+
+function renderOnewinRouteControl(value) {
+  onewinRouteControl = value;
+  onewinRouteCard.hidden = false;
+  onewinRouteStatus.className = value.enabled && value.readinessCode === 'ready'
+    ? 'status-ok' : 'request-meta';
+  onewinRouteStatus.textContent = value.enabled
+    ? value.readinessCode === 'ready'
+      ? 'On — the 1win platform accepts new deposits when each payment method is On.'
+      : 'On, but unavailable — ' + onewinRouteReadiness[value.readinessCode] + '.'
+    : 'Off — new 1win deposits are paused. Existing claims, reviews, and outcome notices remain visible.' +
+      (value.readinessCode === 'ready' ? '' :
+        ' Cannot turn on: ' + onewinRouteReadiness[value.readinessCode] + '.');
+  onewinRouteToggle.textContent = value.enabled ? 'Turn off 1win' : 'Turn on 1win';
+  onewinRouteToggle.disabled = onewinRouteBusy ||
+    (!value.enabled && value.readinessCode !== 'ready');
+}
+
+async function loadOnewinRouteControl() {
+  if (!accessToken) return;
+  const generation = ownerAuthGeneration;
+  onewinRouteRefresh.disabled = true;
+  onewinRouteToggle.disabled = true;
+  try {
+    const response = await ownerRequest('/v1/owner/onewin-route-control', {
+      method: 'GET', headers: {},
+    });
+    if (!response.ok) throw new Error('onewin_route');
+    const payload = await response.json();
+    if (!payload || Object.keys(payload).join(',') !== 'control' ||
+        !validOnewinRouteControl(payload.control)) throw new Error('onewin_route');
+    if (generation !== ownerAuthGeneration || !accessToken) return;
+    renderOnewinRouteControl(payload.control);
+  } catch (error) {
+    if (generation === ownerAuthGeneration && !isSignedOutError(error)) {
+      onewinRouteControl = null;
+      onewinRouteCard.hidden = true;
+      onewinRouteToggle.disabled = true;
+    }
+  } finally {
+    if (generation === ownerAuthGeneration) onewinRouteRefresh.disabled = false;
+  }
+}
+
+async function setOnewinRouteControl() {
+  const previous = onewinRouteControl;
+  if (!accessToken || !previous || onewinRouteBusy || onewinRouteToggle.disabled ||
+      (!previous.enabled && previous.readinessCode !== 'ready')) return;
+  const enabled = !previous.enabled;
+  if (!window.confirm(enabled
+      ? 'Turn on new 1win deposits? The three payment methods keep their individual On/Off settings.'
+      : 'Turn off new 1win deposits? Already fenced 1win credit actions may still need review. The three payment methods keep their individual On/Off settings.')) return;
+  onewinRouteBusy = true;
+  onewinRouteToggle.disabled = true;
+  onewinRouteStatus.textContent = enabled ? 'Checking 1win readiness…' : 'Pausing new 1win deposits…';
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/onewin-route-control', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-fetanagent-owner-csrf': 'owner-onewin-route-v1',
+        'x-idempotency-key': requestId,
+      },
+      body: JSON.stringify({ confirmation: 'owner_confirmed_onewin_route_control',
+        enabled, expectedChangedAt: previous.changedAt, requestId }),
+    });
+    const payload = await response.json();
+    if (!response.ok || !payload || payload.enabled !== enabled)
+      throw new Error(response.status === 409 ? 'onewin_route_conflict' : 'onewin_route');
+    await loadOnewinRouteControl();
+    setNotice(enabled ? '1win platform is on.' :
+      '1win platform is off. Existing claims and Owner reviews remain open.');
+  } catch (error) {
+    if (!isSignedOutError(error)) {
+      await loadOnewinRouteControl();
+      setNotice(error?.message === 'onewin_route_conflict'
+        ? '1win readiness or status changed. Review the refreshed state before trying again.'
+        : 'The 1win platform change could not be confirmed. Check its current state before trying again.');
+    }
+  } finally {
+    onewinRouteBusy = false;
+    if (onewinRouteControl) renderOnewinRouteControl(onewinRouteControl);
+  }
 }
 
 function catalogMethodReady(catalog, providerCode) {
@@ -8436,6 +8584,303 @@ function mergeSubmittedPaymentPages(walletPayments, bankPayments) {
   };
 }
 
+function validOnewinReviewCase(value) {
+  return value && typeof value === 'object' &&
+    typeof value.caseId === 'string' && value.caseId.length === 36 &&
+    typeof value.candidateId === 'string' && value.candidateId.length === 36 &&
+    typeof value.paymentSessionId === 'string' && value.paymentSessionId.length === 36 &&
+    typeof value.userId === 'string' && /^[1-9][0-9]{0,14}$/.test(value.userId) &&
+    ['telebirr','cbe_birr','cbe_bank'].includes(value.providerCode) &&
+    typeof value.referenceMasked === 'string' && /^[*]{3}[A-Z0-9]{4}$/.test(value.referenceMasked) &&
+    Number.isFinite(Date.parse(value.submittedAt)) &&
+    Number.isFinite(Date.parse(value.paymentOccurredAt)) &&
+    Number.isFinite(Date.parse(value.createdAt)) &&
+    typeof value.paymentAmountMinor === 'string' && /^[1-9][0-9]*$/.test(value.paymentAmountMinor) &&
+    ['open','awaiting_manual_credit'].includes(value.status) &&
+    typeof value.reasonCode === 'string' && value.reasonCode.length <= 64 &&
+    (value.attemptStatus === null || typeof value.attemptStatus === 'string') &&
+    (value.finalActionFencedAt === null || Number.isFinite(Date.parse(value.finalActionFencedAt))) &&
+    typeof value.canApprove === 'boolean' && typeof value.canReject === 'boolean' &&
+    typeof value.canComplete === 'boolean' &&
+    typeof value.canRecordFencedOutsideCredit === 'boolean' &&
+    (!value.canRecordFencedOutsideCredit ||
+      (value.status === 'open' && value.paymentClaimId !== null &&
+       value.depositIntentId !== null && value.creditAttemptId !== null &&
+       value.attemptStatus === 'review_required' &&
+       value.finalActionFencedAt !== null && !value.canApprove &&
+       !value.canReject && !value.canComplete)) &&
+    (value.reviewNoticeStatus === null ||
+      ['pending','leased','sent','unavailable','cancelled'].includes(value.reviewNoticeStatus));
+}
+
+function onewinReviewHeaders(requestId) {
+  return { 'content-type': 'application/json',
+    'x-fetanagent-owner-csrf': 'owner-onewin-review-v1',
+    'x-idempotency-key': requestId };
+}
+
+async function decideOnewinReviewCase(value, decision) {
+  if (!accessToken || onewinPaymentReviewsBusy || value.status !== 'open' ||
+      (decision === 'approve' ? !value.canApprove : !value.canReject)) return;
+  const amount = minorEtb(value.paymentAmountMinor);
+  const prompt = decision === 'approve'
+    ? 'Approve this verified payment for 1win User ID ' + value.userId + ' (' + amount +
+      ')? Approval reserves the payment. You must then credit this exact User ID and amount in 1win manually and record completion. No completed-deposit notice is sent yet.'
+    : 'Reject this verified payment for 1win User ID ' + value.userId + ' (' + amount +
+      ')? Confirm no 1win credit was made and no automatic credit is unresolved.';
+  if (!window.confirm(prompt)) return;
+  onewinPaymentReviewsBusy = true;
+  const requestId = crypto.randomUUID();
+  const reason = decision === 'reject'
+    ? 'Owner rejected this payment after confirming no 1win credit was made.' : null;
+  try {
+    const response = await ownerRequest('/v1/owner/onewin-payment-reviews/' +
+      encodeURIComponent(value.caseId) + '/decision', {
+        method: 'POST', headers: onewinReviewHeaders(requestId),
+        body: JSON.stringify({ decision, reason, requestId, confirmed: true }),
+      });
+    if (!response.ok) throw new Error('onewin_decision');
+    const payload = await response.json();
+    if (payload?.decision?.caseId !== value.caseId ||
+        payload.decision.status !== (decision === 'approve'
+          ? 'awaiting_manual_credit' : 'resolved')) throw new Error('onewin_decision');
+    setNotice(decision === 'approve'
+      ? 'Approved. Credit 1win User ID ' + value.userId + ' with ' + amount +
+        ' manually now, then mark manually credited. The customer has not received a deposit-complete notice.'
+      : '1win payment rejection recorded.');
+  } catch (error) {
+    if (!isSignedOutError(error))
+      setNotice('1win decision status is uncertain. Refresh 1win reviews before any manual credit or retry.');
+  } finally {
+    onewinPaymentReviewsBusy = false;
+    if (accessToken) await loadOnewinPaymentReviews(true);
+  }
+}
+
+async function completeOnewinManualCredit(value, confirmation) {
+  if (!accessToken || onewinPaymentReviewsBusy ||
+      value.status !== 'awaiting_manual_credit' || !value.canComplete ||
+      !confirmation.checked) return;
+  if (!window.confirm('Record that you manually credited 1win User ID ' + value.userId +
+      ' with ' + minorEtb(value.paymentAmountMinor) +
+      ' and verified the 1win credit? This queues the customer deposit-complete notice.')) return;
+  onewinPaymentReviewsBusy = true;
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/onewin-payment-reviews/' +
+      encodeURIComponent(value.caseId) + '/complete', {
+        method: 'POST', headers: onewinReviewHeaders(requestId),
+        body: JSON.stringify({ playerCreditedConfirmed: true, requestId }),
+      });
+    if (!response.ok) throw new Error('onewin_manual_credit');
+    const payload = await response.json();
+    if (payload?.completed?.caseId !== value.caseId ||
+        payload.completed.status !== 'resolved') throw new Error('onewin_manual_credit');
+    setNotice('Manual 1win credit recorded. The deposit-complete notice is queued.');
+  } catch (error) {
+    if (!isSignedOutError(error))
+      setNotice('1win manual-credit recording is uncertain. Refresh 1win reviews and check the case before trying again. Do not credit this User ID twice.');
+  } finally {
+    onewinPaymentReviewsBusy = false;
+    if (accessToken) await loadOnewinPaymentReviews(true);
+  }
+}
+
+async function recordOnewinFencedOutsideCredit(value, credited, reviewed) {
+  if (!accessToken || onewinPaymentReviewsBusy ||
+      value.status !== 'open' || !value.canRecordFencedOutsideCredit ||
+      !credited.checked || !reviewed.checked) return;
+  const amount = minorEtb(value.paymentAmountMinor);
+  if (!window.confirm('Record that 1win User ID ' + value.userId +
+      ' has been credited with ' + amount + ' after checking the earlier attempt in 1win history? If it was not credited, first credit this exact User ID and amount manually. This does not submit another 1win API deposit.')) return;
+  onewinPaymentReviewsBusy = true;
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/onewin-payment-reviews/' +
+      encodeURIComponent(value.caseId) + '/record-fenced-outside-credit', {
+        method: 'POST', headers: onewinReviewHeaders(requestId),
+        body: JSON.stringify({ playerCreditedConfirmed: true,
+          originalAttemptReviewed: true, requestId }),
+      });
+    if (!response.ok) throw new Error('onewin_fenced_outside_credit');
+    const payload = await response.json();
+    if (payload?.recorded?.caseId !== value.caseId ||
+        payload.recorded.status !== 'resolved') throw new Error('onewin_fenced_outside_credit');
+    setNotice('Reviewed 1win credit recorded. The customer deposit-complete notice is queued. The original API outcome remains in the audit record.');
+  } catch (error) {
+    if (!isSignedOutError(error))
+      setNotice('1win reviewed-credit record is uncertain. Refresh 1win reviews and check this case before trying again. Do not credit this User ID twice.');
+  } finally {
+    onewinPaymentReviewsBusy = false;
+    if (accessToken) await loadOnewinPaymentReviews(true);
+  }
+}
+
+function renderOnewinReviewCase(value) {
+  const card = document.createElement('article');
+  card.className = 'request-card';
+  const rejectedUserId = value.reasonCode === 'correction_unresolved' ||
+    value.attemptStatus === 'invalid_user_id';
+  const title = document.createElement('h3');
+  title.textContent = '1win · ' + (value.providerCode === 'telebirr' ? 'TeleBirr' :
+    value.providerCode === 'cbe_birr' ? 'CBE Birr' : 'CBE Bank') + ' · ' + value.referenceMasked;
+  const facts = document.createElement('dl');
+  facts.className = 'transaction-facts';
+  transactionFact(facts,'Status',value.status === 'awaiting_manual_credit'
+    ? 'Awaiting manual 1win credit' : 'Owner review');
+  transactionFact(facts,rejectedUserId ? 'Rejected 1win User ID' : '1win User ID',value.userId);
+  transactionFact(facts,'Amount',minorEtb(value.paymentAmountMinor));
+  transactionFact(facts,'Payment time',transactionDate(value.paymentOccurredAt));
+  transactionFact(facts,'Submitted',transactionDate(value.submittedAt));
+  transactionFact(facts,'Review reason',value.reasonCode.replaceAll('_',' '));
+  transactionFact(facts,'Payment claim',value.paymentClaimId ? 'Recorded' : 'Not recorded');
+  transactionFact(facts,'1win credit attempt',value.attemptStatus
+    ? value.attemptStatus.replaceAll('_',' ') : 'No attempt');
+  transactionFact(facts,'Final action fence',value.finalActionFencedAt ? 'Set' : 'Not set');
+  transactionFact(facts,'Customer review notice',
+    value.reviewNoticeStatus === 'sent' ? 'Sent' :
+    value.reviewNoticeStatus === 'pending' || value.reviewNoticeStatus === 'leased'
+      ? 'Pending delivery' :
+    value.reviewNoticeStatus === 'unavailable' ? 'Delivery unavailable' :
+    value.reviewNoticeStatus === 'cancelled' ? 'Cancelled' : 'Not queued');
+  card.append(title,facts);
+  if (value.reviewNoticeStatus === 'unavailable') {
+    const warning = document.createElement('p');
+    warning.className = 'pilot-warning';
+    warning.setAttribute('role','alert');
+    warning.textContent = 'The review notice could not be delivered to this customer. Contact the customer through an authorized support channel.';
+    card.append(warning);
+  }
+  const guidance = document.createElement('p');
+  guidance.className = 'request-meta';
+  guidance.textContent = rejectedUserId
+    ? '1win rejected the displayed User ID and made no credit for this exact attempt. The verified payment remains reserved. Ask the customer to confirm a corrected 1win User ID twice. Do not credit the rejected ID or submit another deposit from this case; keep it open for guarded correction or reviewed outside resolution.'
+    : value.finalActionFencedAt
+    ? value.canRecordFencedOutsideCredit
+      ? 'The earlier automatic 1win action remains unconfirmed. Check the exact User ID and amount in 1win history. If it was credited, record that result. Only if you can confirm it was not credited, manually credit it once, then record the result. If the result is unclear, leave this case open. This action does not submit another deposit.'
+      : 'A 1win credit action was fenced. Check its provider outcome before any manual credit.'
+    : value.status === 'awaiting_manual_credit'
+      ? value.canComplete
+        ? 'Approval is recorded, but the deposit is not complete. Credit this exact 1win User ID and amount, then record manual completion.'
+        : 'Approval is recorded, but the deposit is not complete. The manual completion control is unavailable; check this case before any further action.'
+      : 'This review is read only while the protected 1win decision control is being prepared.';
+  card.append(guidance);
+  if (value.status === 'open' && !rejectedUserId &&
+      (value.canApprove || value.canReject)) {
+    const actions = document.createElement('div');
+    actions.className = 'request-actions';
+    if (value.canApprove) {
+      const approve = document.createElement('button');
+      approve.type = 'button';
+      approve.className = 'primary';
+      approve.textContent = 'Approve';
+      approve.addEventListener('click', () => void decideOnewinReviewCase(value,'approve'));
+      actions.append(approve);
+    }
+    if (value.canReject) {
+      const reject = document.createElement('button');
+      reject.type = 'button';
+      reject.className = 'danger';
+      reject.textContent = 'Reject';
+      reject.addEventListener('click', () => void decideOnewinReviewCase(value,'reject'));
+      actions.append(reject);
+    }
+    card.append(actions);
+  }
+  if (value.status === 'awaiting_manual_credit' && value.canComplete && !rejectedUserId) {
+    const form = document.createElement('form');
+    form.className = 'manual-completion-form';
+    const label = document.createElement('label');
+    label.className = 'confirmation-row';
+    const confirmation = document.createElement('input');
+    confirmation.type = 'checkbox';
+    const text = document.createElement('span');
+    text.textContent = 'I manually credited this exact 1win User ID and amount and verified the credit.';
+    label.append(confirmation,text);
+    const complete = document.createElement('button');
+    complete.type = 'submit';
+    complete.textContent = 'Mark manually credited';
+    form.append(label,complete);
+    form.addEventListener('submit',(event) => {
+      event.preventDefault();
+      void completeOnewinManualCredit(value,confirmation);
+    });
+    card.append(form);
+  }
+  if (value.status === 'open' && value.canRecordFencedOutsideCredit && !rejectedUserId) {
+    const form = document.createElement('form');
+    form.className = 'manual-completion-form';
+    const creditedLabel = document.createElement('label');
+    creditedLabel.className = 'confirmation-row';
+    const credited = document.createElement('input');
+    credited.type = 'checkbox';
+    const creditedText = document.createElement('span');
+    creditedText.textContent = 'I confirmed this exact 1win User ID and amount are credited, either by the original attempt or one manual credit.';
+    creditedLabel.append(credited,creditedText);
+    const reviewedLabel = document.createElement('label');
+    reviewedLabel.className = 'confirmation-row';
+    const reviewed = document.createElement('input');
+    reviewed.type = 'checkbox';
+    const reviewedText = document.createElement('span');
+    reviewedText.textContent = 'I checked the earlier 1win attempt and history for a possible duplicate credit.';
+    reviewedLabel.append(reviewed,reviewedText);
+    const record = document.createElement('button');
+    record.type = 'submit';
+    record.textContent = 'Record credit after review';
+    form.append(creditedLabel,reviewedLabel,record);
+    form.addEventListener('submit',(event) => {
+      event.preventDefault();
+      void recordOnewinFencedOutsideCredit(value,credited,reviewed);
+    });
+    card.append(form);
+  }
+  return card;
+}
+
+async function loadOnewinPaymentReviews(reset) {
+  if (!accessToken) return;
+  const generation = ownerAuthGeneration;
+  const loadGeneration = ++onewinPaymentReviewsLoadGeneration;
+  if (reset) {
+    onewinPaymentReviewsOffset = 0;
+    onewinPaymentReviewsList.replaceChildren();
+    onewinPaymentReviewsMore.hidden = true;
+  }
+  onewinPaymentReviewsRefresh.disabled = true;
+  onewinPaymentReviewsMore.disabled = true;
+  try {
+    const response = await ownerRequest('/v1/owner/onewin-payment-reviews?limit=25&offset=' +
+      onewinPaymentReviewsOffset, { method: 'GET', headers: {} });
+    if (!response.ok) throw new Error('onewin_reviews');
+    const payload = await response.json();
+    if (!payload || !Array.isArray(payload.cases) || payload.cases.length > 25 ||
+      !payload.cases.every(validOnewinReviewCase)) throw new Error('onewin_reviews');
+    if (generation !== ownerAuthGeneration ||
+        loadGeneration !== onewinPaymentReviewsLoadGeneration || !accessToken) return;
+    onewinPaymentReviews.hidden = false;
+    for (const review of payload.cases)
+      onewinPaymentReviewsList.append(renderOnewinReviewCase(review));
+    onewinPaymentReviewsOffset += payload.cases.length;
+    onewinPaymentReviewsMore.hidden = payload.cases.length < 25;
+    onewinPaymentReviewsStatus.textContent = onewinPaymentReviewsOffset
+      ? 'Showing ' + onewinPaymentReviewsOffset + ' 1win review case(s).'
+      : 'No 1win payment reviews.';
+  } catch (error) {
+    if (generation === ownerAuthGeneration &&
+        loadGeneration === onewinPaymentReviewsLoadGeneration && !isSignedOutError(error)) {
+      if (onewinPaymentReviewsOffset === 0) onewinPaymentReviews.hidden = true;
+      else onewinPaymentReviewsStatus.textContent =
+        '1win reviews could not be loaded completely. Refresh to try again.';
+    }
+  } finally {
+    if (generation === ownerAuthGeneration &&
+        loadGeneration === onewinPaymentReviewsLoadGeneration) {
+      onewinPaymentReviewsRefresh.disabled = false;
+      onewinPaymentReviewsMore.disabled = false;
+    }
+  }
+}
+
 async function fetchSubmittedPaymentPage(path, status, validPayment) {
   const response = await ownerRequest(path, { method: 'GET', headers: {} });
   if (!response.ok) throw new Error('submitted_payments');
@@ -9488,6 +9933,8 @@ async function loadReceiverSmsInbox(reset) {
 }
 
 receiverSmsOldRefresh.addEventListener('click', () => void loadSubmittedPaymentViews(true));
+onewinPaymentReviewsRefresh.addEventListener('click', () => void loadOnewinPaymentReviews(true));
+onewinPaymentReviewsMore.addEventListener('click', () => void loadOnewinPaymentReviews(false));
 setCbeBankManualHistoryOpen(false);
 cbeBankManualHistoryToggle.addEventListener('click', () => {
   const open = cbeBankManualHistory.hidden;
@@ -10355,6 +10802,7 @@ async function loadOwnerPlayerQueues() {
     await loadReceivers();
     await loadPaymentMethods();
     await Promise.all([
+      loadOnewinRouteControl(),
       loadBusinessMetrics(),
       loadSystemOverview(),
       loadPlayerRequests(),
@@ -10364,6 +10812,7 @@ async function loadOwnerPlayerQueues() {
       loadReceiverChangeReviews(),
       loadTelebirrFastAlerts(),
       loadSubmittedPaymentViews(true),
+      loadOnewinPaymentReviews(true),
       loadCurrentPilot(),
       loadExecutionReadiness(),
       loadExecutionApprovals(),
@@ -10607,6 +11056,8 @@ kemerbetReadinessCohortForm.addEventListener('submit', async (event) => {
 receiverRefreshButton.addEventListener('click', loadReceivers);
 paymentMethodsRefresh.addEventListener('click', loadPaymentMethods);
 depositAvailabilityToggle.addEventListener('click', () => void setDepositAvailability());
+onewinRouteRefresh.addEventListener('click', () => void loadOnewinRouteControl());
+onewinRouteToggle.addEventListener('click', () => void setOnewinRouteControl());
 receiverForm.elements.providerCode.addEventListener('change', updateReceiverAccountReferenceFormat);
 updateReceiverAccountReferenceFormat();
 receiverForm.addEventListener('submit', async (event) => {

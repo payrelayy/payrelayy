@@ -171,6 +171,12 @@ COPY infra/sql/production-companion-activation-diagnostic-request.sql \
   ./infra/sql/production-companion-activation-diagnostic-request.sql
 COPY infra/sql/production-companion-activation-diagnostic-pooler-request.sql \
   ./infra/sql/production-companion-activation-diagnostic-pooler-request.sql
+COPY infra/sql/production-onewin-profile-stop-drained.sql \
+  ./infra/sql/production-onewin-profile-stop-drained.sql
+COPY infra/sql/production-onewin-worker-credentials-enable.sql \
+  ./infra/sql/production-onewin-worker-credentials-enable.sql
+COPY infra/sql/production-onewin-worker-credentials-retire.sql \
+  ./infra/sql/production-onewin-worker-credentials-retire.sql
 COPY --from=dependencies /workspace/packages/sql-integration-tests/node_modules \
   ./packages/sql-integration-tests/node_modules
 COPY --from=dependencies /workspace/apps/api/node_modules ./apps/api/node_modules

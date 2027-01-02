@@ -966,4 +966,48 @@ assert.ok(
 );
 assert.doesNotMatch(speedRotation, /\b(?:docker|psql|rm|sed|chmod|chown)\s/u);
 
+const oneWinRotation = read(
+  'infra/operations/fetanagent-production-v2-onewin-helper-rotation-v1.sh',
+).toString();
+const oneWinRunbook = read('infra/operations/production-onewin-release.md').toString();
+const oneWinSuccessor = createHash('sha256')
+  .update(read('infra/operations/fetanagent-production-deploy-helper-v2.sh'))
+  .digest('hex');
+assert.equal(oneWinSuccessor, 'a63d4777f1e8f88e69643795c23cc86f704181831dfbcc545f22b852ad99e485');
+for (const value of [
+  '593344964',
+  '8243cf456c8946ec751572a37daaac53695c8f9a',
+  '0263922632b157fac3eb862c2445df71f1d8f3fd5461bb8cdcdba8a58ab8f292',
+  oneWinSuccessor,
+  'ROTATE EXACT PRODUCTION V2 1WIN HELPER V1',
+]) {
+  assert.ok(oneWinRotation.includes(value), `1win rotation lost ${value}`);
+  assert.ok(oneWinRunbook.includes(value), `1win runbook lost ${value}`);
+}
+for (const value of [
+  'require_staged_successor',
+  'require_file "$PREDECESSOR_ARCHIVE" 400 "$PREDECESSOR_SHA256"',
+  'require_sudoers "$DISABLED_SUDOERS" "$PREDECESSOR_SHA256"',
+  'visudo -cf /etc/sudoers',
+  'runuser -u fetanagent-admin -- sudo -n "$HELPER" verify "$SUCCESSOR_SHA256"',
+]) {
+  assert.ok(oneWinRotation.includes(value), `1win rotation lost boundary: ${value}`);
+}
+const oneWinRotate = oneWinRotation.slice(oneWinRotation.indexOf('rotate() {'));
+const oneWinStep = (value) => {
+  const index = oneWinRotate.indexOf(value);
+  assert.ok(index >= 0, `1win rotation step absent: ${value}`);
+  return index;
+};
+assert.ok(oneWinStep('acquire_lock') < oneWinStep('install_record "$INTENT" intent_body'));
+assert.ok(
+  oneWinStep('mv -T -- "$SUDOERS" "$DISABLED_SUDOERS"') <
+    oneWinStep('mv -T -- "$NEXT_HELPER" "$HELPER"'),
+);
+assert.ok(
+  oneWinStep('mv -T -- "$NEXT_HELPER" "$HELPER"') <
+    oneWinStep('mv -T -- "$NEXT_SUDOERS" "$SUDOERS"'),
+);
+assert.doesNotMatch(oneWinRotation, /\b(?:docker|psql|rm|sed|chmod|chown)\s/u);
+
 console.log('Production helper rotation pins and no-runtime-change ordering verified.');

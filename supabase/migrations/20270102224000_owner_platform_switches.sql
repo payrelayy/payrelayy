@@ -439,7 +439,7 @@ language sql security definer set search_path=pg_catalog,pg_temp as $$
   from app.payment_providers provider
   left join app.public_provider_deposit_controls() control
     on control.provider_code=provider.code
-  order by entry_kind,code
+  order by 1,2
 $$;
 alter function app.public_deposit_registry_platform_v3() owner to postgres;
 revoke all on function app.public_deposit_registry_platform_v3()

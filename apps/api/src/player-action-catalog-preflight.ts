@@ -81,6 +81,7 @@ const OPTIONAL_ONEWIN_CATALOG_FUNCTIONS = [
 const OPTIONAL_ONEWIN_TEMP_FUNCTIONS = [
   'app.get_telegram_onewin_menu(uuid)',
   'app.probe_telegram_deposit_platform_mode(bigint,bigint)',
+  'app.probe_telegram_deposit_platform_for_update(bigint,bigint,bigint)',
   'app.select_telegram_onewin_platform_mode(uuid)',
   'app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)',
   'app.claim_telegram_onewin_outcome()',

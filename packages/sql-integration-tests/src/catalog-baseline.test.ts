@@ -999,6 +999,7 @@ describe('disposable SQL migration baseline', () => {
         name !== '20270101240000_onewin_guarded_activation_controls.sql' &&
         name !== '20270101242000_pause_onewin_player_action_grants_for_api_handoff.sql' &&
         name !== '20270101243000_onewin_public_catalog_availability.sql' &&
+        name !== '20270101244000_restore_onewin_runtime_grants_after_successor_deploy.sql' &&
         name !== '20270101225000_onewin_receiver_sms_settlement.sql' &&
         name !== '20270101225100_onewin_receiver_sms_source_notice.sql' &&
         name !== '20270101226000_onewin_cbe_bank_settlement.sql' &&
@@ -11082,6 +11083,7 @@ describe('production deposit policy cutovers', () => {
       '20270101240000_onewin_guarded_activation_controls.sql',
       '20270101242000_pause_onewin_player_action_grants_for_api_handoff.sql',
       '20270101243000_onewin_public_catalog_availability.sql',
+      '20270101244000_restore_onewin_runtime_grants_after_successor_deploy.sql',
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),
@@ -11099,6 +11101,13 @@ describe('production deposit policy cutovers', () => {
         );
         expect(paused.rows).toEqual([{ runtime_allowed: false }]);
       }
+      if (migrationName === '20270101243000_onewin_public_catalog_availability.sql') {
+        const staged = await postCutoverClient.query<{ owner_v2_allowed: boolean }>(
+          `select pg_catalog.has_function_privilege('fetanagent_owner_control_runtime',
+            'app.public_deposit_registry_onewin_v2()', 'EXECUTE') as owner_v2_allowed`,
+        );
+        expect(staged.rows).toEqual([{ owner_v2_allowed: false }]);
+      }
     }
     const screenshotProbeGrant = await postCutoverClient.query<{ runtime_allowed: boolean }>(
       `select pg_catalog.has_function_privilege(
@@ -11114,10 +11123,9 @@ describe('production deposit policy cutovers', () => {
         as runtime_allowed`,
     );
     expect(restoredGrant.rows).toEqual([{ runtime_allowed: true }]);
-    // This disposable post-cutover fixture exercises the later 1win activation
-    // tests with the successor grant state. Production's 242000 migration only
-    // revokes these grants; the separate post-deploy migration restores them.
-    const pausedOneWinGrants = await postCutoverClient.query<{
+    // The disposable fixture applies the same staged handoff order as the
+    // release: pause grants, stage v2, then restore grants after the successor.
+    const resumedOneWinGrants = await postCutoverClient.query<{
       readonly player_grants: string;
       readonly owner_grants: string;
     }>(`select
@@ -11138,55 +11146,7 @@ describe('production deposit policy cutovers', () => {
           and routine.proname like '%owner_onewin%'
           and privilege.grantee = 'fetanagent_owner_control_runtime'::regrole
           and privilege.privilege_type = 'EXECUTE') as owner_grants`);
-    expect(pausedOneWinGrants.rows).toEqual([{ player_grants: '0', owner_grants: '0' }]);
-    await postCutoverClient.query(`do $onewin_successor_fixture$
-      declare routine record;
-      begin
-        if (select count(*) from pg_catalog.pg_proc procedure
-          join pg_catalog.pg_namespace namespace on namespace.oid=procedure.pronamespace
-          where namespace.nspname='app' and (procedure.proname like '%onewin%'
-            or procedure.proname='probe_telegram_deposit_platform_mode')) < 19 then
-          raise exception 'The reviewed 1win Player-action functions are absent.';
-        end if;
-        for routine in select procedure.oid::regprocedure as signature
-          from pg_catalog.pg_proc procedure
-          join pg_catalog.pg_namespace namespace on namespace.oid=procedure.pronamespace
-          where namespace.nspname='app' and (procedure.proname like '%onewin%'
-            or procedure.proname='probe_telegram_deposit_platform_mode')
-            and procedure.oid::regprocedure::text in (
-              'app.get_telegram_onewin_menu(uuid)',
-              'app.begin_telegram_onewin_user_id_capture(uuid)',
-              'app.submit_telegram_onewin_user_id(uuid,text,text)',
-              'app.probe_telegram_onewin_capture(bigint,bigint)',
-              'app.probe_telegram_onewin_payment_session(bigint,bigint)',
-              'app.describe_active_telegram_onewin_payment_session(bigint,bigint)',
-              'app.admit_telegram_onewin_payment_method(uuid,text)',
-              'app.bind_telegram_onewin_proof_event(uuid,uuid,text,text)',
-              'app.capture_telegram_onewin_payment_candidate(uuid,uuid,text,text,text,text,smallint,smallint,text,text,text)',
-              'app.enqueue_telegram_onewin_deposit_media(uuid,uuid,text,text,text,integer,text)',
-              'app.get_leased_telegram_onewin_media_binding(bigint,uuid)',
-              'app.claim_telegram_onewin_deposit_media()',
-              'app.capture_leased_telegram_onewin_media_candidate(bigint,uuid,text,text,text,text,smallint,smallint,text,text,text)',
-              'app.probe_telegram_deposit_platform_mode(bigint,bigint)',
-              'app.select_telegram_onewin_platform_mode(uuid)',
-              'app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)',
-              'app.claim_telegram_onewin_outcome()',
-              'app.claim_telegram_onewin_sms_source_unavailable()',
-              'app.complete_telegram_onewin_outcome(uuid,uuid,text,bigint)'
-            ) loop
-          execute format('grant execute on function %s to fetanagent_player_actions_runtime',
-            routine.signature);
-        end loop;
-        for routine in select procedure.oid::regprocedure as signature
-          from pg_catalog.pg_proc procedure
-          join pg_catalog.pg_namespace namespace on namespace.oid=procedure.pronamespace
-          where namespace.nspname='app' and procedure.proname like '%owner_onewin%'
-          loop
-          execute format('grant execute on function %s to fetanagent_owner_control_runtime',
-            routine.signature);
-        end loop;
-      end;
-    $onewin_successor_fixture$;`);
+    expect(resumedOneWinGrants.rows).toEqual([{ player_grants: '19', owner_grants: '6' }]);
     await postCutoverClient.query(
       `insert into app.receiver_accounts (
         provider_id,version,account_holder_name,account_reference_ciphertext,
@@ -11567,22 +11527,47 @@ describe('production deposit policy cutovers', () => {
       const grants = await postCutoverClient.query<{
         owner_allowed: boolean;
         anon_denied: boolean;
-        owner_v2_denied: boolean;
+        owner_v2_allowed: boolean;
         anon_v2_denied: boolean;
       }>(
         `select pg_catalog.has_function_privilege('fetanagent_owner_control',
           'app.public_deposit_registry()', 'execute') as owner_allowed,
           not pg_catalog.has_function_privilege('anon',
           'app.public_deposit_registry()', 'execute') as anon_denied,
-          not pg_catalog.has_function_privilege('fetanagent_owner_control_runtime',
-          'app.public_deposit_registry_onewin_v2()', 'execute') as owner_v2_denied,
+          pg_catalog.has_function_privilege('fetanagent_owner_control_runtime',
+          'app.public_deposit_registry_onewin_v2()', 'execute') as owner_v2_allowed,
           not pg_catalog.has_function_privilege('anon',
           'app.public_deposit_registry_onewin_v2()', 'execute') as anon_v2_denied`,
       );
       expect(grants.rows).toEqual([
-        { owner_allowed: true, anon_denied: true, owner_v2_denied: true, anon_v2_denied: true },
+        { owner_allowed: true, anon_denied: true, owner_v2_allowed: true, anon_v2_denied: true },
       ]);
       expect(JSON.stringify(result.rows)).not.toContain('receiver_account');
+    } finally {
+      await postCutoverClient.query('rollback');
+    }
+  });
+
+  it('keeps the 1win route Off and requires the successor Owner catalog grant', async () => {
+    const initial = await postCutoverClient.query<{
+      enabled: boolean;
+      attempts: string;
+      owner_v2_allowed: boolean;
+    }>(`select
+      (select enabled from app.onewin_route_control where singleton) as enabled,
+      (select count(*)::text from app.onewin_api_credit_attempts) as attempts,
+      pg_catalog.has_function_privilege('fetanagent_owner_control_runtime',
+        'app.public_deposit_registry_onewin_v2()', 'EXECUTE') as owner_v2_allowed`);
+    expect(initial.rows).toEqual([{ enabled: false, attempts: '0', owner_v2_allowed: true }]);
+
+    await postCutoverClient.query('begin');
+    try {
+      await postCutoverClient.query(`revoke execute on function
+        app.public_deposit_registry_onewin_v2() from fetanagent_owner_control`);
+      const blocked = await postCutoverClient.query<{ readiness: string }>(
+        `select app.onewin_route_readiness_code() as readiness`,
+      );
+      expect(blocked.rows).toEqual([{ readiness: 'catalog_unavailable' }]);
     } finally {
       await postCutoverClient.query('rollback');
     }

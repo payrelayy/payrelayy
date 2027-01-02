@@ -355,6 +355,13 @@ const depositRouteCheckUnavailableText =
   '⚠️ I can’t check which deposit this belongs to right now. Please try again shortly. If you already paid, contact /support.';
 const onewinSelectionGuidanceText =
   'Your 1win account is selected. Use the 1win menu to enter or confirm your User ID and choose a payment method before sending a receipt.';
+// Temporarily remove 1win discovery while its customer copy and return navigation are corrected.
+// Keep the runtime enabled so already admitted proofs, reviews, and outcome notices can finish.
+const onewinDiscoveryEnabled = config.nodeEnv !== 'production';
+const onewinHiddenText =
+  '1win deposits are unavailable right now. If you have no pending payment, send /menu to switch to KemerBet. If you already paid, contact /support.';
+const onewinReturnGuidanceText =
+  '1win deposits are unavailable right now. Send /menu to switch to KemerBet. If you already paid, contact /support.';
 
 async function selectKemerbetForExplicitChoice(
   metadata: Parameters<typeof reduceKemerbetPlatformSelectAction>[0],
@@ -625,6 +632,7 @@ async function deliverPlayerAction(
     }
     if (
       config.onewinCustomerFlowEnabled &&
+      onewinDiscoveryEnabled &&
       action.kind === 'root_menu' &&
       result.outcome === 'menu'
     ) {
@@ -774,11 +782,44 @@ bot.on('message', async (context) => {
           return;
         }
         if (mode.platformCode === 'onewin' && modeAction) {
-          await deliverPlayerAction(
-            { ...modeAction, kind: 'onewin_menu_command' },
-            (replyText, keyboard) =>
-              context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
-          );
+          if (onewinDiscoveryEnabled) {
+            await deliverPlayerAction(
+              { ...modeAction, kind: 'onewin_menu_command' },
+              (replyText, keyboard) =>
+                context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+            );
+            return;
+          }
+          const descriptorAction = reduceOnewinPaymentSessionDescriptorAction(metadata);
+          let descriptor: TelegramPrivateActionResult | undefined;
+          try {
+            if (descriptorAction)
+              descriptor = await deliverTelegramPrivateAction(descriptorAction, playerActions);
+          } catch {
+            // A failed session check must not expose another platform's receiver.
+          }
+          if (
+            descriptor?.outcome !== 'onewin_payment_session_descriptor' ||
+            descriptor.status !== 'none'
+          ) {
+            const keyboard = await supportKeyboard();
+            await context.reply(
+              descriptor?.outcome === 'onewin_payment_session_descriptor' &&
+                descriptor.status === 'active'
+                ? 'Your 1win payment request is still open. Send its receipt here or contact /support.'
+                : onewinProofIntakeUnavailableText,
+              keyboard ? { reply_markup: keyboard } : undefined,
+            );
+            return;
+          }
+          if (
+            !(await selectKemerbetForExplicitChoice(metadata, (replyText, options) =>
+              context.reply(replyText, options),
+            ))
+          )
+            return;
+          // Platform selection consumes this update. A fresh /menu opens the KemerBet menu.
+          await context.reply('✅ KemerBet selected. Send /menu to open the KemerBet menu.');
           return;
         }
       }
@@ -787,9 +828,15 @@ bot.on('message', async (context) => {
       );
       return;
     }
-    const onewinMenuAction = config.onewinCustomerFlowEnabled
-      ? reduceOnewinMenuCommandAction({ ...metadata, command: text })
-      : undefined;
+    if (config.onewinCustomerFlowEnabled && !onewinDiscoveryEnabled && text === '/onewin') {
+      const keyboard = await supportKeyboard();
+      await context.reply(onewinHiddenText, keyboard ? { reply_markup: keyboard } : undefined);
+      return;
+    }
+    const onewinMenuAction =
+      config.onewinCustomerFlowEnabled && onewinDiscoveryEnabled
+        ? reduceOnewinMenuCommandAction({ ...metadata, command: text })
+        : undefined;
     if (onewinMenuAction) {
       await deliverPlayerAction(onewinMenuAction, (replyText, keyboard) =>
         context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
@@ -836,7 +883,11 @@ bot.on('message', async (context) => {
       if (result.outcome === 'onewin_payment_session_descriptor') {
         // The descriptor includes the durable platform choice. KemerBet numeric IDs therefore
         // need no second 1win capture round trip, while a selected 1win capture still wins.
-        if (result.platformCode === 'onewin' && isPotentialOnewinUserIdText(text)) {
+        if (
+          result.platformCode === 'onewin' &&
+          (onewinDiscoveryEnabled || result.status !== 'none') &&
+          isPotentialOnewinUserIdText(text)
+        ) {
           const captureAction = reduceOnewinCaptureProbeAction({ ...metadata, text });
           let capture: TelegramPrivateActionResult | undefined;
           try {
@@ -962,7 +1013,15 @@ bot.on('message', async (context) => {
             isTelegramCbeSmsDepositStartCommand({ ...metadata, command: text })
           )
         ) {
-          await context.reply(onewinSelectionGuidanceText);
+          if (onewinDiscoveryEnabled) {
+            await context.reply(onewinSelectionGuidanceText);
+          } else {
+            const keyboard = await supportKeyboard();
+            await context.reply(
+              onewinReturnGuidanceText,
+              keyboard ? { reply_markup: keyboard } : undefined,
+            );
+          }
           return;
         }
       }
@@ -1417,6 +1476,15 @@ if (playerActions.enabled) {
       reduceTelegramDepositProofStatusCallbackAction(callbackMetadata) ??
       reduceTelegramPlayerRegistrationCallbackAction(callbackMetadata);
     await context.answerCallbackQuery();
+    if (
+      config.onewinCustomerFlowEnabled &&
+      !onewinDiscoveryEnabled &&
+      (onewinAction || onewinDepositMenuAction || onewinMethodAction)
+    ) {
+      const keyboard = await supportKeyboard();
+      await context.reply(onewinHiddenText, keyboard ? { reply_markup: keyboard } : undefined);
+      return;
+    }
     if (onewinAction) {
       await deliverPlayerAction(onewinAction, (replyText, keyboard) =>
         context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),

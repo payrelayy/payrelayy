@@ -380,11 +380,13 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
           'select (select count(*)::text from app.deposit_payment_claims) as claims,(select count(*)::text from app.onewin_owner_review_cases) as reviews',
         );
         expect(
-          (await one<{ eligible: boolean }>(
-            client,
-            'select app.onewin_duplicate_session_return_eligible($1::uuid) as eligible',
-            [duplicate.session.id],
-          )).eligible,
+          (
+            await one<{ eligible: boolean }>(
+              client,
+              'select app.onewin_duplicate_session_return_eligible($1::uuid) as eligible',
+              [duplicate.session.id],
+            )
+          ).eligible,
         ).toBe(false);
         const blocked = await one<{ state: string; platform_code: string }>(
           client,
@@ -408,11 +410,13 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
           [notice.notification_id, notice.lease_token],
         );
         expect(
-          (await one<{ eligible: boolean }>(
-            client,
-            'select app.onewin_duplicate_session_return_eligible($1::uuid) as eligible',
-            [duplicate.session.id],
-          )).eligible,
+          (
+            await one<{ eligible: boolean }>(
+              client,
+              'select app.onewin_duplicate_session_return_eligible($1::uuid) as eligible',
+              [duplicate.session.id],
+            )
+          ).eligible,
         ).toBe(true);
         const selectionEventId = await menuEvent(client, duplicate.telegramUserId);
         const selected = await one<{

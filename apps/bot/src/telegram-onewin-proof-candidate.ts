@@ -12,6 +12,11 @@ export interface OnewinProofSessionBinding {
   readonly providerCode: OnewinPaymentProviderCode;
 }
 
+/** A combined request freezes the displayed receivers before the payment method is known. */
+export interface OnewinCombinedProofRequestBinding {
+  readonly requestToken: string;
+}
+
 export interface OnewinSessionProofCandidateInput {
   readonly session: OnewinProofSessionBinding;
   readonly text: string;
@@ -41,6 +46,24 @@ export type OnewinSessionProofCandidate =
         'invalid_binding' | 'invalid_input' | 'selection_required' | 'wrong_method' | 'ask_ft';
     };
 
+export type OnewinCombinedProofCandidate =
+  | {
+      readonly kind: 'reference_candidate';
+      readonly requestToken: string;
+      readonly providerCode: OnewinPaymentProviderCode;
+      readonly sourceKind: TelebirrCandidateSourceKind;
+      readonly transactionReference: string;
+    }
+  | {
+      readonly kind: 'cbe_bank_v2_candidate';
+      readonly requestToken: string;
+      readonly providerCode: 'cbe_bank';
+      readonly sourceKind: TelebirrCandidateSourceKind;
+      readonly receiptUrl: string;
+      readonly claimedReference?: string;
+    }
+  | { readonly kind: 'invalid_binding' | 'invalid_input' | 'selection_required' | 'ask_ft' };
+
 const SESSION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}$/u;
 const PROVIDER_CODES: readonly OnewinPaymentProviderCode[] = ['telebirr', 'cbe_birr', 'cbe_bank'];
 const BARE_REFERENCE_PATTERN = /^[A-Za-z0-9]{8,32}$/u;
@@ -48,6 +71,51 @@ const BARE_REFERENCE_PATTERN = /^[A-Za-z0-9]{8,32}$/u;
 function labelBareReference(value: string): string {
   const trimmed = value.trim();
   return BARE_REFERENCE_PATTERN.test(trimmed) ? `Transaction ID: ${trimmed}` : value;
+}
+
+function parseProof(text: string, sourceKind: TelebirrCandidateSourceKind, caption?: string) {
+  if (
+    (sourceKind !== 'sms' && sourceKind !== 'ocr_text' && sourceKind !== 'pdf_text') ||
+    typeof text !== 'string' ||
+    !isBoundedTelegramDepositProofText(text) ||
+    (caption !== undefined &&
+      (sourceKind === 'sms' ||
+        typeof caption !== 'string' ||
+        !isBoundedTelegramDepositProofText(caption)))
+  )
+    return { kind: 'invalid_input' } as const;
+  const combined =
+    caption === undefined ? text : `${labelBareReference(caption)}\n${labelBareReference(text)}`;
+  return reduceTelegramAutoDepositProofInput(combined, sourceKind, true);
+}
+
+/** The reference shape nominates a method; the frozen request and source ledger verify it later. */
+export function reduceOnewinCombinedProofCandidate(input: {
+  readonly request: OnewinCombinedProofRequestBinding;
+  readonly text: string;
+  readonly sourceKind: TelebirrCandidateSourceKind;
+  readonly caption?: string;
+}): OnewinCombinedProofCandidate {
+  if (!SESSION_TOKEN_PATTERN.test(input.request.requestToken)) return { kind: 'invalid_binding' };
+  const candidate = parseProof(input.text, input.sourceKind, input.caption);
+  if (candidate.kind === 'candidate')
+    return {
+      kind: 'reference_candidate',
+      requestToken: input.request.requestToken,
+      providerCode: candidate.providerCode,
+      sourceKind: input.sourceKind,
+      transactionReference: candidate.transactionReference,
+    };
+  if (candidate.kind === 'cbe_bank_v2')
+    return {
+      kind: 'cbe_bank_v2_candidate',
+      requestToken: input.request.requestToken,
+      providerCode: 'cbe_bank',
+      sourceKind: input.sourceKind,
+      receiptUrl: candidate.receiptUrl,
+      ...(candidate.claimedReference ? { claimedReference: candidate.claimedReference } : {}),
+    };
+  return candidate;
 }
 
 /**
@@ -64,20 +132,7 @@ export function reduceOnewinSessionProofCandidate(
     !PROVIDER_CODES.includes(session.providerCode)
   )
     return { kind: 'invalid_binding' };
-  if (
-    (sourceKind !== 'sms' && sourceKind !== 'ocr_text' && sourceKind !== 'pdf_text') ||
-    typeof text !== 'string' ||
-    !isBoundedTelegramDepositProofText(text) ||
-    (caption !== undefined &&
-      (sourceKind === 'sms' ||
-        typeof caption !== 'string' ||
-        !isBoundedTelegramDepositProofText(caption)))
-  )
-    return { kind: 'invalid_input' };
-
-  const combined =
-    caption === undefined ? text : `${labelBareReference(caption)}\n${labelBareReference(text)}`;
-  const candidate = reduceTelegramAutoDepositProofInput(combined, sourceKind, true);
+  const candidate = parseProof(text, sourceKind, caption);
   if (candidate.kind === 'candidate') {
     if (candidate.providerCode !== session.providerCode) return { kind: 'wrong_method' };
     return {
@@ -106,7 +161,7 @@ export function reduceOnewinSessionProofCandidate(
 
 /** Guidance for a rejected customer candidate; every reply can carry the Support action. */
 export function presentOnewinProofCandidateFailure(
-  candidate: OnewinSessionProofCandidate,
+  candidate: OnewinSessionProofCandidate | OnewinCombinedProofCandidate,
 ): string | undefined {
   switch (candidate.kind) {
     case 'reference_candidate':

@@ -5,7 +5,10 @@ import type {
   TelegramPrivateActionResult,
 } from '@fetanagent/contracts';
 
-type Delivery = Extract<TelegramPrivateActionResult, { readonly outcome: 'onewin_media_delivery' }>;
+type Delivery = Extract<
+  TelegramPrivateActionResult,
+  { readonly outcome: 'onewin_media_delivery' | 'onewin_combined_media_delivery' }
+>;
 
 export interface TelegramOnewinMediaWorkerDependencies {
   readonly request: (action: TelegramPrivateActionEnvelope) => Promise<TelegramPrivateActionResult>;
@@ -19,7 +22,10 @@ export async function processOneTelegramOnewinMedia(
 ): Promise<'none' | 'processed'> {
   const claimed = await dependencies.request({ version: 1, kind: 'onewin_media_claim' });
   if (claimed.outcome === 'onewin_media_none') return 'none';
-  if (claimed.outcome !== 'onewin_media_delivery')
+  if (
+    claimed.outcome !== 'onewin_media_delivery' &&
+    claimed.outcome !== 'onewin_combined_media_delivery'
+  )
     throw new Error('Unexpected 1win media claim result.');
   let processingResult: 'complete' | 'retry' = 'complete';
   try {

@@ -347,7 +347,7 @@ describe('inert 1win account menu', () => {
     expect(presentation.text).toContain('🎮 1win User ID: 123456789');
     expect(presentation.text).toContain('Pay before Jan 2, 3:00 PM (Ethiopia time).');
     expect(presentation.text).toContain('After paying, send your receipt or reference here.');
-    expect(presentation.text).toContain('For CBE Bank, you can send the official v2 receipt link');
+    expect(presentation.text).toContain('For CBE Bank, send the receipt link or full bank SMS.');
     expect(presentation.text).not.toMatch(/not yet verified|payment request expires|UTC/iu);
     expect(presentation.text).not.toContain(result.sessionToken);
     expect(
@@ -371,6 +371,54 @@ describe('inert 1win account menu', () => {
       kind: 'support',
       text: '⚠️ This reference is already used or being reviewed. Do not pay again. Contact /support.',
     });
+  });
+  it('shows one simple 1win card with every admitted method and its User ID', async () => {
+    const result = {
+      version: 1 as const,
+      outcome: 'onewin_combined_destination' as const,
+      requestToken: 'A'.repeat(22),
+      selectedUserId: '123456789',
+      receivers: [
+        {
+          providerCode: 'telebirr' as const,
+          providerName: 'TeleBirr' as const,
+          receiverAccountHolderName: 'Official Receiver',
+          receiverAccountReference: '1234567890',
+          receiverAccountMasked: '***7890',
+        },
+        {
+          providerCode: 'cbe_birr' as const,
+          providerName: 'CBE Birr' as const,
+          receiverAccountHolderName: 'Official Receiver',
+          receiverAccountReference: '12345678901',
+          receiverAccountMasked: '***8901',
+        },
+        {
+          providerCode: 'cbe_bank' as const,
+          providerName: 'CBE Bank' as const,
+          receiverAccountHolderName: 'Official Receiver',
+          receiverAccountReference: '1234567890123',
+          receiverAccountMasked: '***0123',
+        },
+      ],
+      minimumAmountMinor: '10000' as const,
+      maximumAmountMinor: '2500000' as const,
+      paymentDeadline: '2027-01-02T12:00:00.000Z',
+      acceptsPayments: true as const,
+    };
+    const presentation = await presentOnewinPrivateActionResult(result, {
+      supportContactUrl: BOT_PUBLIC_SUPPORT_CONTACT_URL,
+      now: new Date('2027-01-02T11:00:00.000Z'),
+    });
+    expect(presentation.kind).toBe('message');
+    if (presentation.kind !== 'message') throw new Error('Expected payment instructions.');
+    expect(presentation.text).toContain('1win User ID: 123456789');
+    expect(presentation.text).toContain('TeleBirr\nName: Official Receiver\nNumber: 1234567890');
+    expect(presentation.text).toContain('CBE Birr\nName: Official Receiver\nNumber: 12345678901');
+    expect(presentation.text).toContain('CBE Bank\nName: Official Receiver\nNumber: 1234567890123');
+    expect(presentation.text).toContain('For CBE Bank, send the receipt link or full bank SMS.');
+    expect(presentation.text).not.toMatch(/not yet verified|unconfirmed|choose a payment method|v2/iu);
+    expect(presentation.text).not.toContain(result.requestToken);
   });
   it('acknowledges only candidate intake and reserves review wording for a durable decision', async () => {
     const options = { supportContactUrl: BOT_PUBLIC_SUPPORT_CONTACT_URL };
@@ -455,7 +503,7 @@ describe('inert 1win account menu', () => {
         { version: 1, outcome: 'onewin_cbe_bank_v2_reference_needed' },
         options,
       ),
-    ).toMatchObject({ kind: 'support', text: expect.stringContaining('official v2 receipt link') });
+    ).toMatchObject({ kind: 'support', text: expect.stringContaining('receipt link or full bank SMS') });
     expect(
       await presentOnewinPrivateActionResult(
         { version: 1, outcome: 'onewin_payment_proof_invalid' },

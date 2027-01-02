@@ -46,6 +46,39 @@ describe('separate 1win media worker', () => {
     ]);
   });
 
+  it('keeps a combined request bound to the leased media update', async () => {
+    const combined = {
+      ...delivery,
+      outcome: 'onewin_combined_media_delivery' as const,
+      requestToken: 'B'.repeat(22),
+    };
+    const {
+      providerCode: _providerCode,
+      sessionToken: _sessionToken,
+      ...combinedDelivery
+    } = combined;
+    const actions: TelegramPrivateActionEnvelope[] = [];
+    const process = vi.fn(async () => {});
+    await expect(
+      processOneTelegramOnewinMedia({
+        request: async (action) => {
+          actions.push(action);
+          return action.kind === 'onewin_media_claim'
+            ? combinedDelivery
+            : { version: 1, outcome: 'deposit_media_completed', accepted: true };
+        },
+        process,
+      }),
+    ).resolves.toBe('processed');
+    expect(process).toHaveBeenCalledWith(combinedDelivery);
+    expect(actions.at(-1)).toMatchObject({
+      kind: 'deposit_media_complete',
+      updateId: delivery.updateId,
+      leaseToken: delivery.leaseToken,
+      processingResult: 'complete',
+    });
+  });
+
   it('retries the leased 1win job when OCR or protected capture fails', async () => {
     const actions: TelegramPrivateActionEnvelope[] = [];
     const request = async (

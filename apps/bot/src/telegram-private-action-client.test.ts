@@ -204,6 +204,70 @@ describe('Telegram private-action bot client', () => {
     ])
       await expect(deliver(invalid)).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
   });
+  it('accepts a combined request only on its own action with frozen ordered receivers', async () => {
+    const requestToken = 'A'.repeat(22);
+    const destination = {
+      version: 1,
+      outcome: 'onewin_combined_destination',
+      requestToken,
+      selectedUserId: '123456789',
+      receivers: [
+        {
+          providerCode: 'telebirr',
+          providerName: 'TeleBirr',
+          receiverAccountHolderName: 'Official Receiver',
+          receiverAccountReference: '1234567890',
+          receiverAccountMasked: '***7890',
+        },
+        {
+          providerCode: 'cbe_birr',
+          providerName: 'CBE Birr',
+          receiverAccountHolderName: 'Official Receiver',
+          receiverAccountReference: '12345678901',
+          receiverAccountMasked: '***8901',
+        },
+      ],
+      minimumAmountMinor: '10000',
+      maximumAmountMinor: '2500000',
+      paymentDeadline: '2027-01-02T12:00:00.000Z',
+      acceptsPayments: true,
+    };
+    const deliver = (kind: TelegramPrivateActionEnvelope['kind'], result: unknown) =>
+      deliverTelegramPrivateAction({ ...action, kind } as TelegramPrivateActionEnvelope, config, {
+        fetch: async () => ({ status: 200, json: async () => result }),
+      });
+    await expect(deliver('onewin_combined_start_command', destination)).resolves.toEqual(
+      destination,
+    );
+    await expect(deliver('onewin_menu_command', destination)).rejects.toBeInstanceOf(
+      TelegramPrivateActionDeliveryError,
+    );
+    await expect(
+      deliver('onewin_combined_start_command', {
+        ...destination,
+        receivers: [...destination.receivers].reverse(),
+      }),
+    ).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+    const descriptor = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'combined_active',
+      platformCode: 'onewin',
+      sessionToken: null,
+      providerCode: null,
+      requestToken,
+      paymentDeadline: destination.paymentDeadline,
+    };
+    await expect(deliver('onewin_payment_session_descriptor_command', descriptor)).resolves.toEqual(
+      descriptor,
+    );
+    await expect(
+      deliver('onewin_payment_session_descriptor_command', {
+        ...descriptor,
+        providerCode: 'telebirr',
+      }),
+    ).rejects.toBeInstanceOf(TelegramPrivateActionDeliveryError);
+  });
   it('accepts only a bounded server-admitted 1win payment destination', async () => {
     const destination = {
       version: 1,

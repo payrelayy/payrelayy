@@ -120,7 +120,10 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
       typeof value.newlyEnqueued === 'boolean'
       ? (value as unknown as TelegramPrivateActionResult)
       : undefined;
-  if (value.outcome === 'onewin_media_enqueued')
+  if (
+    value.outcome === 'onewin_media_enqueued' ||
+    value.outcome === 'onewin_combined_media_enqueued'
+  )
     return keys.length === 4 &&
       typeof value.accepted === 'boolean' &&
       typeof value.newlyEnqueued === 'boolean'
@@ -167,13 +170,16 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
       ? (value as unknown as TelegramPrivateActionResult)
       : undefined;
   }
-  if (value.outcome === 'onewin_media_delivery') {
+  if (
+    value.outcome === 'onewin_media_delivery' ||
+    value.outcome === 'onewin_combined_media_delivery'
+  ) {
     const validId = (id: unknown, zero: boolean): id is string =>
       typeof id === 'string' &&
       /^(?:0|[1-9][0-9]{0,15})$/u.test(id) &&
       BigInt(id) <= 9007199254740991n &&
       (zero || id !== '0');
-    return keys.length === 11 &&
+    return keys.length === (value.outcome === 'onewin_media_delivery' ? 11 : 10) &&
       validId(value.updateId, true) &&
       validId(value.privateChatId, false) &&
       typeof value.leaseToken === 'string' &&
@@ -192,11 +198,13 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
         (typeof value.caption === 'string' &&
           Array.from(value.caption).length <= 1024 &&
           !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value.caption))) &&
-      (value.providerCode === 'telebirr' ||
-        value.providerCode === 'cbe_birr' ||
-        value.providerCode === 'cbe_bank') &&
-      typeof value.sessionToken === 'string' &&
-      /^[A-Za-z0-9_-]{22}$/u.test(value.sessionToken)
+      (value.outcome === 'onewin_media_delivery'
+        ? (value.providerCode === 'telebirr' ||
+            value.providerCode === 'cbe_birr' ||
+            value.providerCode === 'cbe_bank') &&
+          typeof value.sessionToken === 'string' &&
+          /^[A-Za-z0-9_-]{22}$/u.test(value.sessionToken)
+        : typeof value.requestToken === 'string' && /^[A-Za-z0-9_-]{22}$/u.test(value.requestToken))
       ? (value as unknown as TelegramPrivateActionResult)
       : undefined;
   }
@@ -523,6 +531,24 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
       : undefined;
   }
   if (value.outcome === 'onewin_payment_session_descriptor') {
+    if (typeof value.status === 'string' && value.status.startsWith('combined_')) {
+      const deadline = value.paymentDeadline;
+      return keys.length === 8 &&
+        (value.status === 'combined_active' ||
+          value.status === 'combined_proof_pending' ||
+          value.status === 'combined_expired_review' ||
+          value.status === 'combined_correction_pending') &&
+        value.platformCode === 'onewin' &&
+        value.sessionToken === null &&
+        value.providerCode === null &&
+        typeof value.requestToken === 'string' &&
+        /^[A-Za-z0-9_-]{22}$/u.test(value.requestToken) &&
+        typeof deadline === 'string' &&
+        !Number.isNaN(Date.parse(deadline)) &&
+        new Date(deadline).toISOString() === deadline
+        ? (value as unknown as TelegramPrivateActionResult)
+        : undefined;
+    }
     if (keys.length !== 7) return undefined;
     if (value.status === 'none')
       return (value.platformCode === 'onewin' || value.platformCode === 'kemerbet') &&
@@ -585,6 +611,22 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
       value.maximumAmountMinor === '2500000' &&
       typeof deadline === 'string' &&
       /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/u.test(deadline) &&
+      !Number.isNaN(Date.parse(deadline)) &&
+      new Date(deadline).toISOString() === deadline &&
+      value.acceptsPayments === true
+      ? (value as unknown as TelegramPrivateActionResult)
+      : undefined;
+  }
+  if (value.outcome === 'onewin_combined_destination') {
+    const deadline = value.paymentDeadline;
+    return keys.length === 9 &&
+      typeof value.requestToken === 'string' &&
+      /^[A-Za-z0-9_-]{22}$/u.test(value.requestToken) &&
+      validOnewinUserId(value.selectedUserId) &&
+      validCombinedReceivers(value.receivers) &&
+      value.minimumAmountMinor === '10000' &&
+      value.maximumAmountMinor === '2500000' &&
+      typeof deadline === 'string' &&
       !Number.isNaN(Date.parse(deadline)) &&
       new Date(deadline).toISOString() === deadline &&
       value.acceptsPayments === true
@@ -928,7 +970,9 @@ export async function deliverTelegramPrivateAction(
             ? 1_500
             : action.kind === 'cbe_bank_v2_proof_command' ||
                 action.kind === 'onewin_cbe_bank_v2_command' ||
-                action.kind === 'onewin_media_cbe_bank_v2_candidate'
+                action.kind === 'onewin_media_cbe_bank_v2_candidate' ||
+                action.kind === 'onewin_combined_cbe_bank_v2_command' ||
+                action.kind === 'onewin_combined_media_cbe_bank_v2_candidate'
               ? 12_000
               : 5_000,
         ),
@@ -950,12 +994,22 @@ export async function deliverTelegramPrivateAction(
         ? action.providerCode
         : action.kind === 'onewin_cbe_bank_v2_command'
           ? 'cbe_bank'
-          : undefined;
+          : action.kind === 'onewin_combined_reference_command' ||
+              action.kind === 'onewin_combined_media_reference_candidate'
+            ? action.providerCode
+            : action.kind === 'onewin_combined_cbe_bank_v2_command' ||
+                action.kind === 'onewin_combined_media_cbe_bank_v2_candidate'
+              ? 'cbe_bank'
+              : undefined;
     const onewinProofAction =
       action.kind === 'onewin_payment_reference_command' ||
       action.kind === 'onewin_cbe_bank_v2_command' ||
       action.kind === 'onewin_media_reference_candidate' ||
-      action.kind === 'onewin_media_cbe_bank_v2_candidate';
+      action.kind === 'onewin_media_cbe_bank_v2_candidate' ||
+      action.kind === 'onewin_combined_reference_command' ||
+      action.kind === 'onewin_combined_cbe_bank_v2_command' ||
+      action.kind === 'onewin_combined_media_reference_candidate' ||
+      action.kind === 'onewin_combined_media_cbe_bank_v2_candidate';
     if (
       !result ||
       (result.outcome === 'deposit_platform_mode' &&
@@ -969,9 +1023,13 @@ export async function deliverTelegramPrivateAction(
         action.kind !== 'onewin_outcome_claim') ||
       (result.outcome === 'onewin_outcome_completed' &&
         action.kind !== 'onewin_outcome_complete') ||
-      ((result.outcome === 'onewin_media_none' || result.outcome === 'onewin_media_delivery') &&
+      ((result.outcome === 'onewin_media_none' ||
+        result.outcome === 'onewin_media_delivery' ||
+        result.outcome === 'onewin_combined_media_delivery') &&
         action.kind !== 'onewin_media_claim') ||
       (result.outcome === 'onewin_media_enqueued' && action.kind !== 'onewin_media_enqueue') ||
+      (result.outcome === 'onewin_combined_media_enqueued' &&
+        action.kind !== 'onewin_combined_media_enqueue') ||
       (result.outcome === 'onewin_media_binding' &&
         action.kind !== 'onewin_media_binding_lookup') ||
       (result.outcome === 'onewin_payment_session_descriptor' &&
@@ -979,15 +1037,20 @@ export async function deliverTelegramPrivateAction(
       (result.outcome === 'onewin_payment_candidate_received' &&
         (!onewinProofAction ||
           (onewinProofProvider !== undefined && result.providerCode !== onewinProofProvider) ||
-          (action.kind === 'onewin_media_cbe_bank_v2_candidate' &&
+          ((action.kind === 'onewin_media_cbe_bank_v2_candidate' ||
+            action.kind === 'onewin_combined_media_cbe_bank_v2_candidate') &&
             result.providerCode !== 'cbe_bank'))) ||
       (result.outcome === 'onewin_cbe_bank_v2_reference_needed' &&
         action.kind !== 'onewin_cbe_bank_v2_command' &&
-        action.kind !== 'onewin_media_cbe_bank_v2_candidate') ||
+        action.kind !== 'onewin_media_cbe_bank_v2_candidate' &&
+        action.kind !== 'onewin_combined_cbe_bank_v2_command' &&
+        action.kind !== 'onewin_combined_media_cbe_bank_v2_candidate') ||
       (result.outcome === 'onewin_payment_proof_invalid' && !onewinProofAction) ||
       (result.outcome === 'onewin_payment_destination' &&
         (action.kind !== 'onewin_payment_method_command' ||
-          result.providerCode !== action.providerCode))
+          result.providerCode !== action.providerCode)) ||
+      (result.outcome === 'onewin_combined_destination' &&
+        action.kind !== 'onewin_combined_start_command')
     )
       throw new TelegramPrivateActionDeliveryError(false);
     return result;

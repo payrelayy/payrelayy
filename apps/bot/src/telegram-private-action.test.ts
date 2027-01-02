@@ -10,6 +10,7 @@ import {
   isTelegramCbeSmsDepositStartCommand,
   isTelegramSavedPlayerChangeCallback,
   reduceOnewinCaptureProbeAction,
+  reduceOnewinCombinedTextProofAction,
   reduceKemerbetMenuCallbackAction,
   reduceOnewinDepositMenuCallbackAction,
   reduceOnewinMenuCallbackAction,
@@ -70,7 +71,10 @@ import {
   TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA,
   TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
 } from './telegram-onewin-account.js';
-import { reduceOnewinSessionProofCandidate } from './telegram-onewin-proof-candidate.js';
+import {
+  reduceOnewinCombinedProofCandidate,
+  reduceOnewinSessionProofCandidate,
+} from './telegram-onewin-proof-candidate.js';
 
 const privateMetadata = {
   updateId: 123456,
@@ -322,6 +326,39 @@ describe('private Telegram action reducers', () => {
         privateMetadata,
         { ...descriptor, sessionToken: 'B'.repeat(22) },
         reference,
+      ),
+    ).toBeUndefined();
+  });
+  it('accepts a late combined receipt for Owner review using its original request', () => {
+    const requestToken = 'A'.repeat(22);
+    const candidate = reduceOnewinCombinedProofCandidate({
+      request: { requestToken },
+      sourceKind: 'sms',
+      text: 'AB12CD3456',
+    });
+    const descriptor = {
+      version: 1 as const,
+      outcome: 'onewin_payment_session_descriptor' as const,
+      status: 'combined_expired_review' as const,
+      platformCode: 'onewin' as const,
+      sessionToken: null,
+      providerCode: null,
+      requestToken,
+      paymentDeadline: '2027-01-02T12:00:00.000Z',
+    };
+    expect(
+      reduceOnewinCombinedTextProofAction(privateMetadata, descriptor, candidate),
+    ).toMatchObject({
+      kind: 'onewin_combined_reference_command',
+      requestToken,
+      providerCode: 'telebirr',
+      transactionReference: 'AB12CD3456',
+    });
+    expect(
+      reduceOnewinCombinedTextProofAction(
+        privateMetadata,
+        { ...descriptor, status: 'combined_correction_pending' },
+        candidate,
       ),
     ).toBeUndefined();
   });

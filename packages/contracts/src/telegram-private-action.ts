@@ -117,6 +117,15 @@ export type TelegramPrivateActionEnvelope =
       readonly fileSize: number | null;
       readonly caption: string | null;
     })
+  | (TelegramPrivateActionIdentity & {
+      /** Bind a combined 1win request before OCR; method detection occurs after extraction. */
+      readonly kind: 'onewin_combined_media_enqueue';
+      readonly requestToken: string;
+      readonly fileId: string;
+      readonly fileKind: 'photo' | 'image' | 'pdf';
+      readonly fileSize: number | null;
+      readonly caption: string | null;
+    })
   | {
       readonly version: 1;
       /** OCR worker checks the exact media lease; no current UI selection is consulted. */
@@ -134,6 +143,22 @@ export type TelegramPrivateActionEnvelope =
   | {
       readonly version: 1;
       readonly kind: 'onewin_media_cbe_bank_v2_candidate';
+      readonly updateId: string;
+      readonly leaseToken: string;
+      readonly receiptUrl: string;
+      readonly claimedReference?: string;
+    }
+  | {
+      readonly version: 1;
+      readonly kind: 'onewin_combined_media_reference_candidate';
+      readonly updateId: string;
+      readonly leaseToken: string;
+      readonly providerCode: DepositProofProviderCode;
+      readonly transactionReference: string;
+    }
+  | {
+      readonly version: 1;
+      readonly kind: 'onewin_combined_media_cbe_bank_v2_candidate';
       readonly updateId: string;
       readonly leaseToken: string;
       readonly receiptUrl: string;
@@ -306,6 +331,26 @@ export type TelegramPrivateActionEnvelope =
       readonly providerCode: DepositProofProviderCode;
     })
   | (TelegramPrivateActionIdentity & {
+      /** Open one 1win request with frozen receiver details for every ready method. */
+      readonly kind: 'onewin_combined_start_command';
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Customer evidence only; SQL chooses a frozen method from the detected reference. */
+      readonly kind: 'onewin_combined_reference_command';
+      readonly requestToken: string;
+      readonly providerCode: DepositProofProviderCode;
+      readonly proofKind: 'text' | 'photo' | 'document';
+      readonly transactionReference: string;
+    })
+  | (TelegramPrivateActionIdentity & {
+      /** Official bank URL nominates a reference for a frozen combined 1win request. */
+      readonly kind: 'onewin_combined_cbe_bank_v2_command';
+      readonly requestToken: string;
+      readonly proofKind: 'v2_link' | 'photo' | 'document';
+      readonly receiptUrl: string;
+      readonly claimedReference?: string;
+    })
+  | (TelegramPrivateActionIdentity & {
       /** Customer evidence only; SQL binds the original event to this 1win session. */
       readonly kind: 'onewin_payment_reference_command';
       readonly sessionToken: string;
@@ -440,6 +485,12 @@ export type TelegramPrivateActionResult =
     }
   | {
       readonly version: 1;
+      readonly outcome: 'onewin_combined_media_enqueued';
+      readonly accepted: boolean;
+      readonly newlyEnqueued: boolean;
+    }
+  | {
+      readonly version: 1;
       readonly outcome: 'onewin_media_binding';
       readonly providerCode: DepositProofProviderCode | null;
       readonly sessionToken: string | null;
@@ -456,6 +507,18 @@ export type TelegramPrivateActionResult =
       readonly caption: string | null;
       readonly providerCode: DepositProofProviderCode;
       readonly sessionToken: string;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_combined_media_delivery';
+      readonly updateId: string;
+      readonly leaseToken: string;
+      readonly privateChatId: string;
+      readonly fileId: string;
+      readonly fileKind: 'photo' | 'image' | 'pdf';
+      readonly fileSize: number | null;
+      readonly caption: string | null;
+      readonly requestToken: string;
     }
   | {
       readonly version: 1;
@@ -638,6 +701,20 @@ export type TelegramPrivateActionResult =
     }
   | {
       readonly version: 1;
+      readonly outcome: 'onewin_payment_session_descriptor';
+      readonly status:
+        | 'combined_active'
+        | 'combined_proof_pending'
+        | 'combined_expired_review'
+        | 'combined_correction_pending';
+      readonly platformCode: 'onewin' | 'kemerbet';
+      readonly sessionToken: null;
+      readonly providerCode: null;
+      readonly requestToken: string;
+      readonly paymentDeadline: string;
+    }
+  | {
+      readonly version: 1;
       readonly outcome:
         'onewin_user_id_prompt' | 'onewin_user_id_confirmation_needed' | 'onewin_user_id_mismatch';
       readonly purpose: 'selection' | 'correction';
@@ -661,6 +738,23 @@ export type TelegramPrivateActionResult =
       readonly receiverAccountHolderName: string;
       readonly receiverAccountReference: string;
       readonly receiverAccountMasked: string;
+      readonly minimumAmountMinor: '10000';
+      readonly maximumAmountMinor: '2500000';
+      readonly paymentDeadline: string;
+      readonly acceptsPayments: true;
+    }
+  | {
+      readonly version: 1;
+      readonly outcome: 'onewin_combined_destination';
+      readonly requestToken: string;
+      readonly selectedUserId: string;
+      readonly receivers: readonly {
+        readonly providerCode: DepositProofProviderCode;
+        readonly providerName: 'TeleBirr' | 'CBE Birr' | 'CBE Bank';
+        readonly receiverAccountHolderName: string;
+        readonly receiverAccountReference: string;
+        readonly receiverAccountMasked: string;
+      }[];
       readonly minimumAmountMinor: '10000';
       readonly maximumAmountMinor: '2500000';
       readonly paymentDeadline: string;

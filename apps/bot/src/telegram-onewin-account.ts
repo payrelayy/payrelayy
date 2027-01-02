@@ -10,7 +10,7 @@ import { loadTelegramWithdrawalContact } from './telegram-withdrawal-contact.js'
 
 export const ONEWIN_PLATFORM_CODE = 'onewin';
 export const ONEWIN_CBE_BANK_V2_RETRY_TEXT =
-  '⚠️ I couldn’t confirm this CBE Bank receipt yet. Send the official v2 receipt link or full CBE SMS containing it. If you already paid, contact /support. We’ll update you here.';
+  '⚠️ I couldn’t confirm this CBE Bank receipt yet. Send the receipt link or full bank SMS. If you already paid, contact /support. We’ll update you here.';
 export const ONEWIN_USER_ID_INPUT_TEXT = '🎮 Send your 1win User ID.';
 /** Deliberately distinct from the existing KemerBet callback and gated off by default. */
 export const TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA = 'onewin.deposit.v1';
@@ -270,9 +270,11 @@ type PresentableOnewinPrivateActionResult = Exclude<
       | 'onewin_payment_session_probe'
       | 'onewin_payment_session_descriptor'
       | 'onewin_media_enqueued'
+      | 'onewin_combined_media_enqueued'
       | 'onewin_media_binding'
       | 'onewin_media_none'
       | 'onewin_media_delivery'
+      | 'onewin_combined_media_delivery'
       | 'onewin_outcome_none'
       | 'onewin_outcome_delivery'
       | 'onewin_outcome_completed';
@@ -291,6 +293,8 @@ export function isOnewinPrivateActionResult(
     result.outcome !== 'onewin_media_binding' &&
     result.outcome !== 'onewin_media_none' &&
     result.outcome !== 'onewin_media_delivery' &&
+    result.outcome !== 'onewin_combined_media_enqueued' &&
+    result.outcome !== 'onewin_combined_media_delivery' &&
     result.outcome !== 'onewin_outcome_none' &&
     result.outcome !== 'onewin_outcome_delivery' &&
     result.outcome !== 'onewin_outcome_completed'
@@ -387,7 +391,43 @@ export async function presentOnewinPrivateActionResult(
           'Check the receiver name before paying.',
           'After paying, send your receipt or reference here.',
           ...(result.providerCode === 'cbe_bank'
-            ? ['For CBE Bank, you can send the official v2 receipt link or the full CBE SMS.']
+            ? ['For CBE Bank, send the receipt link or full bank SMS.']
+            : []),
+        ].join('\n'),
+      };
+    }
+    case 'onewin_combined_destination': {
+      if (Date.parse(result.paymentDeadline) <= (options.now ?? new Date()).getTime())
+        return {
+          kind: 'support',
+          text: '⚠️ This 1win payment request expired. Please contact /support if you already paid.',
+        };
+      const deadline = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Africa/Addis_Ababa',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      }).format(new Date(result.paymentDeadline));
+      return {
+        kind: 'message',
+        text: [
+          '💰 1win deposit',
+          'Send 100–25,000 ETB using one method.',
+          ...result.receivers.flatMap((receiver) => [
+            '',
+            receiver.providerName,
+            `Name: ${receiver.receiverAccountHolderName}`,
+            `Number: ${receiver.receiverAccountReference}`,
+          ]),
+          '',
+          `🎮 1win User ID: ${result.selectedUserId}`,
+          `Pay before ${deadline} (Ethiopia time).`,
+          'Check the receiver name before paying.',
+          'After paying, send your receipt or reference here.',
+          ...(result.receivers.some((receiver) => receiver.providerCode === 'cbe_bank')
+            ? ['For CBE Bank, send the receipt link or full bank SMS.']
             : []),
         ].join('\n'),
       };

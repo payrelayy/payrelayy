@@ -241,6 +241,59 @@ describe('provisional 1win User ID actions', () => {
         parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action))),
       ).toBeUndefined();
   });
+
+  it('accepts combined 1win proof bindings without a customer-selected method', () => {
+    const requestToken = 'AAAAAAAAAAAAAAAAAAAAAA';
+    const leaseToken = '58eeef22-21eb-4fe6-9f64-8637daed6874';
+    const actions = [
+      { ...identity, kind: 'onewin_combined_start_command' },
+      {
+        ...identity,
+        kind: 'onewin_combined_reference_command',
+        requestToken,
+        providerCode: 'cbe_birr',
+        proofKind: 'text',
+        transactionReference: 'ABCDEF1234',
+      },
+      {
+        ...identity,
+        kind: 'onewin_combined_cbe_bank_v2_command',
+        requestToken,
+        proofKind: 'v2_link',
+        receiptUrl: v2ReceiptUrl,
+      },
+      {
+        ...identity,
+        kind: 'onewin_combined_media_enqueue',
+        requestToken,
+        fileId: 'telegram-file',
+        fileKind: 'photo',
+        fileSize: 1024,
+        caption: null,
+      },
+      {
+        version: 1,
+        kind: 'onewin_combined_media_reference_candidate',
+        updateId: identity.updateId,
+        leaseToken,
+        providerCode: 'telebirr',
+        transactionReference: 'ABCDEF1234',
+      },
+    ];
+    for (const action of actions)
+      expect(parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action)))).toEqual(
+        action,
+      );
+    for (const action of [
+      { ...actions[1], providerCode: 'cbe_bank' },
+      { ...actions[1], platformCode: 'kemerbet' },
+      { ...actions[3], providerCode: 'telebirr' },
+      { ...actions[4], leaseToken: 'invalid' },
+    ])
+      expect(
+        parseTelegramPrivateActionEnvelope(Buffer.from(JSON.stringify(action))),
+      ).toBeUndefined();
+  });
 });
 
 describe('CBE Bank v2 receipt action', () => {

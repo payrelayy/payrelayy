@@ -33,6 +33,13 @@ export const CAPTURE_LEASED_TELEGRAM_ONEWIN_MEDIA_CANDIDATE_SQL = `
     $7::smallint,$8::smallint,$9::text,$10::text,$11::text
   )
 `;
+export const CAPTURE_LEASED_TELEGRAM_ONEWIN_COMBINED_MEDIA_CANDIDATE_SQL = `
+  select candidate_id, proof_status, submitted_at, request_replayed, duplicate_state
+  from app.capture_leased_telegram_onewin_combined_media_candidate(
+    $1::bigint,$2::uuid,$3::text,$4::text,$5::text,$6::text,
+    $7::smallint,$8::smallint,$9::text,$10::text,$11::text
+  )
+`;
 
 export interface OnewinCandidateDatabase {
   query(query: string, values: readonly unknown[]): Promise<{ readonly rows: readonly unknown[] }>;
@@ -48,6 +55,11 @@ export async function captureTelegramOnewinPaymentCandidate(
   config: ApiConfig,
   v2Token?: string,
   lease?: { readonly updateId: string; readonly leaseToken: string },
+  combinedLease?: {
+    readonly updateId: string;
+    readonly leaseToken: string;
+    readonly parentRequestId: string;
+  },
 ): Promise<Extract<TelegramPrivateActionResult, { outcome: 'onewin_payment_candidate_received' }>> {
   const runtime = config.telegramPlayerActionRuntime;
   const reference = transactionReference.toUpperCase();
@@ -62,7 +74,9 @@ export async function captureTelegramOnewinPaymentCandidate(
     !UUID.test(paymentSessionId) ||
     !REFERENCE.test(reference) ||
     (providerCode === 'cbe_bank' && !FT.test(reference)) ||
-    (v2Token !== undefined && providerCode !== 'cbe_bank')
+    (v2Token !== undefined && providerCode !== 'cbe_bank') ||
+    (lease !== undefined && combinedLease !== undefined) ||
+    (combinedLease !== undefined && !UUID.test(combinedLease.parentRequestId))
   )
     throw new Error('The 1win payment candidate intake is unavailable.');
   const secrets = {
@@ -83,9 +97,12 @@ export async function captureTelegramOnewinPaymentCandidate(
           secrets,
         });
   const semanticHmac = createTelegramActionSemanticHmac({
-    consumer: 'capture_telegram_onewin_payment_candidate',
+    consumer:
+      combinedLease === undefined
+        ? 'capture_telegram_onewin_payment_candidate'
+        : 'capture_leased_telegram_onewin_combined_media_candidate',
     originInboundEventId,
-    paymentSessionId,
+    paymentSessionId: combinedLease?.parentRequestId ?? paymentSessionId,
     providerCode,
     referenceFingerprint: protectedReference.fingerprint,
     referenceMasked: protectedReference.masked,
@@ -95,13 +112,17 @@ export async function captureTelegramOnewinPaymentCandidate(
     semanticHmacSecret: config.telegramActionCapability.semanticHmacSecret,
   });
   const response = await database.query(
-    lease === undefined
-      ? CAPTURE_TELEGRAM_ONEWIN_PAYMENT_CANDIDATE_SQL
-      : CAPTURE_LEASED_TELEGRAM_ONEWIN_MEDIA_CANDIDATE_SQL,
+    combinedLease !== undefined
+      ? CAPTURE_LEASED_TELEGRAM_ONEWIN_COMBINED_MEDIA_CANDIDATE_SQL
+      : lease === undefined
+        ? CAPTURE_TELEGRAM_ONEWIN_PAYMENT_CANDIDATE_SQL
+        : CAPTURE_LEASED_TELEGRAM_ONEWIN_MEDIA_CANDIDATE_SQL,
     [
-      ...(lease === undefined
-        ? [originInboundEventId, paymentSessionId]
-        : [lease.updateId, lease.leaseToken]),
+      ...(combinedLease !== undefined
+        ? [combinedLease.updateId, combinedLease.leaseToken]
+        : lease === undefined
+          ? [originInboundEventId, paymentSessionId]
+          : [lease.updateId, lease.leaseToken]),
       providerCode,
       protectedReference.ciphertext,
       protectedReference.fingerprint,

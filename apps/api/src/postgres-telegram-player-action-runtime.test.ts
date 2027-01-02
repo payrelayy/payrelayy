@@ -677,17 +677,19 @@ describe('default-off 1win account boundary', () => {
     const sessionId = 'bd33c306-7d7a-44a1-a124-73458f0e901f';
     const deadline = new Date('2027-01-01T23:00:00.000Z');
     const query = vi.fn(async (sql: string) => ({
-      rows: sql.includes('has_function_privilege')
-        ? [{ ready: true }]
-        : [
-            {
-              payment_session_id: sessionId,
-              provider_code: 'cbe_bank',
-              payment_deadline_at: deadline,
-              status: 'expired_review',
-              platform_code: 'onewin',
-            },
-          ],
+      rows: sql.includes('app.admit_telegram_onewin_combined_request(uuid)')
+        ? [{ ready: false }]
+        : sql.includes('has_function_privilege')
+          ? [{ ready: true }]
+          : [
+              {
+                payment_session_id: sessionId,
+                provider_code: 'cbe_bank',
+                payment_deadline_at: deadline,
+                status: 'expired_review',
+                platform_code: 'onewin',
+              },
+            ],
     }));
     const runtime = createPostgresTelegramPlayerActionRuntimeCore(enabledConfig, {
       query,
@@ -703,7 +705,7 @@ describe('default-off 1win account boundary', () => {
       providerCode: 'cbe_bank',
       paymentDeadline: deadline.toISOString(),
     });
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledTimes(2);
     expect(query).toHaveBeenCalledWith(
       expect.stringContaining('probe_telegram_deposit_platform_for_update'),
       ['20', '20', '10'],
@@ -717,6 +719,8 @@ describe('default-off 1win account boundary', () => {
   it('keeps a selected 1win platform in a descriptor even without an active payment session', async () => {
     const runtime = createPostgresTelegramPlayerActionRuntimeCore(enabledConfig, {
       async query(sql) {
+        if (sql.includes('app.admit_telegram_onewin_combined_request(uuid)'))
+          return { rows: [{ ready: false }] };
         if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
         return {
           rows: [
@@ -742,6 +746,53 @@ describe('default-off 1win account boundary', () => {
       providerCode: null,
       paymentDeadline: null,
     });
+    await runtime.close();
+  });
+
+  it('prefers the combined parent request over its selected one-method child', async () => {
+    const requestId = 'f923315a-57af-4434-8174-2f89c8d5b201';
+    const deadline = new Date('2027-01-03T12:00:00.000Z');
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+      if (sql.includes('describe_active_telegram_onewin_combined_request'))
+        return {
+          rows: [
+            {
+              request_id: requestId,
+              payment_deadline_at: deadline,
+              status: 'proof_pending',
+              platform_code: 'kemerbet',
+            },
+          ],
+        };
+      return {
+        rows: [
+          {
+            payment_session_id: 'bd33c306-7d7a-44a1-a124-73458f0e901f',
+            provider_code: 'telebirr',
+            payment_deadline_at: deadline,
+            status: 'proof_pending',
+            platform_code: 'onewin',
+          },
+        ],
+      };
+    });
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(enabledConfig, {
+      query,
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'onewin_payment_session_descriptor_command' } as const;
+    await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'combined_proof_pending',
+      platformCode: 'onewin',
+      sessionToken: null,
+      providerCode: null,
+      requestToken: encodeTelegramCapabilityId(requestId),
+      paymentDeadline: deadline.toISOString(),
+    });
+    expect(query).toHaveBeenCalledTimes(3);
     await runtime.close();
   });
 
@@ -1063,6 +1114,103 @@ describe('default-off 1win account boundary', () => {
     await runtime.close();
   });
 
+  it('reserves the detected method on a combined request before protected text capture', async () => {
+    const requestId = 'f923315a-57af-4434-8174-2f89c8d5b201';
+    const childId = 'bd33c306-7d7a-44a1-a124-73458f0e901f';
+    const queries: string[] = [];
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      {
+        async query(sql, values) {
+          queries.push(sql);
+          if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+          if (sql.includes('record_public_telegram_action_inbound_event'))
+            return {
+              rows: [
+                {
+                  inbound_event_id: inboundEventId,
+                  received_at: new Date(),
+                  inbound_event_already_recorded: false,
+                },
+              ],
+            };
+          if (sql.includes('from app.reserve_telegram_onewin_combined_proof_event')) {
+            expect(values).toEqual([inboundEventId, requestId, 'cbe_birr', 'text']);
+            return {
+              rows: [
+                {
+                  payment_session_id: childId,
+                  provider_code: 'cbe_birr',
+                  late_review_required: false,
+                  submission_review_required: false,
+                  already_bound: false,
+                },
+              ],
+            };
+          }
+          if (sql.includes('from app.capture_telegram_onewin_payment_candidate')) {
+            expect(values[1]).toBe(childId);
+            expect(values[2]).toBe('cbe_birr');
+            expect(values[3]).not.toContain('ABCDEF1234');
+            return {
+              rows: [
+                {
+                  candidate_id: '58eeef22-21eb-4fe6-9f64-8637daed6874',
+                  proof_status: 'pending_source',
+                  submitted_at: new Date(),
+                  request_replayed: false,
+                  duplicate_state: 'none',
+                },
+              ],
+            };
+          }
+          throw new Error('Unexpected query');
+        },
+        async end() {},
+      },
+    );
+    const action = {
+      ...rootAction,
+      kind: 'onewin_combined_reference_command',
+      requestToken: encodeTelegramCapabilityId(requestId),
+      providerCode: 'cbe_birr',
+      proofKind: 'text',
+      transactionReference: 'ABCDEF1234',
+    } as const;
+    await expect(
+      runtime.handle(action, Buffer.from(JSON.stringify(action))),
+    ).resolves.toMatchObject({
+      outcome: 'onewin_payment_candidate_received',
+      providerCode: 'cbe_birr',
+      status: 'pending_source',
+    });
+    expect(
+      queries.findIndex((sql) => sql.includes('reserve_telegram_onewin_combined_proof_event')),
+    ).toBeLessThan(
+      queries.findIndex((sql) => sql.includes('capture_telegram_onewin_payment_candidate')),
+    );
+    await runtime.close();
+  });
+
+  it('keeps the staged combined request inert without its exact SQL grants', async () => {
+    const query = vi.fn(async (sql: string) => ({
+      rows: [{ ready: !sql.includes('app.admit_telegram_onewin_combined_request(uuid)') }],
+    }));
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      { query, end: async () => undefined },
+    );
+    const action = { ...rootAction, kind: 'onewin_combined_start_command' } as const;
+    await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_unavailable',
+    });
+    expect(
+      query.mock.calls.some(([sql]) => sql.includes('record_public_telegram_action_inbound_event')),
+    ).toBe(false);
+    await runtime.close();
+  });
+
   it('checks the durable media lease without recording a second Telegram event', async () => {
     const paymentSessionId = 'bd33c306-7d7a-44a1-a124-73458f0e901f';
     const leaseToken = '58eeef22-21eb-4fe6-9f64-8637daed6874';
@@ -1224,6 +1372,104 @@ describe('default-off 1win account boundary', () => {
     expect(queries.some((sql) => sql.includes('from app.claim_telegram_deposit_media'))).toBe(
       false,
     );
+    await runtime.close();
+  });
+
+  it('claims combined media with its original request binding, not a current menu choice', async () => {
+    const requestId = 'f923315a-57af-4434-8174-2f89c8d5b201';
+    const leaseToken = '58eeef22-21eb-4fe6-9f64-8637daed6874';
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(enabledConfig, {
+      async query(sql) {
+        if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+        if (sql.includes('from app.claim_telegram_onewin_deposit_media'))
+          return {
+            rows: [
+              {
+                media_update_id: '10',
+                media_lease_token: leaseToken,
+                media_private_chat_id: '20',
+                media_file_id: 'file-id',
+                media_file_kind: 'photo',
+                media_file_size: 500,
+                media_caption: null,
+                media_selected_player_id: null,
+              },
+            ],
+          };
+        if (sql.includes('from app.get_leased_telegram_onewin_media_binding')) return { rows: [] };
+        if (sql.includes('from app.get_leased_telegram_onewin_combined_media_binding'))
+          return { rows: [{ origin_inbound_event_id: inboundEventId, request_id: requestId }] };
+        throw new Error('Unexpected query');
+      },
+      async end() {},
+    });
+    await expect(
+      runtime.handle({ version: 1, kind: 'onewin_media_claim' }, Buffer.alloc(0)),
+    ).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_combined_media_delivery',
+      updateId: '10',
+      leaseToken,
+      privateChatId: '20',
+      fileId: 'file-id',
+      fileKind: 'photo',
+      fileSize: 500,
+      caption: null,
+      requestToken: encodeTelegramCapabilityId(requestId),
+    });
+    await runtime.close();
+  });
+
+  it('captures combined leased media through the atomic bound SQL function', async () => {
+    const requestId = 'f923315a-57af-4434-8174-2f89c8d5b201';
+    const leaseToken = '58eeef22-21eb-4fe6-9f64-8637daed6874';
+    const queries: string[] = [];
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      {
+        async query(sql, values) {
+          queries.push(sql);
+          if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+          if (sql.includes('from app.get_leased_telegram_onewin_combined_media_binding'))
+            return { rows: [{ origin_inbound_event_id: inboundEventId, request_id: requestId }] };
+          if (sql.includes('from app.capture_leased_telegram_onewin_combined_media_candidate')) {
+            expect(values[0]).toBe('10');
+            expect(values[1]).toBe(leaseToken);
+            expect(values[2]).toBe('telebirr');
+            expect(values[3]).not.toContain('ABCDEF1234');
+            expect(values[8]).toMatch(/^hmac-sha256-v1:[0-9a-f]{64}$/u);
+            return {
+              rows: [
+                {
+                  candidate_id: 'bd33c306-7d7a-44a1-a124-73458f0e901f',
+                  proof_status: 'pending_source',
+                  submitted_at: new Date(),
+                  request_replayed: false,
+                  duplicate_state: 'none',
+                },
+              ],
+            };
+          }
+          throw new Error('Unexpected query');
+        },
+        async end() {},
+      },
+    );
+    const action = {
+      version: 1,
+      kind: 'onewin_combined_media_reference_candidate',
+      updateId: '10',
+      leaseToken,
+      providerCode: 'telebirr',
+      transactionReference: 'ABCDEF1234',
+    } as const;
+    await expect(runtime.handle(action, Buffer.alloc(0))).resolves.toMatchObject({
+      outcome: 'onewin_payment_candidate_received',
+      providerCode: 'telebirr',
+    });
+    expect(
+      queries.some((sql) => sql.includes('from app.capture_telegram_onewin_payment_candidate')),
+    ).toBe(false);
     await runtime.close();
   });
 

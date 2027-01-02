@@ -138,6 +138,56 @@ const ONEWIN_ADMIT_PAYMENT_METHOD_SQL = `
          already_processed
   from app.admit_telegram_onewin_payment_method($1::uuid, $2::text)
 `;
+const ONEWIN_COMBINED_READY_SQL = `
+  select (
+    coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.admit_telegram_onewin_combined_request(uuid)'),
+      'EXECUTE'), false)
+    and coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.describe_active_telegram_onewin_combined_request(bigint,bigint)'),
+      'EXECUTE'), false)
+    and coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.reserve_telegram_onewin_combined_proof_event(uuid,uuid,text,text)'),
+      'EXECUTE'), false)
+    and coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.enqueue_telegram_onewin_combined_media(uuid,uuid,text,text,integer,text)'),
+      'EXECUTE'), false)
+    and coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.get_leased_telegram_onewin_combined_media_binding(bigint,uuid)'),
+      'EXECUTE'), false)
+    and coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.capture_leased_telegram_onewin_combined_media_candidate(bigint,uuid,text,text,text,text,smallint,smallint,text,text,text)'),
+      'EXECUTE'), false)
+  ) as ready
+`;
+const ONEWIN_COMBINED_ADMIT_SQL = `
+  select admitted, reason_code, request_id, selection_id, user_id,
+         provider_code, receiver_holder_name, receiver_masked,
+         receiver_reference_ciphertext, receiver_reference_fingerprint,
+         minimum_amount_minor, maximum_amount_minor, payment_deadline_at,
+         already_processed
+  from app.admit_telegram_onewin_combined_request($1::uuid)
+`;
+const ONEWIN_COMBINED_DESCRIPTOR_SQL = `
+  select request_id, payment_deadline_at, status, platform_code
+  from app.describe_active_telegram_onewin_combined_request($1::bigint,$2::bigint)
+`;
+const ONEWIN_COMBINED_RESERVE_PROOF_SQL = `
+  select payment_session_id,provider_code,late_review_required,submission_review_required,already_bound
+  from app.reserve_telegram_onewin_combined_proof_event(
+    $1::uuid,$2::uuid,$3::text,$4::text
+  )
+`;
+const ONEWIN_COMBINED_ENQUEUE_MEDIA_SQL = `
+  select accepted,newly_enqueued,media_update_id,request_id
+  from app.enqueue_telegram_onewin_combined_media(
+    $1::uuid,$2::uuid,$3::text,$4::text,$5::integer,$6::text
+  )
+`;
+const ONEWIN_COMBINED_LEASED_MEDIA_BINDING_SQL = `
+  select origin_inbound_event_id,request_id
+  from app.get_leased_telegram_onewin_combined_media_binding($1::bigint,$2::uuid)
+`;
 const ONEWIN_PROOF_READY_SQL = `
   select (
     coalesce(pg_catalog.has_function_privilege(current_user,
@@ -948,6 +998,44 @@ async function handleOnewinMediaEnqueue(
   };
 }
 
+async function handleOnewinCombinedMediaEnqueue(
+  database: TelegramPlayerActionDatabase,
+  originInboundEventId: string,
+  action: Extract<
+    TelegramPrivateActionEnvelope,
+    { readonly kind: 'onewin_combined_media_enqueue' }
+  >,
+): Promise<TelegramPrivateActionResult> {
+  const requestId = decodeTelegramCapabilityId(action.requestToken);
+  if (!requestId) throw new TelegramPlayerActionRuntimeUnavailableError();
+  const row = oneRow(
+    (
+      await database.query(ONEWIN_COMBINED_ENQUEUE_MEDIA_SQL, [
+        originInboundEventId,
+        requestId,
+        action.fileId,
+        action.fileKind,
+        action.fileSize,
+        action.caption,
+      ])
+    ).rows,
+  );
+  if (
+    Object.keys(row).length !== 4 ||
+    row.accepted !== true ||
+    typeof row.newly_enqueued !== 'boolean' ||
+    row.media_update_id !== action.updateId ||
+    row.request_id !== requestId
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return {
+    version: 1,
+    outcome: 'onewin_combined_media_enqueued',
+    accepted: true,
+    newlyEnqueued: row.newly_enqueued,
+  };
+}
+
 async function handleDepositMediaClaim(
   database: TelegramPlayerActionDatabase,
   claimSql = CLAIM_TELEGRAM_MEDIA_SQL,
@@ -1011,7 +1099,26 @@ async function handleOnewinMediaClaim(
   if (claim.outcome === 'deposit_media_none') return { version: 1, outcome: 'onewin_media_none' };
   if (claim.selectedPlayerId !== null) throw new TelegramPlayerActionRuntimeUnavailableError();
   const binding = await getLeasedOnewinMediaBinding(database, claim.updateId, claim.leaseToken);
-  if (!binding) throw new TelegramPlayerActionRuntimeUnavailableError();
+  if (!binding) {
+    const combined = await getLeasedOnewinCombinedMediaBinding(
+      database,
+      claim.updateId,
+      claim.leaseToken,
+    );
+    if (!combined) throw new TelegramPlayerActionRuntimeUnavailableError();
+    return {
+      version: 1,
+      outcome: 'onewin_combined_media_delivery',
+      updateId: claim.updateId,
+      leaseToken: claim.leaseToken,
+      privateChatId: claim.privateChatId,
+      fileId: claim.fileId,
+      fileKind: claim.fileKind,
+      fileSize: claim.fileSize,
+      caption: claim.caption,
+      requestToken: encodeTelegramCapabilityId(combined.requestId),
+    };
+  }
   return {
     version: 1,
     outcome: 'onewin_media_delivery',
@@ -1196,6 +1303,8 @@ async function recordInbound(
         | 'onewin_media_binding_lookup'
         | 'onewin_media_reference_candidate'
         | 'onewin_media_cbe_bank_v2_candidate'
+        | 'onewin_combined_media_reference_candidate'
+        | 'onewin_combined_media_cbe_bank_v2_candidate'
         | 'onewin_media_claim'
         | 'deposit_media_claim'
         | 'deposit_media_complete'
@@ -1261,6 +1370,66 @@ async function onewinMediaReady(database: TelegramPlayerActionDatabase): Promise
   if (Object.keys(row).length !== 1 || typeof row.ready !== 'boolean')
     throw new TelegramPlayerActionRuntimeUnavailableError();
   return row.ready;
+}
+
+async function onewinCombinedReady(database: TelegramPlayerActionDatabase): Promise<boolean> {
+  const row = oneRow((await database.query(ONEWIN_COMBINED_READY_SQL, [])).rows);
+  if (Object.keys(row).length !== 1 || typeof row.ready !== 'boolean')
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return row.ready;
+}
+
+async function getLeasedOnewinCombinedMediaBinding(
+  database: TelegramPlayerActionDatabase,
+  updateId: string,
+  leaseToken: string,
+): Promise<{ readonly originInboundEventId: string; readonly requestId: string } | null> {
+  const rows = (
+    await database.query(ONEWIN_COMBINED_LEASED_MEDIA_BINDING_SQL, [updateId, leaseToken])
+  ).rows;
+  if (rows.length === 0) return null;
+  const row = oneRow(rows);
+  if (
+    Object.keys(row).length !== 2 ||
+    typeof row.origin_inbound_event_id !== 'string' ||
+    !UUID_PATTERN.test(row.origin_inbound_event_id) ||
+    typeof row.request_id !== 'string' ||
+    !UUID_PATTERN.test(row.request_id)
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return { originInboundEventId: row.origin_inbound_event_id, requestId: row.request_id };
+}
+
+async function reserveOnewinCombinedProofEvent(
+  database: TelegramPlayerActionDatabase,
+  originInboundEventId: string,
+  requestToken: string,
+  providerCode: 'telebirr' | 'cbe_birr' | 'cbe_bank',
+  proofKind: 'text' | 'photo' | 'document' | 'v2_link',
+): Promise<string> {
+  const requestId = decodeTelegramCapabilityId(requestToken);
+  if (!requestId) throw new TelegramPlayerActionRuntimeUnavailableError();
+  const row = oneRow(
+    (
+      await database.query(ONEWIN_COMBINED_RESERVE_PROOF_SQL, [
+        originInboundEventId,
+        requestId,
+        providerCode,
+        proofKind,
+      ])
+    ).rows,
+  );
+  if (
+    Object.keys(row).length !== 5 ||
+    typeof row.payment_session_id !== 'string' ||
+    !UUID_PATTERN.test(row.payment_session_id) ||
+    row.provider_code !== providerCode ||
+    typeof row.late_review_required !== 'boolean' ||
+    typeof row.submission_review_required !== 'boolean' ||
+    typeof row.already_bound !== 'boolean'
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return row.payment_session_id;
 }
 
 async function getLeasedOnewinMediaBinding(
@@ -1522,6 +1691,128 @@ async function admitOnewinPaymentMethod(
     minimumAmountMinor: '10000',
     maximumAmountMinor: '2500000',
     paymentDeadline: row.payment_deadline_at.toISOString(),
+    acceptsPayments: true,
+  };
+}
+
+async function admitOnewinCombinedRequest(
+  database: TelegramPlayerActionDatabase,
+  inboundEventId: string,
+  config: EnabledPlayerActionConfig,
+): Promise<TelegramPrivateActionResult> {
+  if (config.financialActionsMode !== 'live' || !(await onewinCombinedReady(database)))
+    return { version: 1, outcome: 'onewin_unavailable' };
+  const rows = (await database.query(ONEWIN_COMBINED_ADMIT_SQL, [inboundEventId])).rows;
+  if (rows.length < 1 || rows.length > 3) throw new TelegramPlayerActionRuntimeUnavailableError();
+  const first = oneRow([rows[0]]);
+  if (typeof first.admitted !== 'boolean' || Object.keys(first).length !== 14)
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  if (!first.admitted) {
+    if (
+      rows.length !== 1 ||
+      typeof first.reason_code !== 'string' ||
+      first.reason_code.length === 0 ||
+      typeof first.already_processed !== 'boolean' ||
+      Object.entries(first).some(
+        ([key, value]) =>
+          key !== 'admitted' &&
+          key !== 'reason_code' &&
+          key !== 'already_processed' &&
+          value !== null,
+      )
+    )
+      throw new TelegramPlayerActionRuntimeUnavailableError();
+    return { version: 1, outcome: 'onewin_unavailable' };
+  }
+  if (
+    first.reason_code !== null ||
+    typeof first.request_id !== 'string' ||
+    !UUID_PATTERN.test(first.request_id) ||
+    typeof first.selection_id !== 'string' ||
+    !UUID_PATTERN.test(first.selection_id) ||
+    typeof first.user_id !== 'string' ||
+    !/^[1-9][0-9]{0,14}$/u.test(first.user_id) ||
+    first.minimum_amount_minor !== '10000' ||
+    first.maximum_amount_minor !== '2500000' ||
+    !(first.payment_deadline_at instanceof Date) ||
+    Number.isNaN(first.payment_deadline_at.getTime()) ||
+    first.payment_deadline_at.getTime() <= Date.now() ||
+    typeof first.already_processed !== 'boolean'
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  const order = ['telebirr', 'cbe_birr', 'cbe_bank'] as const;
+  const receivers: Array<{
+    providerCode: (typeof order)[number];
+    providerName: 'TeleBirr' | 'CBE Birr' | 'CBE Bank';
+    receiverAccountHolderName: string;
+    receiverAccountReference: string;
+    receiverAccountMasked: string;
+  }> = [];
+  const seen = new Set<string>();
+  for (const item of rows) {
+    const row = oneRow([item]);
+    if (
+      Object.keys(row).length !== 14 ||
+      row.admitted !== true ||
+      row.reason_code !== null ||
+      row.request_id !== first.request_id ||
+      row.selection_id !== first.selection_id ||
+      row.user_id !== first.user_id ||
+      row.minimum_amount_minor !== first.minimum_amount_minor ||
+      row.maximum_amount_minor !== first.maximum_amount_minor ||
+      !(row.payment_deadline_at instanceof Date) ||
+      row.payment_deadline_at.getTime() !== first.payment_deadline_at.getTime() ||
+      typeof row.already_processed !== 'boolean' ||
+      row.already_processed !== first.already_processed ||
+      !order.includes(row.provider_code as (typeof order)[number]) ||
+      seen.has(String(row.provider_code)) ||
+      typeof row.receiver_holder_name !== 'string' ||
+      row.receiver_holder_name !== row.receiver_holder_name.trim() ||
+      Array.from(row.receiver_holder_name).length < 2 ||
+      Array.from(row.receiver_holder_name).length > 160 ||
+      /[\u0000-\u001f\u007f]/u.test(row.receiver_holder_name) ||
+      typeof row.receiver_reference_ciphertext !== 'string' ||
+      typeof row.receiver_reference_fingerprint !== 'string' ||
+      typeof row.receiver_masked !== 'string' ||
+      !/^\*{3}[0-9]{4}$/u.test(row.receiver_masked)
+    )
+      throw new TelegramPlayerActionRuntimeUnavailableError();
+    const providerCode = row.provider_code as (typeof order)[number];
+    seen.add(providerCode);
+    receivers.push({
+      providerCode,
+      providerName:
+        providerCode === 'telebirr'
+          ? 'TeleBirr'
+          : providerCode === 'cbe_birr'
+            ? 'CBE Birr'
+            : 'CBE Bank',
+      receiverAccountHolderName: row.receiver_holder_name,
+      receiverAccountMasked: row.receiver_masked,
+      receiverAccountReference: unprotectReceiverAccountReference({
+        ciphertext: row.receiver_reference_ciphertext,
+        fingerprint: row.receiver_reference_fingerprint,
+        masked: row.receiver_masked,
+        provider: providerCode,
+        secrets: {
+          encryptionSecret:
+            config.telegramPlayerActionRuntime.depositProofReferenceEncryptionMasterSecret,
+          fingerprintSecret:
+            config.telegramPlayerActionRuntime.depositProofReferenceFingerprintMasterSecret,
+        },
+      }),
+    });
+  }
+  receivers.sort((a, b) => order.indexOf(a.providerCode) - order.indexOf(b.providerCode));
+  return {
+    version: 1,
+    outcome: 'onewin_combined_destination',
+    requestToken: encodeTelegramCapabilityId(first.request_id),
+    selectedUserId: first.user_id,
+    receivers,
+    minimumAmountMinor: '10000',
+    maximumAmountMinor: '2500000',
+    paymentDeadline: first.payment_deadline_at.toISOString(),
     acceptsPayments: true,
   };
 }
@@ -2237,6 +2528,73 @@ async function handleOnewinPaymentReference(
   );
 }
 
+async function handleOnewinCombinedPaymentReference(
+  database: TelegramPlayerActionDatabase,
+  originInboundEventId: string,
+  action: Extract<
+    TelegramPrivateActionEnvelope,
+    { readonly kind: 'onewin_combined_reference_command' }
+  >,
+  config: EnabledPlayerActionConfig,
+): Promise<TelegramPrivateActionResult> {
+  const paymentSessionId = await reserveOnewinCombinedProofEvent(
+    database,
+    originInboundEventId,
+    action.requestToken,
+    action.providerCode,
+    action.proofKind,
+  );
+  return captureTelegramOnewinPaymentCandidate(
+    database,
+    originInboundEventId,
+    paymentSessionId,
+    action.providerCode,
+    action.transactionReference,
+    config,
+  );
+}
+
+async function handleOnewinCombinedCbeBankV2Proof(
+  database: TelegramPlayerActionDatabase,
+  originInboundEventId: string,
+  action: Extract<
+    TelegramPrivateActionEnvelope,
+    { readonly kind: 'onewin_combined_cbe_bank_v2_command' }
+  >,
+  config: EnabledPlayerActionConfig,
+): Promise<TelegramPrivateActionResult> {
+  const paymentSessionId = await reserveOnewinCombinedProofEvent(
+    database,
+    originInboundEventId,
+    action.requestToken,
+    'cbe_bank',
+    action.proofKind,
+  );
+  const token = parseCbeBankV2Url(action.receiptUrl);
+  if (!token) return { version: 1, outcome: 'onewin_payment_proof_invalid' };
+  const lookupOptions = {
+    ...(action.claimedReference ? { expectedReference: action.claimedReference } : {}),
+    timeoutMs: 3_000,
+  };
+  let lookup = await lookupCbeBankV2Receipt(action.receiptUrl, lookupOptions);
+  if (lookup.kind === 'unavailable') {
+    await new Promise<void>((resolve) => setTimeout(resolve, CBE_BANK_V2_TECHNICAL_RETRY_DELAY_MS));
+    lookup = await lookupCbeBankV2Receipt(action.receiptUrl, lookupOptions);
+  }
+  if (lookup.kind === 'unavailable' || lookup.kind === 'not_found_yet')
+    return { version: 1, outcome: 'onewin_cbe_bank_v2_reference_needed' };
+  if (lookup.kind !== 'found') return { version: 1, outcome: 'onewin_payment_proof_invalid' };
+  return captureTelegramOnewinPaymentCandidate(
+    database,
+    originInboundEventId,
+    paymentSessionId,
+    'cbe_bank',
+    lookup.facts.reference,
+    config,
+    token,
+  );
+}
+
 async function handleOnewinCbeBankV2Proof(
   database: TelegramPlayerActionDatabase,
   originInboundEventId: string,
@@ -2331,6 +2689,68 @@ async function handleOnewinLeasedMediaCandidate(
     config,
     token,
     { updateId: action.updateId, leaseToken: action.leaseToken },
+  );
+}
+
+async function handleOnewinCombinedLeasedMediaCandidate(
+  database: TelegramPlayerActionDatabase,
+  action: Extract<
+    TelegramPrivateActionEnvelope,
+    {
+      readonly kind:
+        'onewin_combined_media_reference_candidate' | 'onewin_combined_media_cbe_bank_v2_candidate';
+    }
+  >,
+  config: EnabledPlayerActionConfig,
+): Promise<TelegramPrivateActionResult> {
+  const binding = await getLeasedOnewinCombinedMediaBinding(
+    database,
+    action.updateId,
+    action.leaseToken,
+  );
+  if (!binding) return { version: 1, outcome: 'onewin_unavailable' };
+  let reference: string;
+  let token: string | undefined;
+  let providerCode: 'telebirr' | 'cbe_birr' | 'cbe_bank';
+  if (action.kind === 'onewin_combined_media_reference_candidate') {
+    reference = action.transactionReference;
+    providerCode = action.providerCode;
+    if (providerCode === 'cbe_bank' && !/^FT[A-Z0-9]{10}$/u.test(reference))
+      return { version: 1, outcome: 'onewin_payment_proof_invalid' };
+  } else {
+    providerCode = 'cbe_bank';
+    token = parseCbeBankV2Url(action.receiptUrl) ?? undefined;
+    if (!token) return { version: 1, outcome: 'onewin_payment_proof_invalid' };
+    const lookupOptions = {
+      ...(action.claimedReference ? { expectedReference: action.claimedReference } : {}),
+      timeoutMs: 3_000,
+    };
+    let lookup = await lookupCbeBankV2Receipt(action.receiptUrl, lookupOptions);
+    if (lookup.kind === 'unavailable') {
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, CBE_BANK_V2_TECHNICAL_RETRY_DELAY_MS),
+      );
+      lookup = await lookupCbeBankV2Receipt(action.receiptUrl, lookupOptions);
+    }
+    if (lookup.kind === 'unavailable' || lookup.kind === 'not_found_yet')
+      return { version: 1, outcome: 'onewin_cbe_bank_v2_reference_needed' };
+    if (lookup.kind !== 'found') return { version: 1, outcome: 'onewin_payment_proof_invalid' };
+    reference = lookup.facts.reference;
+  }
+  return captureTelegramOnewinPaymentCandidate(
+    database,
+    binding.originInboundEventId,
+    binding.requestId,
+    providerCode,
+    reference,
+    config,
+    token,
+    undefined,
+    {
+      updateId: action.updateId,
+      leaseToken: action.leaseToken,
+      parentRequestId: binding.requestId,
+    },
   );
 }
 
@@ -3047,16 +3467,43 @@ export function createPostgresTelegramPlayerActionRuntime(
         }
         if (
           action.kind === 'onewin_media_reference_candidate' ||
-          action.kind === 'onewin_media_cbe_bank_v2_candidate'
+          action.kind === 'onewin_media_cbe_bank_v2_candidate' ||
+          action.kind === 'onewin_combined_media_reference_candidate' ||
+          action.kind === 'onewin_combined_media_cbe_bank_v2_candidate'
         ) {
+          const combined = action.kind.startsWith('onewin_combined_');
           if (
             !config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled ||
             config.financialActionsMode !== 'live' ||
             !(await onewinProofReady(pool)) ||
-            !(await onewinMediaReady(pool))
+            !(await onewinMediaReady(pool)) ||
+            (combined && !(await onewinCombinedReady(pool)))
           )
             return { version: 1, outcome: 'onewin_unavailable' };
-          return await handleOnewinLeasedMediaCandidate(pool, action, config);
+          return combined
+            ? await handleOnewinCombinedLeasedMediaCandidate(
+                pool,
+                action as Extract<
+                  TelegramPrivateActionEnvelope,
+                  {
+                    readonly kind:
+                      | 'onewin_combined_media_reference_candidate'
+                      | 'onewin_combined_media_cbe_bank_v2_candidate';
+                  }
+                >,
+                config,
+              )
+            : await handleOnewinLeasedMediaCandidate(
+                pool,
+                action as Extract<
+                  TelegramPrivateActionEnvelope,
+                  {
+                    readonly kind:
+                      'onewin_media_reference_candidate' | 'onewin_media_cbe_bank_v2_candidate';
+                  }
+                >,
+                config,
+              );
         }
         if (action.kind === 'deposit_media_enqueue') {
           return await handleDepositMediaEnqueue(pool, action, config);
@@ -3232,6 +3679,55 @@ export function createPostgresTelegramPlayerActionRuntime(
             (row.platform_code !== 'onewin' && row.platform_code !== 'kemerbet')
           )
             throw new TelegramPlayerActionRuntimeUnavailableError();
+          // Keep the existing KemerBet path at one descriptor query. Combined
+          // parent state takes precedence over its selected legacy child session.
+          if (
+            row.platform_code === 'onewin' &&
+            config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled &&
+            (await onewinCombinedReady(pool))
+          ) {
+            const combined = oneRow(
+              (
+                await pool.query(ONEWIN_COMBINED_DESCRIPTOR_SQL, [
+                  action.telegramUserId,
+                  action.privateChatId,
+                ])
+              ).rows,
+            );
+            if (
+              Object.keys(combined).length !== 4 ||
+              (combined.platform_code !== 'onewin' && combined.platform_code !== 'kemerbet')
+            )
+              throw new TelegramPlayerActionRuntimeUnavailableError();
+            if (combined.status !== 'none') {
+              if (
+                !['active', 'proof_pending', 'expired_review', 'correction_pending'].includes(
+                  String(combined.status),
+                ) ||
+                typeof combined.request_id !== 'string' ||
+                !UUID_PATTERN.test(combined.request_id) ||
+                !(combined.payment_deadline_at instanceof Date) ||
+                Number.isNaN(combined.payment_deadline_at.getTime())
+              )
+                throw new TelegramPlayerActionRuntimeUnavailableError();
+              return {
+                version: 1,
+                outcome: 'onewin_payment_session_descriptor',
+                status: `combined_${combined.status}` as
+                  | 'combined_active'
+                  | 'combined_proof_pending'
+                  | 'combined_expired_review'
+                  | 'combined_correction_pending',
+                platformCode: 'onewin',
+                sessionToken: null,
+                providerCode: null,
+                requestToken: encodeTelegramCapabilityId(combined.request_id),
+                paymentDeadline: combined.payment_deadline_at.toISOString(),
+              };
+            }
+            if (combined.request_id !== null || combined.payment_deadline_at !== null)
+              throw new TelegramPlayerActionRuntimeUnavailableError();
+          }
           if (row.status === 'none') {
             if (
               row.payment_session_id !== null ||
@@ -3284,7 +3780,11 @@ export function createPostgresTelegramPlayerActionRuntime(
           action.kind === 'onewin_payment_method_command' ||
           action.kind === 'onewin_payment_reference_command' ||
           action.kind === 'onewin_cbe_bank_v2_command' ||
-          action.kind === 'onewin_media_enqueue'
+          action.kind === 'onewin_media_enqueue' ||
+          action.kind === 'onewin_combined_start_command' ||
+          action.kind === 'onewin_combined_reference_command' ||
+          action.kind === 'onewin_combined_cbe_bank_v2_command' ||
+          action.kind === 'onewin_combined_media_enqueue'
         ) {
           if (
             !config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled ||
@@ -3326,6 +3826,17 @@ export function createPostgresTelegramPlayerActionRuntime(
         )
           return { version: 1, outcome: 'onewin_unavailable' };
         if (action.kind === 'onewin_media_enqueue' && !(await onewinMediaReady(pool)))
+          return { version: 1, outcome: 'onewin_unavailable' };
+        if (
+          (action.kind === 'onewin_combined_start_command' ||
+            action.kind === 'onewin_combined_reference_command' ||
+            action.kind === 'onewin_combined_cbe_bank_v2_command' ||
+            action.kind === 'onewin_combined_media_enqueue') &&
+          (config.financialActionsMode !== 'live' ||
+            !(await onewinCombinedReady(pool)) ||
+            !(await onewinProofReady(pool)) ||
+            !(await onewinMediaReady(pool)))
+        )
           return { version: 1, outcome: 'onewin_unavailable' };
         const inboundEventId = await recordInbound(
           pool,
@@ -3397,6 +3908,14 @@ export function createPostgresTelegramPlayerActionRuntime(
             return await handleOnewinCbeBankV2Proof(pool, inboundEventId, action, config);
           case 'onewin_media_enqueue':
             return await handleOnewinMediaEnqueue(pool, inboundEventId, action);
+          case 'onewin_combined_start_command':
+            return await admitOnewinCombinedRequest(pool, inboundEventId, config);
+          case 'onewin_combined_reference_command':
+            return await handleOnewinCombinedPaymentReference(pool, inboundEventId, action, config);
+          case 'onewin_combined_cbe_bank_v2_command':
+            return await handleOnewinCombinedCbeBankV2Proof(pool, inboundEventId, action, config);
+          case 'onewin_combined_media_enqueue':
+            return await handleOnewinCombinedMediaEnqueue(pool, inboundEventId, action);
           case 'root_menu':
             return await handleRootMenu(pool, inboundEventId, config, action.referralCode);
           case 'referral_overview_command':

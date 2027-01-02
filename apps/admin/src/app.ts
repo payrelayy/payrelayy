@@ -20,6 +20,10 @@ import {
   OwnerOnewinRouteConflictError,
   OwnerOnewinRouteRejectedError,
 } from './owner-onewin-route-control.js';
+import {
+  OwnerKemerbetRouteConflictError,
+  OwnerKemerbetRouteRejectedError,
+} from './owner-kemerbet-route-control.js';
 import { OwnerBusinessAnalyticsRejectedError } from './owner-business-analytics.js';
 import { OwnerReferralsConflictError, OwnerReferralsRejectedError } from './owner-referrals.js';
 import Fastify, { LogController } from 'fastify';
@@ -3387,6 +3391,76 @@ export function buildOwnerControlApp(
       }
     },
   );
+
+  app.get<{ Querystring: Record<string, string> }>(
+    '/v1/owner/kemerbet-route-control',
+    async (request, reply) => {
+      if (Object.keys(request.query).length !== 0)
+        return reply.code(400).send({ error: 'invalid_request' });
+      try {
+        const actor = await ownerSubject(request.raw.rawHeaders);
+        if (!dependencies.runtime.kemerbetRouteControl?.get)
+          return reply.code(503).send({ error: 'owner_control_unavailable' });
+        const control = await dependencies.runtime.kemerbetRouteControl.get(actor);
+        return reply.header('Cache-Control', 'no-store').code(200).send({ control });
+      } catch (error) {
+        if (error instanceof OwnerAuthenticationRejectedError)
+          return reply.code(403).send({ error: 'forbidden' });
+        if (error instanceof OwnerKemerbetRouteRejectedError)
+          return reply.code(400).send({ error: 'invalid_request' });
+        request.log.warn('Owner KemerBet route status is unavailable.');
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      }
+    },
+  );
+
+  app.post('/v1/owner/kemerbet-route-control', async (request, reply) => {
+    try {
+      const body = exactObject(request.body, [
+        'confirmation',
+        'enabled',
+        'expectedChangedAt',
+        'requestId',
+      ]);
+      if (
+        !body ||
+        body.confirmation !== 'owner_confirmed_kemerbet_route_control' ||
+        typeof body.enabled !== 'boolean' ||
+        typeof body.requestId !== 'string' ||
+        !UUID_V4_PATTERN.test(body.requestId) ||
+        typeof body.expectedChangedAt !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(body.expectedChangedAt) ||
+        !Number.isFinite(Date.parse(body.expectedChangedAt)) ||
+        new Date(body.expectedChangedAt).toISOString() !== body.expectedChangedAt ||
+        Object.keys(request.query as object).length !== 0 ||
+        exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
+        !privatePilotMutationOrigins.has(exactRawHeader(request.raw.rawHeaders, 'origin') ?? '') ||
+        exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
+          'owner-kemerbet-route-v1' ||
+        exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId
+      )
+        return reply.code(400).send({ error: 'invalid_request' });
+      const actor = await ownerSubject(request.raw.rawHeaders);
+      if (!dependencies.runtime.kemerbetRouteControl?.set)
+        return reply.code(503).send({ error: 'owner_control_unavailable' });
+      const enabled = await dependencies.runtime.kemerbetRouteControl.set(
+        actor,
+        body.requestId,
+        body.enabled,
+        body.expectedChangedAt,
+      );
+      return reply.header('Cache-Control', 'no-store').code(200).send({ enabled });
+    } catch (error) {
+      if (error instanceof OwnerAuthenticationRejectedError)
+        return reply.code(403).send({ error: 'forbidden' });
+      if (error instanceof OwnerKemerbetRouteRejectedError)
+        return reply.code(400).send({ error: 'invalid_request' });
+      if (error instanceof OwnerKemerbetRouteConflictError)
+        return reply.code(409).send({ error: 'kemerbet_route_not_ready' });
+      request.log.warn('Owner KemerBet route change is unavailable.');
+      return reply.code(503).send({ error: 'owner_control_unavailable' });
+    }
+  });
 
   app.get<{ Querystring: Record<string, string> }>(
     '/v1/owner/onewin-route-control',

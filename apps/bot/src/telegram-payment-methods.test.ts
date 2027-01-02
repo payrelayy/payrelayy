@@ -2,6 +2,7 @@ import { BOT_PUBLIC_SUPPORT_CONTACT_URL } from '@fetanagent/config/bot';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  loadTelegramKemerbetAvailability,
   loadTelegramOnewinAvailability,
   loadTelegramPaymentMethods,
 } from './telegram-payment-methods.js';
@@ -158,6 +159,38 @@ describe('Telegram payment-method availability', () => {
       loadTelegramOnewinAvailability('https://other.example/support', fetchCatalog),
     ).resolves.toBe(false);
     expect(fetchCatalog).not.toHaveBeenCalled();
+  });
+
+  it('keeps KemerBet Off even when individual methods are On', async () => {
+    const offCatalog = {
+      ...catalog,
+      platforms: [{ code: 'kemerbet', displayName: 'KemerBet', available: false }],
+    };
+    const fetchCatalog = vi.fn<typeof fetch>(async () => Response.json(offCatalog));
+    await expect(
+      loadTelegramKemerbetAvailability(BOT_PUBLIC_SUPPORT_CONTACT_URL, fetchCatalog),
+    ).resolves.toBe(false);
+    await expect(
+      loadTelegramPaymentMethods(BOT_PUBLIC_SUPPORT_CONTACT_URL, true, fetchCatalog),
+    ).resolves.toEqual({ telebirr: false, cbe_birr: false });
+  });
+
+  it('uses the legacy method status during a staged rollout of the KemerBet catalog', async () => {
+    const fetchCatalog = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json(on));
+    await expect(
+      loadTelegramKemerbetAvailability(BOT_PUBLIC_SUPPORT_CONTACT_URL, fetchCatalog),
+    ).resolves.toBe(true);
+    expect(fetchCatalog.mock.calls.map(([url]) => url)).toEqual([catalogEndpoint, endpoint]);
+    const methodsOff = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ methods: { telebirr: false, cbe_birr: false } }));
+    await expect(
+      loadTelegramKemerbetAvailability(BOT_PUBLIC_SUPPORT_CONTACT_URL, methodsOff),
+    ).resolves.toBe(true);
   });
 
   it('keeps 1win hidden when the catalog is missing, malformed or unavailable', async () => {

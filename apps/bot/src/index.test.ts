@@ -2252,7 +2252,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
       'onewin_payment_session_descriptor_command',
     ]);
-    expect(context.replies[0]).toContain('Tap Switch to KemerBet');
+    expect(context.replies[0]).toContain('1win is unavailable');
   });
 
   it('asks SQL for a new 1win card after an earlier proof was submitted', async () => {
@@ -2536,15 +2536,17 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(buttons.some((button) => button.callbackData === 'onewin.menu.v1')).toBe(false);
     const direct = messageContext('/onewin');
     await runtime.messageHandler!(direct);
-    expect(direct.replies[0]).toContain('1win deposits are unavailable');
+    expect(direct.replies[0]).toContain('1win is unavailable');
     expect(runtime.actionDeliveries).toHaveLength(2);
   });
 
   it('offers a KemerBet switch on Home when a hidden 1win request is still open', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn<typeof fetch>(async () =>
-        Response.json({ supportContact: { telegramUsername: 'fetanagent_support' } }),
+      vi.fn<typeof fetch>(async (input) =>
+        String(input).endsWith('/v1/public/deposit-catalog')
+          ? readyOnewinCatalog()
+          : Response.json({ supportContact: { telegramUsername: 'fetanagent_support' } }),
       ),
     );
     runtime.config = {
@@ -2588,6 +2590,103 @@ describe('Telegram admission, private action, and ingress composition', () => {
       text: '💬 Support',
       url: 'https://t.me/fetanagent_support',
     });
+  });
+
+  it('hides KemerBet from platform selection and stops an old KemerBet button while 1win stays available', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => {
+        if (String(input).endsWith('/v1/public/deposit-catalog'))
+          return Response.json({
+            version: 1,
+            platforms: [
+              { code: 'kemerbet', displayName: 'KemerBet', available: false },
+              { code: 'onewin', displayName: '1win', available: true },
+            ],
+            methods: [
+              { code: 'telebirr', displayName: 'TeleBirr', accepting: true, implemented: true },
+              { code: 'cbe_birr', displayName: 'CBE Birr', accepting: true, implemented: true },
+            ],
+          });
+        return Response.json({ supportContact: { telegramUsername: 'fetanagent_support' } });
+      }),
+    );
+    runtime.config = {
+      ...botConfig(false, true),
+      onewinCustomerFlowEnabled: true,
+      onewinDiscoveryEnabled: true,
+      supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+    };
+    await import('./index.js');
+    const platformReplies: Array<{ rows: Array<Array<{ text: string }>> | undefined }> = [];
+    await runtime.messageHandler!({
+      ...messageContext('/platform'),
+      reply: async (
+        _text: string,
+        options?: { reply_markup?: { rows: Array<Array<{ text: string }>> } },
+      ) => {
+        platformReplies.push({ rows: options?.reply_markup?.rows });
+      },
+    });
+    expect(platformReplies[0]?.rows?.flat().map((button) => button.text)).toEqual(['1win']);
+    const oldButton = messageContext('');
+    await runtime.callbackHandler!({
+      ...oldButton,
+      callbackQuery: { data: 'platform.kemerbet.v1' },
+      answerCallbackQuery: async () => {},
+    });
+    expect(oldButton.replies[0]).toContain('KemerBet is unavailable');
+    expect(runtime.actionDeliveries).toHaveLength(0);
+  });
+
+  it('stops old KemerBet ID and receipt submissions before opening the receipt reader while Off', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) =>
+        String(input).endsWith('/v1/public/deposit-catalog')
+          ? Response.json({
+              version: 1,
+              platforms: [
+                { code: 'kemerbet', displayName: 'KemerBet', available: false },
+                { code: 'onewin', displayName: '1win', available: false },
+              ],
+              methods: [
+                { code: 'telebirr', displayName: 'TeleBirr', accepting: true, implemented: true },
+                { code: 'cbe_birr', displayName: 'CBE Birr', accepting: true, implemented: true },
+              ],
+            })
+          : Response.json({ supportContact: { telegramUsername: 'fetanagent_support' } }),
+      ),
+    );
+    runtime.config = {
+      ...botConfig(false, true),
+      onewinCustomerFlowEnabled: true,
+      supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+    };
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'none',
+      platformCode: 'kemerbet',
+      sessionToken: null,
+      providerCode: null,
+      paymentDeadline: null,
+    };
+    await import('./index.js');
+    const id = messageContext('12345678');
+    await runtime.messageHandler!(id);
+    expect(id.replies[0]).toContain('KemerBet is unavailable');
+    const receipt = {
+      ...messageContext(''),
+      message: { photo: [{ file_id: 'receipt', file_size: 1000 }] },
+    };
+    await runtime.messageHandler!(receipt);
+    expect(receipt.replies[0]).toContain('KemerBet is unavailable');
+    expect(runtime.mediaReads).toHaveLength(0);
+    expect(runtime.actionDeliveries.map((action) => (action as { kind: string }).kind)).toEqual([
+      'onewin_payment_session_descriptor_command',
+      'onewin_payment_session_descriptor_command',
+    ]);
   });
 
   it('shows a one-tap switch in each menu only after both flags and catalog readiness', async () => {
@@ -2654,6 +2753,8 @@ describe('Telegram admission, private action, and ingress composition', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn<typeof fetch>(async (input) => {
+        if (String(input) === 'https://owner.fetanagent.com/v1/public/deposit-catalog')
+          return readyOnewinCatalog();
         if (String(input) === 'https://owner.fetanagent.com/v1/public/support-contact')
           return Response.json({ supportContact: { telegramUsername: 'fetanagent_support' } });
         throw new Error(`Unexpected public URL: ${String(input)}`);
@@ -2834,7 +2935,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     ]);
     const select = messageContext('/onewin');
     await runtime.messageHandler!(select);
-    expect(select.replies[0]).toContain('1win deposits are unavailable');
+    expect(select.replies[0]).toContain('1win is unavailable');
     expect(runtime.actionDeliveries).toHaveLength(2);
   });
 
@@ -2856,7 +2957,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     await import('./index.js');
     const id = messageContext('12345678');
     await runtime.messageHandler!(id);
-    expect(id.replies[0]).toContain('Tap Switch to KemerBet');
+    expect(id.replies[0]).toContain('1win is unavailable');
     expect(runtime.actionDeliveries).toEqual([
       expect.objectContaining({ kind: 'onewin_payment_session_descriptor_command' }),
     ]);
@@ -2867,7 +2968,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
       answerCallbackQuery: async () => {},
     };
     await runtime.callbackHandler!(callback);
-    expect(callback.replies[0]).toContain('1win deposits are unavailable');
+    expect(callback.replies[0]).toContain('1win is unavailable');
     expect(runtime.actionDeliveries).toHaveLength(1);
   });
 

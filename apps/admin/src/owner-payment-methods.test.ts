@@ -114,13 +114,14 @@ describe('Owner payment-method adapter', () => {
   });
 
   it('publishes only boolean availability flags', async () => {
-    const control = new PostgresOwnerPaymentMethods({
-      query: async () => ({
-        rows: [
-          { provider_code: 'cbe_birr', accepting: false },
-          { provider_code: 'telebirr', accepting: true },
-        ],
-      }),
+    const control = new PostgresOwnerPaymentMethods({ query: async () => ({ rows: [] }) });
+    vi.spyOn(control, 'publicCatalog').mockResolvedValue({
+      version: 1,
+      platforms: [{ code: 'kemerbet', displayName: 'KemerBet', available: true }],
+      methods: [
+        { code: 'cbe_birr', displayName: 'CBE Birr', accepting: false, implemented: true },
+        { code: 'telebirr', displayName: 'TeleBirr', accepting: true, implemented: true },
+      ],
     });
     await expect(control.publicStatus()).resolves.toEqual({ cbe_birr: false, telebirr: true });
   });
@@ -128,7 +129,8 @@ describe('Owner payment-method adapter', () => {
   it('projects registry rows without activating an unimplemented adapter', async () => {
     const control = new PostgresOwnerPaymentMethods({
       query: async (sql, values) => {
-        if (sql.includes('has_function_privilege')) return { rows: [{ allowed: true }] };
+        if (sql.includes('has_function_privilege'))
+          return { rows: [{ allowed: !sql.includes('public_deposit_registry_platform_v3') }] };
         expect(sql).toContain('app.public_deposit_registry_onewin_v2()');
         expect(values).toEqual([]);
         return {
@@ -214,7 +216,14 @@ describe('Owner payment-method adapter', () => {
       const control = new PostgresOwnerPaymentMethods({
         query: async (sql) => {
           if (sql.includes('has_function_privilege'))
-            return { rows: [{ allowed: accepting !== null }] };
+            return {
+              rows: [
+                {
+                  allowed:
+                    !sql.includes('public_deposit_registry_platform_v3') && accepting !== null,
+                },
+              ],
+            };
           expect(sql).toContain(
             accepting === null
               ? 'app.public_deposit_registry()'
@@ -266,6 +275,62 @@ describe('Owner payment-method adapter', () => {
         true,
       );
     }
+  });
+
+  it('hides KemerBet while keeping shared method availability for 1win', async () => {
+    const control = new PostgresOwnerPaymentMethods({
+      query: async (sql) => {
+        if (sql.includes('has_function_privilege')) return { rows: [{ allowed: true }] };
+        expect(sql).toContain('app.public_deposit_registry_platform_v3()');
+        return {
+          rows: [
+            {
+              entry_kind: 'platform',
+              code: 'kemerbet',
+              display_name: 'KemerBet',
+              adapter_key: null,
+              record_status: 'active',
+              accepting: false,
+            },
+            {
+              entry_kind: 'platform',
+              code: 'onewin',
+              display_name: '1win',
+              adapter_key: null,
+              record_status: 'active',
+              accepting: true,
+            },
+            {
+              entry_kind: 'method',
+              code: 'cbe_birr',
+              display_name: 'CBE Birr',
+              adapter_key: 'cbe_birr',
+              record_status: 'active',
+              accepting: true,
+            },
+            {
+              entry_kind: 'method',
+              code: 'telebirr',
+              display_name: 'TeleBirr',
+              adapter_key: 'telebirr',
+              record_status: 'active',
+              accepting: true,
+            },
+          ],
+        };
+      },
+    });
+    await expect(control.publicCatalog()).resolves.toMatchObject({
+      platforms: [
+        { code: 'kemerbet', available: false },
+        { code: 'onewin', available: true },
+      ],
+      methods: [
+        { code: 'cbe_birr', accepting: true },
+        { code: 'telebirr', accepting: true },
+      ],
+    });
+    await expect(control.publicStatus()).resolves.toEqual({ cbe_birr: false, telebirr: false });
   });
 
   it('fails the catalog closed when a required or malformed registry row is missing', async () => {

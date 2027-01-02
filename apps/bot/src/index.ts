@@ -362,12 +362,73 @@ const onewinHiddenText =
   '1win deposits are unavailable right now. If you have no pending payment, send /menu to switch to KemerBet. If you already paid, contact /support.';
 const onewinReturnGuidanceText =
   '1win deposits are unavailable right now. Send /menu to switch to KemerBet. If you already paid, contact /support.';
+const onewinOpenSessionSupportText =
+  '⚠️ An earlier 1win payment request is still open for this chat. Please contact /support before sending another deposit. We’ll update you here.';
+
+type OnewinSessionDescriptor = Extract<
+  TelegramPrivateActionResult,
+  { readonly outcome: 'onewin_payment_session_descriptor' }
+>;
+
+async function describeOnewinSession(
+  metadata: Parameters<typeof reduceOnewinPaymentSessionDescriptorAction>[0],
+): Promise<OnewinSessionDescriptor | undefined> {
+  const action = reduceOnewinPaymentSessionDescriptorAction(metadata);
+  if (!action || !playerActions.enabled) return undefined;
+  try {
+    const result = await deliverTelegramPrivateAction(action, playerActions);
+    return result.outcome === 'onewin_payment_session_descriptor' ? result : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function replyOnewinRouteSupport(
+  reply: (text: string, options?: { reply_markup: InlineKeyboard }) => Promise<unknown>,
+  text: string,
+): Promise<void> {
+  const keyboard = await supportKeyboard();
+  await reply(text, keyboard ? { reply_markup: keyboard } : undefined);
+}
+
+async function replyDepositMediaEnqueueFailure(
+  metadata: Parameters<typeof reduceOnewinPaymentSessionDescriptorAction>[0],
+  reply: (text: string, options?: { reply_markup: InlineKeyboard }) => Promise<unknown>,
+): Promise<void> {
+  // The durable media trigger can reject a legacy enqueue after the earlier route probe.
+  // Recheck the binding before describing a financial routing conflict as OCR capacity.
+  const descriptor = await describeOnewinSession(metadata);
+  if (!descriptor) {
+    await replyOnewinRouteSupport(reply, depositRouteCheckUnavailableText);
+    return;
+  }
+  if (descriptor.status !== 'none' || descriptor.platformCode !== 'kemerbet') {
+    await replyOnewinRouteSupport(
+      reply,
+      descriptor.status !== 'none' ? onewinOpenSessionSupportText : onewinReturnGuidanceText,
+    );
+    return;
+  }
+  await reply(
+    'Receipt reading is busy. Try again or type the reference.',
+    await depositActionOptions(),
+  );
+}
 
 async function selectKemerbetForExplicitChoice(
   metadata: Parameters<typeof reduceKemerbetPlatformSelectAction>[0],
   reply: (text: string, options?: { reply_markup: InlineKeyboard }) => Promise<unknown>,
+  checkedDescriptor?: OnewinSessionDescriptor,
 ): Promise<boolean> {
-  if (!config.onewinCustomerFlowEnabled) return true;
+  let descriptor = checkedDescriptor;
+  if (!config.onewinCustomerFlowEnabled) {
+    descriptor ??= await describeOnewinSession(metadata);
+    if (!descriptor) {
+      await replyOnewinRouteSupport(reply, depositRouteCheckUnavailableText);
+      return false;
+    }
+    if (descriptor.status === 'none' && descriptor.platformCode === 'kemerbet') return true;
+  }
   const action = reduceKemerbetPlatformSelectAction(metadata);
   try {
     if (!playerActions.enabled) throw new Error('Telegram private actions are disabled.');
@@ -379,8 +440,10 @@ async function selectKemerbetForExplicitChoice(
   } catch {
     // A failed transition must never expose the KemerBet receiver for this update.
   }
-  const keyboard = await supportKeyboard();
-  await reply(onewinProofIntakeUnavailableText, keyboard ? { reply_markup: keyboard } : undefined);
+  await replyOnewinRouteSupport(
+    reply,
+    descriptor?.status !== 'none' ? onewinOpenSessionSupportText : onewinProofIntakeUnavailableText,
+  );
   return false;
 }
 
@@ -765,6 +828,28 @@ bot.on('message', async (context) => {
     }
     const rootAction = reduceTelegramRootMenuAction({ ...metadata, command: text });
     if (rootAction) {
+      if (!config.onewinCustomerFlowEnabled && (text === '/start' || text === '/menu')) {
+        const descriptor = await describeOnewinSession(metadata);
+        if (!descriptor) {
+          await replyOnewinRouteSupport(
+            (replyText, options) => context.reply(replyText, options),
+            depositRouteCheckUnavailableText,
+          );
+          return;
+        }
+        if (descriptor.status !== 'none' || descriptor.platformCode !== 'kemerbet') {
+          if (
+            !(await selectKemerbetForExplicitChoice(
+              metadata,
+              (replyText, options) => context.reply(replyText, options),
+              descriptor,
+            ))
+          )
+            return;
+          await context.reply('✅ KemerBet selected. Send /menu to open the KemerBet menu.');
+          return;
+        }
+      }
       if (config.onewinCustomerFlowEnabled && (text === '/start' || text === '/menu')) {
         const modeAction = reduceDepositPlatformModeProbeAction(metadata);
         let mode: TelegramPrivateActionResult | undefined;
@@ -1069,6 +1154,33 @@ bot.on('message', async (context) => {
         );
       return;
     }
+    if (
+      !config.onewinCustomerFlowEnabled &&
+      context.chat?.type === 'private' &&
+      context.from?.id === context.chat.id &&
+      !context.from.is_bot &&
+      isPotentialOnewinPaymentMaterial({
+        text,
+        hasMedia: 'photo' in context.message || 'document' in context.message,
+        isReply: replyToMessage !== undefined,
+      })
+    ) {
+      const descriptor = await describeOnewinSession(metadata);
+      if (!descriptor) {
+        await replyOnewinRouteSupport(
+          (replyText, options) => context.reply(replyText, options),
+          depositRouteCheckUnavailableText,
+        );
+        return;
+      }
+      if (descriptor.status !== 'none' || descriptor.platformCode !== 'kemerbet') {
+        await replyOnewinRouteSupport(
+          (replyText, options) => context.reply(replyText, options),
+          descriptor.status !== 'none' ? onewinOpenSessionSupportText : onewinReturnGuidanceText,
+        );
+        return;
+      }
+    }
     const standalonePlayerId = reduceTelegramStandalonePlayerIdSubmission({
       ...metadata,
       text,
@@ -1131,24 +1243,26 @@ bot.on('message', async (context) => {
             playerActions,
           );
           if (queued.outcome !== 'deposit_media_enqueued' || !queued.accepted) {
-            await context.reply(
-              'Receipt reading is busy. Try again or type the reference.',
-              await depositActionOptions(),
+            await replyDepositMediaEnqueueFailure(metadata, (replyText, options) =>
+              context.reply(replyText, options),
             );
             return;
           }
           if (queued.newlyEnqueued) {
-            await startTelegramTemporaryMessage(
-              temporaryMessageDependencies,
-              String(metadata.updateId),
-              String(context.chat.id),
-              TELEGRAM_TEMPORARY_MEDIA_TEXT,
-            );
+            try {
+              await startTelegramTemporaryMessage(
+                temporaryMessageDependencies,
+                String(metadata.updateId),
+                String(context.chat.id),
+                TELEGRAM_TEMPORARY_MEDIA_TEXT,
+              );
+            } catch {
+              // Queuing is durable; a temporary progress message is optional.
+            }
           }
         } catch {
-          await context.reply(
-            'Receipt reading is busy. Try again or type the reference.',
-            await depositActionOptions(),
+          await replyDepositMediaEnqueueFailure(metadata, (replyText, options) =>
+            context.reply(replyText, options),
           );
         }
         return;

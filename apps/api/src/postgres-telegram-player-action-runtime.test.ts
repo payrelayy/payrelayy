@@ -307,10 +307,8 @@ describe('default-off 1win account boundary', () => {
       { ...rootAction, kind: 'onewin_user_id_begin_command' },
       { ...rootAction, kind: 'onewin_user_id_text_command', userId: '123456789' },
       { ...rootAction, kind: 'onewin_payment_method_command', providerCode: 'telebirr' },
-      { ...rootAction, kind: 'onewin_payment_session_descriptor_command' },
       { ...rootAction, kind: 'deposit_platform_mode_probe_command' },
       { ...rootAction, kind: 'onewin_platform_select_command' },
-      { ...rootAction, kind: 'kemerbet_platform_select_command' },
     ] as const) {
       expect(await runtime.handle(action, Buffer.from(JSON.stringify(action)))).toEqual({
         version: 1,
@@ -318,6 +316,118 @@ describe('default-off 1win account boundary', () => {
       });
     }
     expect(query).not.toHaveBeenCalled();
+    await runtime.close();
+  });
+
+  it('reads an existing 1win session while new customer actions are off without recording an inbound event', async () => {
+    const queries: string[] = [];
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(actionConfig, {
+      async query(sql) {
+        queries.push(sql);
+        if (sql.includes('sessions_present'))
+          return {
+            rows: [{ sessions_present: true, descriptor_ready: true, kemerbet_select_ready: true }],
+          };
+        if (sql.includes('describe_active_telegram_onewin_payment_session'))
+          return {
+            rows: [
+              {
+                payment_session_id: '33333333-3333-4333-8333-333333333333',
+                provider_code: 'telebirr',
+                payment_deadline_at: new Date('2027-01-02T00:00:00Z'),
+                status: 'proof_pending',
+                platform_code: 'onewin',
+              },
+            ],
+          };
+        throw new Error('Unexpected SQL');
+      },
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'onewin_payment_session_descriptor_command' } as const;
+    expect(await runtime.handle(action, Buffer.from(JSON.stringify(action)))).toMatchObject({
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'proof_pending',
+      platformCode: 'onewin',
+      providerCode: 'telebirr',
+    });
+    expect(queries).toHaveLength(2);
+    expect(queries.join('\n')).not.toContain('record_public_telegram_action_inbound_event');
+    await runtime.close();
+  });
+
+  it('fails closed when an existing 1win schema has no descriptor grant while the customer flow is off', async () => {
+    const query = vi.fn(async () => ({
+      rows: [{ sessions_present: true, descriptor_ready: false, kemerbet_select_ready: true }],
+    }));
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(actionConfig, {
+      query,
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'onewin_payment_session_descriptor_command' } as const;
+    expect(await runtime.handle(action, Buffer.from(JSON.stringify(action)))).toEqual({
+      version: 1,
+      outcome: 'onewin_unavailable',
+    });
+    expect(query).toHaveBeenCalledOnce();
+    await runtime.close();
+  });
+
+  it('uses a signed guarded KemerBet selection while 1win admission is off', async () => {
+    const queries: string[] = [];
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(actionConfig, {
+      async query(sql) {
+        queries.push(sql);
+        if (sql.includes('sessions_present'))
+          return {
+            rows: [{ sessions_present: true, descriptor_ready: true, kemerbet_select_ready: true }],
+          };
+        if (sql.includes('record_public_telegram_action_inbound_event'))
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date(),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        if (sql.includes('cancel_telegram_onewin_user_id_capture_for_kemerbet'))
+          return {
+            rows: [{ state: 'cancelled', platform_code: 'kemerbet', already_processed: false }],
+          };
+        throw new Error('Unexpected SQL');
+      },
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'kemerbet_platform_select_command' } as const;
+    expect(await runtime.handle(action, Buffer.from(JSON.stringify(action)))).toEqual({
+      version: 1,
+      outcome: 'kemerbet_platform_selected',
+      state: 'cancelled',
+      platformCode: 'kemerbet',
+      alreadyProcessed: false,
+    });
+    expect(
+      queries.filter((sql) => sql.includes('record_public_telegram_action_inbound_event')),
+    ).toHaveLength(1);
+    await runtime.close();
+  });
+
+  it('does not record a KemerBet selection without its protected SQL grant', async () => {
+    const query = vi.fn(async () => ({
+      rows: [{ sessions_present: true, descriptor_ready: true, kemerbet_select_ready: false }],
+    }));
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(actionConfig, {
+      query,
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'kemerbet_platform_select_command' } as const;
+    expect(await runtime.handle(action, Buffer.from(JSON.stringify(action)))).toEqual({
+      version: 1,
+      outcome: 'onewin_unavailable',
+    });
+    expect(query).toHaveBeenCalledOnce();
     await runtime.close();
   });
 

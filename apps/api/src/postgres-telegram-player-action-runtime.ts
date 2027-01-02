@@ -98,6 +98,21 @@ const ONEWIN_PAYMENT_SESSION_DESCRIPTOR_SQL = `
   select payment_session_id, provider_code, payment_deadline_at, status, platform_code
   from app.describe_active_telegram_onewin_payment_session($1::bigint, $2::bigint)
 `;
+// A disabled customer flow must still detect sessions created before the stop. An older
+// database with no 1win schema has no such sessions; a present schema without its guarded
+// read grant is unavailable, never evidence that KemerBet may own the payment.
+const ONEWIN_INERT_SESSION_GUARD_SQL = `
+  select
+    pg_catalog.to_regclass('app.onewin_payment_sessions') is not null as sessions_present,
+    coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure(
+        'app.describe_active_telegram_onewin_payment_session(bigint,bigint)'
+      ), 'EXECUTE'), false) as descriptor_ready,
+    coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure(
+        'app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)'
+      ), 'EXECUTE'), false) as kemerbet_select_ready
+`;
 const ONEWIN_ADMISSION_READY_SQL = `
   select coalesce(pg_catalog.has_function_privilege(current_user,
     pg_catalog.to_regprocedure('app.admit_telegram_onewin_payment_method(uuid,text)'),
@@ -3164,8 +3179,27 @@ export function createPostgresTelegramPlayerActionRuntime(
           // This descriptor runs for every private text while 1win routing is enabled.
           // The protected SQL function itself checks authority; avoid a second DB query
           // on the existing KemerBet text path. Startup health retains the grant preflight.
-          if (!config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled)
-            return { version: 1, outcome: 'onewin_unavailable' };
+          if (!config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled) {
+            const guard = oneRow((await pool.query(ONEWIN_INERT_SESSION_GUARD_SQL, [])).rows);
+            if (
+              Object.keys(guard).length !== 3 ||
+              typeof guard.sessions_present !== 'boolean' ||
+              typeof guard.descriptor_ready !== 'boolean' ||
+              typeof guard.kemerbet_select_ready !== 'boolean'
+            )
+              throw new TelegramPlayerActionRuntimeUnavailableError();
+            if (!guard.sessions_present)
+              return {
+                version: 1,
+                outcome: 'onewin_payment_session_descriptor',
+                status: 'none',
+                platformCode: 'kemerbet',
+                sessionToken: null,
+                providerCode: null,
+                paymentDeadline: null,
+              };
+            if (!guard.descriptor_ready) return { version: 1, outcome: 'onewin_unavailable' };
+          }
           const row = oneRow(
             (
               await pool.query(ONEWIN_PAYMENT_SESSION_DESCRIPTOR_SQL, [
@@ -3227,7 +3261,6 @@ export function createPostgresTelegramPlayerActionRuntime(
         if (
           action.kind === 'onewin_menu_command' ||
           action.kind === 'onewin_platform_select_command' ||
-          action.kind === 'kemerbet_platform_select_command' ||
           action.kind === 'onewin_user_id_begin_command' ||
           action.kind === 'onewin_user_id_text_command' ||
           action.kind === 'onewin_payment_method_command' ||
@@ -3241,6 +3274,24 @@ export function createPostgresTelegramPlayerActionRuntime(
           )
             return { version: 1, outcome: 'onewin_unavailable' };
         }
+        if (
+          action.kind === 'kemerbet_platform_select_command' &&
+          !config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled
+        ) {
+          const guard = oneRow((await pool.query(ONEWIN_INERT_SESSION_GUARD_SQL, [])).rows);
+          if (
+            Object.keys(guard).length !== 3 ||
+            guard.sessions_present !== true ||
+            guard.kemerbet_select_ready !== true
+          )
+            return { version: 1, outcome: 'onewin_unavailable' };
+        }
+        if (
+          action.kind === 'kemerbet_platform_select_command' &&
+          config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled &&
+          !(await onewinCaptureReady(pool))
+        )
+          return { version: 1, outcome: 'onewin_unavailable' };
         if (
           action.kind === 'onewin_payment_method_command' &&
           (config.financialActionsMode !== 'live' ||

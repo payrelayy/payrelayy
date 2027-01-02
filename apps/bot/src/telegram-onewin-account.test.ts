@@ -142,7 +142,7 @@ describe('inert 1win account menu', () => {
       fetchContact,
     });
     expect(menu).toEqual({
-      text: '✅ User ID received.',
+      text: '🎮 1win User ID: 123456789',
       buttons: [
         { text: '▶️ Play', url: 'https://onewin.example/play' },
         { text: '💸 Withdraw', url: 'https://t.me/withdraw_operator' },
@@ -345,7 +345,7 @@ describe('inert 1win account menu', () => {
     expect(presentation.text).toContain('100–25,000 ETB');
     expect(presentation.text).toContain('1234567890123');
     expect(presentation.text).toContain('🎮 1win User ID: 123456789');
-    expect(presentation.text).toContain('Valid until Jan 2, 2027, 3:00 PM (Ethiopia time)');
+    expect(presentation.text).toContain('Pay before Jan 2, 3:00 PM (Ethiopia time).');
     expect(presentation.text).toContain('After paying, send your receipt or reference here.');
     expect(presentation.text).toContain('For CBE Bank, you can send the official v2 receipt link');
     expect(presentation.text).not.toMatch(/not yet verified|payment request expires|UTC/iu);

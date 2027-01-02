@@ -93,7 +93,7 @@ describe('Telegram 1win outcome notifier', () => {
     await processOneTelegramOnewinOutcome(dependencies(correction, send, actions));
     expect(send).toHaveBeenCalledExactlyOnceWith(
       123456789,
-      '⚠️ Payment confirmed, but we couldn’t find that 1win User ID. Send the correct User ID twice. Do not pay again.',
+      '⚠️ Payment confirmed, but we couldn’t find that 1win User ID. Send the correct User ID. Do not pay again.',
       true,
     );
     expect(actions[1]).toMatchObject({

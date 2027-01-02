@@ -245,7 +245,7 @@ export async function buildOnewinAccountMenu(
     loadTelegramWithdrawalContact(options.supportContactUrl, options.fetchContact),
   ]);
   return {
-    text: '✅ User ID received.',
+    text: `🎮 1win User ID: ${options.customerConfirmedUserId}`,
     buttons: [
       ...(options.depositRouteReady === true && availableMethods.length > 0
         ? [{ text: '💰 Deposit', callbackData: TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA }]
@@ -376,17 +376,15 @@ export async function presentOnewinPrivateActionResult(
           `👤 Name: ${result.receiverAccountHolderName}`,
           `📱 Number: ${result.receiverAccountReference}`,
           `🎮 1win User ID: ${result.selectedUserId}`,
-          `Valid until ${new Intl.DateTimeFormat('en-US', {
+          `Pay before ${new Intl.DateTimeFormat('en-US', {
             timeZone: 'Africa/Addis_Ababa',
             month: 'short',
             day: 'numeric',
-            year: 'numeric',
             hour: 'numeric',
             minute: '2-digit',
             hour12: true,
-          }).format(
-            new Date(result.paymentDeadline),
-          )} (Ethiopia time). Check the receiver name before paying.`,
+          }).format(new Date(result.paymentDeadline))} (Ethiopia time).`,
+          'Check the receiver name before paying.',
           'After paying, send your receipt or reference here.',
           ...(result.providerCode === 'cbe_bank'
             ? ['For CBE Bank, you can send the official v2 receipt link or the full CBE SMS.']

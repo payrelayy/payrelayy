@@ -15,7 +15,7 @@ type Delivery = Extract<
 const IDLE_POLL_MS = 1_000;
 const ERROR_POLL_MS = 5_000;
 const ONEWIN_CORRECTION_NEEDED_TEXT =
-  '⚠️ Payment confirmed, but we couldn’t find that 1win User ID. Send the correct User ID twice. Do not pay again.';
+  '⚠️ Payment confirmed, but we couldn’t find that 1win User ID. Send the correct User ID. Do not pay again.';
 
 export interface TelegramOnewinOutcomeNotifierDependencies {
   readonly request: (action: TelegramPrivateActionEnvelope) => Promise<TelegramPrivateActionResult>;

@@ -373,6 +373,28 @@ describe('default-off 1win account boundary', () => {
     await runtime.close();
   });
 
+  it('keeps a pre-1win KemerBet database available when no 1win session table exists', async () => {
+    const query = vi.fn(async () => ({
+      rows: [{ sessions_present: false, descriptor_ready: false, kemerbet_select_ready: false }],
+    }));
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(actionConfig, {
+      query,
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'onewin_payment_session_descriptor_command' } as const;
+    expect(await runtime.handle(action, Buffer.from(JSON.stringify(action)))).toEqual({
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'none',
+      platformCode: 'kemerbet',
+      sessionToken: null,
+      providerCode: null,
+      paymentDeadline: null,
+    });
+    expect(query).toHaveBeenCalledOnce();
+    await runtime.close();
+  });
+
   it('uses a signed guarded KemerBet selection while 1win admission is off', async () => {
     const queries: string[] = [];
     const runtime = createPostgresTelegramPlayerActionRuntimeCore(actionConfig, {

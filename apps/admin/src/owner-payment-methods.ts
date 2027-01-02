@@ -101,7 +101,14 @@ function registryRow(value: unknown): Record<string, unknown> {
   )
     throw new OwnerPaymentMethodsUnavailableError();
   if (row.entry_kind === 'platform') {
-    if (row.adapter_key !== null || row.accepting !== null)
+    // The 1win registry projection carries its live route readiness. Older
+    // database revisions may still return null, which must remain Off.
+    if (
+      row.adapter_key !== null ||
+      (row.code === 'onewin'
+        ? row.accepting !== null && typeof row.accepting !== 'boolean'
+        : row.accepting !== null)
+    )
       throw new OwnerPaymentMethodsUnavailableError();
   } else if (
     typeof row.adapter_key !== 'string' ||
@@ -308,9 +315,27 @@ export class PostgresOwnerPaymentMethods {
 
   async publicCatalog(): Promise<PublicDepositCatalog> {
     try {
+      // The versioned projection is installed before the successor Owner app,
+      // then granted only after its exact function allowlist is deployed.
+      const versionGrant = await this.database.query(
+        `select coalesce(pg_catalog.has_function_privilege(current_user,
+          pg_catalog.to_regprocedure('app.public_deposit_registry_onewin_v2()'),
+          'EXECUTE'), false) as allowed`,
+        [],
+      );
+      if (
+        versionGrant.rows.length !== 1 ||
+        !versionGrant.rows[0] ||
+        typeof versionGrant.rows[0] !== 'object' ||
+        Array.isArray(versionGrant.rows[0]) ||
+        Object.keys(versionGrant.rows[0]).join(',') !== 'allowed' ||
+        typeof (versionGrant.rows[0] as { allowed?: unknown }).allowed !== 'boolean'
+      )
+        throw new OwnerPaymentMethodsUnavailableError();
+      const versionReady = (versionGrant.rows[0] as { allowed: boolean }).allowed;
       const result = await this.database.query(
         `select entry_kind, code, display_name, adapter_key, record_status, accepting
-           from app.public_deposit_registry()`,
+           from app.${versionReady ? 'public_deposit_registry_onewin_v2' : 'public_deposit_registry'}()`,
         [],
       );
       if (result.rows.length < 3 || result.rows.length > 64)
@@ -341,7 +366,10 @@ export class PostgresOwnerPaymentMethods {
             Object.freeze({
               code: row.code as string,
               displayName: row.display_name as string,
-              available: isCreditPlatformCatalogReady(row.code) && row.record_status === 'active',
+              available:
+                isCreditPlatformCatalogReady(row.code) &&
+                row.record_status === 'active' &&
+                (row.code !== 'onewin' || row.accepting === true),
             }),
           ),
         ),

@@ -128,7 +128,8 @@ describe('Owner payment-method adapter', () => {
   it('projects registry rows without activating an unimplemented adapter', async () => {
     const control = new PostgresOwnerPaymentMethods({
       query: async (sql, values) => {
-        expect(sql).toContain('app.public_deposit_registry()');
+        if (sql.includes('has_function_privilege')) return { rows: [{ allowed: true }] };
+        expect(sql).toContain('app.public_deposit_registry_onewin_v2()');
         expect(values).toEqual([]);
         return {
           rows: [
@@ -139,6 +140,14 @@ describe('Owner payment-method adapter', () => {
               adapter_key: null,
               record_status: 'active',
               accepting: null,
+            },
+            {
+              entry_kind: 'platform',
+              code: 'onewin',
+              display_name: '1win',
+              adapter_key: null,
+              record_status: 'active',
+              accepting: false,
             },
             {
               entry_kind: 'platform',
@@ -188,6 +197,7 @@ describe('Owner payment-method adapter', () => {
       version: 1,
       platforms: [
         { code: 'kemerbet', displayName: 'KemerBet', available: true },
+        { code: 'onewin', displayName: '1win', available: false },
         { code: 'future_platform', displayName: 'Future Platform', available: false },
       ],
       methods: [
@@ -197,6 +207,65 @@ describe('Owner payment-method adapter', () => {
         { code: 'future_bank', displayName: 'Future Bank', accepting: false, implemented: false },
       ],
     });
+  });
+
+  it('publishes 1win only when its guarded route reports ready', async () => {
+    for (const accepting of [null, false, true]) {
+      const control = new PostgresOwnerPaymentMethods({
+        query: async (sql) => {
+          if (sql.includes('has_function_privilege'))
+            return { rows: [{ allowed: accepting !== null }] };
+          expect(sql).toContain(
+            accepting === null
+              ? 'app.public_deposit_registry()'
+              : 'app.public_deposit_registry_onewin_v2()',
+          );
+          return {
+            rows: [
+              {
+                entry_kind: 'platform',
+                code: 'kemerbet',
+                display_name: 'KemerBet',
+                adapter_key: null,
+                record_status: 'active',
+                accepting: null,
+              },
+              {
+                entry_kind: 'platform',
+                code: 'onewin',
+                display_name: '1win',
+                adapter_key: null,
+                record_status: 'active',
+                accepting,
+              },
+              {
+                entry_kind: 'method',
+                code: 'cbe_birr',
+                display_name: 'CBE Birr',
+                adapter_key: 'cbe_birr',
+                record_status: 'active',
+                accepting: true,
+              },
+              {
+                entry_kind: 'method',
+                code: 'telebirr',
+                display_name: 'TeleBirr',
+                adapter_key: 'telebirr',
+                record_status: 'active',
+                accepting: true,
+              },
+            ],
+          };
+        },
+      });
+      const catalog = await control.publicCatalog();
+      expect(catalog.platforms.find((platform) => platform.code === 'onewin')?.available).toBe(
+        accepting === true,
+      );
+      expect(catalog.platforms.find((platform) => platform.code === 'kemerbet')?.available).toBe(
+        true,
+      );
+    }
   });
 
   it('fails the catalog closed when a required or malformed registry row is missing', async () => {
@@ -229,7 +298,12 @@ describe('Owner payment-method adapter', () => {
       [platform, cbe, cbe],
       [platform, cbe, { ...telebirr, display_name: 'Bad\nName' }],
     ]) {
-      const control = new PostgresOwnerPaymentMethods({ query: async () => ({ rows: result }) });
+      const control = new PostgresOwnerPaymentMethods({
+        query: async (sql) =>
+          sql.includes('has_function_privilege')
+            ? { rows: [{ allowed: false }] }
+            : { rows: result },
+      });
       await expect(control.publicCatalog()).rejects.toBeInstanceOf(
         OwnerPaymentMethodsUnavailableError,
       );

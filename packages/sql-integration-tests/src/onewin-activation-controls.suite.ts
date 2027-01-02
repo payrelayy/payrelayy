@@ -105,6 +105,7 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
         credentials_ready: boolean;
         claim_guard: boolean;
         active_policy: string;
+        catalog_available: boolean;
       }>(
         client,
         `select
@@ -118,7 +119,9 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
             and tgenabled='O') as claim_guard,
         (select count(*)::text from app.onewin_deposit_amount_policies
           where status='active' and minimum_amount_minor=10000
-            and maximum_amount_minor=2500000) as active_policy`,
+            and maximum_amount_minor=2500000) as active_policy,
+        (select accepting from app.public_deposit_registry_onewin_v2()
+          where entry_kind='platform' and code='onewin') as catalog_available`,
       );
       expect(row).toEqual({
         route_on: false,
@@ -126,6 +129,7 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
         credentials_ready: false,
         claim_guard: true,
         active_policy: '1',
+        catalog_available: false,
       });
       await client.query('begin');
       try {
@@ -187,6 +191,12 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
           owner.auth_user_id,
         ]);
         expect(initial).toMatchObject({ enabled: false, readiness_code: 'ready' });
+        const catalogBefore = await one<{ accepting: boolean }>(
+          client,
+          `select accepting from app.public_deposit_registry_onewin_v2()
+            where entry_kind='platform' and code='onewin'`,
+        );
+        expect(catalogBefore.accepting).toBe(false);
         const onRequest = randomUUID();
         const expected = initial.changed_at.toISOString();
         expect(
@@ -199,6 +209,12 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
             )
           ).enabled,
         ).toBe(true);
+        const catalogOn = await one<{ accepting: boolean }>(
+          client,
+          `select accepting from app.public_deposit_registry_onewin_v2()
+            where entry_kind='platform' and code='onewin'`,
+        );
+        expect(catalogOn.accepting).toBe(true);
         expect(
           (
             await one<{ enabled: boolean }>(
@@ -271,6 +287,12 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
           [await menuEvent(client, fixture.telegramUserId)],
         );
         expect(stopped.available_provider_codes).toEqual([]);
+        const catalogAfter = await one<{ accepting: boolean }>(
+          client,
+          `select accepting from app.public_deposit_registry_onewin_v2()
+            where entry_kind='platform' and code='onewin'`,
+        );
+        expect(catalogAfter.accepting).toBe(false);
       } finally {
         await client.query('rollback');
       }

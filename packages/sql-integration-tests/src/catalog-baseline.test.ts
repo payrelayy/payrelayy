@@ -998,6 +998,7 @@ describe('disposable SQL migration baseline', () => {
         name !== '20270101228000_onewin_credit_one_shot_worker.sql' &&
         name !== '20270101240000_onewin_guarded_activation_controls.sql' &&
         name !== '20270101242000_pause_onewin_player_action_grants_for_api_handoff.sql' &&
+        name !== '20270101243000_onewin_public_catalog_availability.sql' &&
         name !== '20270101225000_onewin_receiver_sms_settlement.sql' &&
         name !== '20270101225100_onewin_receiver_sms_source_notice.sql' &&
         name !== '20270101226000_onewin_cbe_bank_settlement.sql' &&
@@ -11080,6 +11081,7 @@ describe('production deposit policy cutovers', () => {
       '20270101239000_onewin_owner_manual_resolution.sql',
       '20270101240000_onewin_guarded_activation_controls.sql',
       '20270101242000_pause_onewin_player_action_grants_for_api_handoff.sql',
+      '20270101243000_onewin_public_catalog_availability.sql',
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),
@@ -11549,16 +11551,37 @@ describe('production deposit policy cutovers', () => {
         { entry_kind: 'platform', code: 'kemerbet', display_name: 'KemerBet' },
         { entry_kind: 'platform', code: 'onewin', display_name: '1win' },
       ]);
+      expect(
+        result.rows.find((row) => row.entry_kind === 'platform' && row.code === 'onewin')
+          ?.accepting,
+      ).toBeNull();
+      const versioned = await postCutoverClient.query<{
+        entry_kind: string;
+        code: string;
+        accepting: boolean | null;
+      }>('select entry_kind,code,accepting from app.public_deposit_registry_onewin_v2()');
+      expect(
+        versioned.rows.find((row) => row.entry_kind === 'platform' && row.code === 'onewin')
+          ?.accepting,
+      ).toBe(false);
       const grants = await postCutoverClient.query<{
         owner_allowed: boolean;
         anon_denied: boolean;
+        owner_v2_denied: boolean;
+        anon_v2_denied: boolean;
       }>(
         `select pg_catalog.has_function_privilege('fetanagent_owner_control',
           'app.public_deposit_registry()', 'execute') as owner_allowed,
           not pg_catalog.has_function_privilege('anon',
-          'app.public_deposit_registry()', 'execute') as anon_denied`,
+          'app.public_deposit_registry()', 'execute') as anon_denied,
+          not pg_catalog.has_function_privilege('fetanagent_owner_control_runtime',
+          'app.public_deposit_registry_onewin_v2()', 'execute') as owner_v2_denied,
+          not pg_catalog.has_function_privilege('anon',
+          'app.public_deposit_registry_onewin_v2()', 'execute') as anon_v2_denied`,
       );
-      expect(grants.rows).toEqual([{ owner_allowed: true, anon_denied: true }]);
+      expect(grants.rows).toEqual([
+        { owner_allowed: true, anon_denied: true, owner_v2_denied: true, anon_v2_denied: true },
+      ]);
       expect(JSON.stringify(result.rows)).not.toContain('receiver_account');
     } finally {
       await postCutoverClient.query('rollback');

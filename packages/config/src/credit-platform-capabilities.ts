@@ -3,7 +3,7 @@
  * expose a route, and this declaration does not grant payment claims or execution authority.
  * Keep catalogReady false until the bot, account boundary, and credit adapter are implemented.
  */
-export type ImplementedCreditPlatformCode = 'kemerbet';
+export type ImplementedCreditPlatformCode = 'kemerbet' | 'onewin';
 
 export interface ImplementedCreditPlatformCapability {
   readonly code: ImplementedCreditPlatformCode;
@@ -14,6 +14,7 @@ export const IMPLEMENTED_CREDIT_PLATFORM_CAPABILITIES: Readonly<
   Record<ImplementedCreditPlatformCode, ImplementedCreditPlatformCapability>
 > = Object.freeze({
   kemerbet: Object.freeze({ code: 'kemerbet', catalogReady: true }),
+  onewin: Object.freeze({ code: 'onewin', catalogReady: true }),
 });
 
 export function isImplementedCreditPlatformCode(

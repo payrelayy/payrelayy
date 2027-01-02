@@ -39,6 +39,27 @@ the 1win SQL admission route.
    platform-specific 1win link in the inactive route. Enable the 1win route
    only through its separately reviewed Owner control after these checks.
 
+The versioned `app.public_deposit_registry_onewin_v2()` projection is staged
+without an Owner grant. The successor Owner app continues to use the original
+catalog until the post-deploy grant is applied. Granting the v2 function and
+restoring the paused 1win API and Owner function grants must happen only after
+the successor API and Owner are healthy. The old Owner and API images have
+exact function-grant allowlists and must not receive these grants while live.
+
+## Rollback after activation
+
+An older production image cannot be started as a direct rollback while 1win is
+active. Turn the Owner 1win route Off first, then drain and reconcile every
+already-admitted payment, pending notice, prepared or fenced credit attempt,
+and open Owner case. An uncertain external credit requires an exact history
+check or Owner resolution; never send a second API credit request to make a
+rollback possible. Stop the 1win profile through its guarded workflow only
+when its drained-state check passes. Before starting the old `8243cf4` API
+and Owner images, use a reviewed database change to revoke the v2 catalog
+EXECUTE grant, the 19 1win Player-action EXECUTE grants, and the six 1win
+Owner EXECUTE grants; verify both predecessor exact-grant preflights. Keep
+one-use claims, attempt fences, and outcome records intact.
+
 ## One-use helper rotation before the new release
 
 The read-only production status run for the current main release verified

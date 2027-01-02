@@ -145,7 +145,10 @@ describe('inert 1win account menu', () => {
     expect(menu).toEqual({
       text: '🎮 1win User ID: 123456789',
       buttons: [
-        { text: '✏️ Change User ID', callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA },
+        {
+          text: '✏️ Change User ID',
+          callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
+        },
         { text: '▶️ Play', url: 'https://onewin.example/play' },
         { text: '💸 Withdraw', url: 'https://t.me/withdraw_operator' },
         { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
@@ -186,7 +189,10 @@ describe('inert 1win account menu', () => {
         fetchContact,
       });
       expect(menu.buttons).toEqual([
-        { text: '✏️ Change User ID', callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA },
+        {
+          text: '✏️ Change User ID',
+          callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
+        },
         { text: '▶️ Play', url: 'https://onewin.example/play' },
         { text: '💸 Withdraw', url: 'https://t.me/withdraw_operator' },
         { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
@@ -206,7 +212,10 @@ describe('inert 1win account menu', () => {
     });
     expect(menu.buttons).toEqual([
       { text: '💰 Deposit', callbackData: TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA },
-      { text: '✏️ Change User ID', callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA },
+      {
+        text: '✏️ Change User ID',
+        callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
+      },
       { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
     ]);
   });
@@ -425,7 +434,9 @@ describe('inert 1win account menu', () => {
     expect(presentation.text).toContain('CBE Birr\nName: Official Receiver\nNumber: 12345678901');
     expect(presentation.text).toContain('CBE Bank\nName: Official Receiver\nNumber: 1234567890123');
     expect(presentation.text).toContain('For CBE Bank, send the receipt link or full bank SMS.');
-    expect(presentation.text).not.toMatch(/not yet verified|unconfirmed|choose a payment method|v2/iu);
+    expect(presentation.text).not.toMatch(
+      /not yet verified|unconfirmed|choose a payment method|v2/iu,
+    );
     expect(presentation.text).not.toContain(result.requestToken);
   });
   it('acknowledges only candidate intake and reserves review wording for a durable decision', async () => {
@@ -511,7 +522,10 @@ describe('inert 1win account menu', () => {
         { version: 1, outcome: 'onewin_cbe_bank_v2_reference_needed' },
         options,
       ),
-    ).toMatchObject({ kind: 'support', text: expect.stringContaining('receipt link or full bank SMS') });
+    ).toMatchObject({
+      kind: 'support',
+      text: expect.stringContaining('receipt link or full bank SMS'),
+    });
     expect(
       await presentOnewinPrivateActionResult(
         { version: 1, outcome: 'onewin_payment_proof_invalid' },

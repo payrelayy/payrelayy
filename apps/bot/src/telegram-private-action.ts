@@ -305,7 +305,9 @@ export function reduceOnewinUserIdBeginCallbackAction(
 
 export function reduceOnewinSavedUserIdChangeCallbackAction(
   metadata: TelegramPlayerRegistrationCallbackMetadata,
-): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_saved_user_id_change_begin_command' }> | undefined {
+):
+  | Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_saved_user_id_change_begin_command' }>
+  | undefined {
   const identity = toTelegramPrivateActionIdentity(metadata);
   return identity && metadata.callbackData === TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA
     ? { ...identity, kind: 'onewin_saved_user_id_change_begin_command' }

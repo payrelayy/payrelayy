@@ -11157,7 +11157,7 @@ describe('production deposit policy cutovers', () => {
           and routine.proname like '%owner_onewin%'
           and privilege.grantee = 'fetanagent_owner_control_runtime'::regrole
           and privilege.privilege_type = 'EXECUTE') as owner_grants`);
-    expect(resumedOneWinGrants.rows).toEqual([{ player_grants: '27', owner_grants: '6' }]);
+    expect(resumedOneWinGrants.rows).toEqual([{ player_grants: '28', owner_grants: '6' }]);
     await postCutoverClient.query(
       `insert into app.receiver_accounts (
         provider_id,version,account_holder_name,account_reference_ciphertext,
@@ -11266,7 +11266,7 @@ describe('production deposit policy cutovers', () => {
       (select count(*)::text from app.onewin_user_id_capture_sessions) as capture_sessions`);
     expect(result.rows).toEqual([
       {
-        onewin_runtime_grants: '27',
+        onewin_runtime_grants: '28',
         onewin_owner_grants: '6',
         kemerbet_runtime_grant: true,
         kemerbet_owner_grant: true,
@@ -11277,7 +11277,7 @@ describe('production deposit policy cutovers', () => {
     ]);
 
     // Rehearse the predecessor handoff with its historical 19-function grant
-    // set. The eight later combined-card functions stay installed but their
+    // set. The nine later combined-card functions stay installed but their
     // temporary revocation and the older pause both roll back below.
     const migration = await readFile(
       join(
@@ -11298,6 +11298,7 @@ describe('production deposit policy cutovers', () => {
         'app.capture_leased_telegram_onewin_combined_media_candidate(bigint,uuid,text,text,text,text,smallint,smallint,text,text,text)',
         'app.begin_telegram_onewin_saved_user_id_change(uuid)',
         'app.reserve_telegram_onewin_combined_v2_followup(uuid,text)',
+        'app.reserve_telegram_onewin_combined_reference_followup(uuid,text,text)',
       ]) {
         await postCutoverClient.query(
           `revoke execute on function ${signature} from fetanagent_player_actions_runtime`,

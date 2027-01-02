@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest';
 
 import { fixtureCandidate, fixturePaymentEvent } from './receiver-sms-payment-ledger.suite.js';
 import { bankFixture } from './onewin-cbe-bank-settlement.suite.js';
-import { walletFixture } from './onewin-receiver-sms-settlement.suite.js';
+import {
+  stubPostCutoverPauseHistory,
+  walletFixture,
+} from './onewin-receiver-sms-settlement.suite.js';
 
 async function one<T extends QueryResultRow>(
   client: Client,
@@ -14,6 +17,32 @@ async function one<T extends QueryResultRow>(
   const rows = (await client.query<T>(sql, [...values])).rows;
   expect(rows).toHaveLength(1);
   return rows[0]!;
+}
+
+async function selectPriorOneWinPath(client: Client, priorEvent: string): Promise<void> {
+  // These older settlement fixtures create a User ID and payment session
+  // directly. Add the platform choice that the real Telegram path persists
+  // before a 1win image reaches the shared media queue.
+  await client.query(
+    `insert into app.telegram_deposit_platform_selection_events(
+      origin_inbound_event_id,customer_identity_id,selected_update_id,
+      platform_code,selected_at)
+      select earlier.id,earlier.customer_identity_id,earlier.telegram_update_id,
+        'onewin',earlier.received_at
+      from app.inbound_events proof
+      join lateral (
+        select event.* from app.inbound_events event
+        where event.customer_identity_id=proof.customer_identity_id
+          and event.telegram_update_id<proof.telegram_update_id
+          and not exists (
+            select 1 from app.telegram_deposit_platform_selection_events selection
+            where selection.origin_inbound_event_id=event.id
+          )
+        order by event.telegram_update_id desc limit 1
+      ) earlier on true
+      where proof.id=$1::uuid`,
+    [priorEvent],
+  );
 }
 
 async function addPriorMedia(
@@ -31,6 +60,7 @@ async function addPriorMedia(
     'select telegram_update_id::text from app.inbound_events where id=$1::uuid',
     [priorEvent],
   );
+  await selectPriorOneWinPath(client, priorEvent);
   await one(
     client,
     `select * from app.bind_telegram_onewin_proof_event(
@@ -38,16 +68,16 @@ async function addPriorMedia(
     [priorEvent, sessionId, provider],
   );
   await client.query(
-    `insert into app.telegram_deposit_media_jobs(
-      telegram_update_id,private_chat_id,file_id,file_kind,file_size)
-      values($1::bigint,$2::bigint,'opaque-test-photo','photo',100)`,
-    [event.telegram_update_id, telegramUserId],
-  );
-  await client.query(
     `insert into app.onewin_telegram_media_bindings(
       telegram_update_id,origin_inbound_event_id,payment_session_id,provider_code)
       values($1::bigint,$2::uuid,$3::uuid,$4::text)`,
     [event.telegram_update_id, priorEvent, sessionId, provider],
+  );
+  await client.query(
+    `insert into app.telegram_deposit_media_jobs(
+      telegram_update_id,private_chat_id,file_id,file_kind,file_size)
+      values($1::bigint,$2::bigint,'opaque-test-photo','photo',100)`,
+    [event.telegram_update_id, telegramUserId],
   );
   return Number(event.telegram_update_id);
 }
@@ -78,6 +108,7 @@ async function addPriorCombinedMedia(context: {
       order by event.telegram_update_id limit 1`,
     [sessionId, priorEvent],
   );
+  await selectPriorOneWinPath(client, priorEvent);
   await client.query(
     `insert into app.onewin_combined_requests(
       payment_session_id,origin_inbound_event_id,customer_identity_id)
@@ -85,16 +116,16 @@ async function addPriorCombinedMedia(context: {
     [sessionId, requestOrigin.origin_inbound_event_id, requestOrigin.customer_identity_id],
   );
   await client.query(
-    `insert into app.telegram_deposit_media_jobs(
-      telegram_update_id,private_chat_id,file_id,file_kind,file_size)
-      values($1::bigint,$2::bigint,'opaque-combined-photo','photo',100)`,
-    [requestOrigin.telegram_update_id, telegramUserId],
-  );
-  await client.query(
     `insert into app.onewin_combined_telegram_media_bindings(
       telegram_update_id,origin_inbound_event_id,payment_session_id,saved_selection_id)
       values($1::bigint,$2::uuid,$3::uuid,$4::uuid)`,
     [requestOrigin.telegram_update_id, priorEvent, sessionId, requestOrigin.selection_id],
+  );
+  await client.query(
+    `insert into app.telegram_deposit_media_jobs(
+      telegram_update_id,private_chat_id,file_id,file_kind,file_size)
+      values($1::bigint,$2::bigint,'opaque-combined-photo','photo',100)`,
+    [requestOrigin.telegram_update_id, telegramUserId],
   );
   return Number(requestOrigin.telegram_update_id);
 }
@@ -405,6 +436,26 @@ export function registerOneWinPriorMediaSettlementSqlTests(getClient: () => Clie
           const oldSessionId = await priorProofSession(client, context.sessionId);
           await addPriorMedia({ ...context, sessionId: oldSessionId }, 'cbe_birr');
         });
+        // The disposable catalog has no receiving-phone readiness. Give only
+        // this test's newer proof the same admitted state as the ordinary
+        // in-range settlement fixture, inside this rolled-back transaction.
+        await client.query(`alter table app.onewin_payment_proof_event_bindings
+          disable trigger onewin_payment_proof_bindings_immutable`);
+        await client.query(
+          `update app.onewin_payment_proof_event_bindings
+          set submission_review_required=false,late_review_required=false
+          where origin_inbound_event_id=$1::uuid`,
+          [first.candidateArgs[0]],
+        );
+        await client.query(`alter table app.onewin_deposit_amount_policies
+          disable trigger onewin_deposit_amount_policies_no_mutation`);
+        await client.query(`update app.onewin_deposit_amount_policies
+          set status='retired' where version=2 and status='active'`);
+        await client.query(`update app.onewin_deposit_amount_policies
+          set status='active' where version=1`);
+        await stubPostCutoverPauseHistory(client);
+        await client.query(`update app.feature_switches
+          set mode='live' where feature_key='payment_verification'`);
         await client.query(
           `update app.inbound_events set received_at=clock_timestamp()-interval '8 minutes'
             where id=$1::uuid`,

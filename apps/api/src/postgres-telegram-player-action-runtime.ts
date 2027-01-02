@@ -1427,7 +1427,9 @@ async function onewinMediaReady(database: TelegramPlayerActionDatabase): Promise
   return row.ready;
 }
 
-async function onewinCombinedAdmissionReady(database: TelegramPlayerActionDatabase): Promise<boolean> {
+async function onewinCombinedAdmissionReady(
+  database: TelegramPlayerActionDatabase,
+): Promise<boolean> {
   const row = oneRow((await database.query(ONEWIN_COMBINED_ADMISSION_READY_SQL, [])).rows);
   if (Object.keys(row).length !== 1 || typeof row.ready !== 'boolean')
     throw new TelegramPlayerActionRuntimeUnavailableError();
@@ -1675,10 +1677,11 @@ async function beginOnewinUserIdCapture(
   savedChange = false,
 ): Promise<TelegramPrivateActionResult> {
   const row = oneRow(
-    (await database.query(
-      savedChange ? ONEWIN_SAVED_USER_ID_CHANGE_BEGIN_SQL : ONEWIN_BEGIN_SQL,
-      [inboundEventId],
-    )).rows,
+    (
+      await database.query(savedChange ? ONEWIN_SAVED_USER_ID_CHANGE_BEGIN_SQL : ONEWIN_BEGIN_SQL, [
+        inboundEventId,
+      ])
+    ).rows,
   );
   if (
     Object.keys(row).length !== 4 ||
@@ -4026,11 +4029,10 @@ export function createPostgresTelegramPlayerActionRuntime(
             throw new TelegramPlayerActionRuntimeUnavailableError();
           if (!row.ready) return { version: 1, outcome: 'onewin_unavailable' };
         }
-        if (
-          action.kind === 'onewin_combined_reference_command' &&
-          action.proofKind === 'text'
-        ) {
-          const row = oneRow((await pool.query(ONEWIN_COMBINED_REFERENCE_FOLLOWUP_READY_SQL, [])).rows);
+        if (action.kind === 'onewin_combined_reference_command' && action.proofKind === 'text') {
+          const row = oneRow(
+            (await pool.query(ONEWIN_COMBINED_REFERENCE_FOLLOWUP_READY_SQL, [])).rows,
+          );
           if (Object.keys(row).length !== 1 || typeof row.ready !== 'boolean')
             throw new TelegramPlayerActionRuntimeUnavailableError();
           if (!row.ready) return { version: 1, outcome: 'onewin_unavailable' };

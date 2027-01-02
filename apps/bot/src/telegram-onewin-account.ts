@@ -251,7 +251,10 @@ export async function buildOnewinAccountMenu(
       ...(options.depositRouteReady === true && availableMethods.length > 0
         ? [{ text: '💰 Deposit', callbackData: TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA }]
         : []),
-      { text: '✏️ Change User ID', callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA },
+      {
+        text: '✏️ Change User ID',
+        callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
+      },
       ...(playUrl ? [{ text: '▶️ Play', url: playUrl }] : []),
       ...(withdrawalUrl ? [{ text: '💸 Withdraw', url: withdrawalUrl }] : []),
       { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },

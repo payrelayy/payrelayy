@@ -2278,13 +2278,15 @@ describe('Telegram admission, private action, and ingress composition', () => {
       outcome: 'onewin_combined_destination',
       requestToken: 'B'.repeat(22),
       selectedUserId: '987654321',
-      receivers: [{
-        providerCode: 'telebirr',
-        providerName: 'TeleBirr',
-        receiverAccountHolderName: 'Official Receiver',
-        receiverAccountReference: '1234567890',
-        receiverAccountMasked: '***7890',
-      }],
+      receivers: [
+        {
+          providerCode: 'telebirr',
+          providerName: 'TeleBirr',
+          receiverAccountHolderName: 'Official Receiver',
+          receiverAccountReference: '1234567890',
+          receiverAccountMasked: '***7890',
+        },
+      ],
       minimumAmountMinor: '10000',
       maximumAmountMinor: '2500000',
       paymentDeadline: '2099-01-03T00:00:00.000Z',

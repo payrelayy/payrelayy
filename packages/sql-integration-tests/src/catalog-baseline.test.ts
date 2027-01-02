@@ -1002,6 +1002,7 @@ describe('disposable SQL migration baseline', () => {
         name !== '20270101244000_restore_onewin_runtime_grants_after_successor_deploy.sql' &&
         name !== '20270102105335_guarded_onewin_duplicate_session_return.sql' &&
         name !== '20270102213000_telegram_platform_switch_proof_binding.sql' &&
+        name !== '20270102220000_onewin_combined_instruction_sources.sql' &&
         name !== '20270101225000_onewin_receiver_sms_settlement.sql' &&
         name !== '20270101225100_onewin_receiver_sms_source_notice.sql' &&
         name !== '20270101226000_onewin_cbe_bank_settlement.sql' &&
@@ -11088,6 +11089,7 @@ describe('production deposit policy cutovers', () => {
       '20270101244000_restore_onewin_runtime_grants_after_successor_deploy.sql',
       '20270102105335_guarded_onewin_duplicate_session_return.sql',
       '20270102213000_telegram_platform_switch_proof_binding.sql',
+      '20270102220000_onewin_combined_instruction_sources.sql',
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),
@@ -11150,7 +11152,7 @@ describe('production deposit policy cutovers', () => {
           and routine.proname like '%owner_onewin%'
           and privilege.grantee = 'fetanagent_owner_control_runtime'::regrole
           and privilege.privilege_type = 'EXECUTE') as owner_grants`);
-    expect(resumedOneWinGrants.rows).toEqual([{ player_grants: '19', owner_grants: '6' }]);
+    expect(resumedOneWinGrants.rows).toEqual([{ player_grants: '25', owner_grants: '6' }]);
     await postCutoverClient.query(
       `insert into app.receiver_accounts (
         provider_id,version,account_holder_name,account_reference_ciphertext,
@@ -11259,7 +11261,7 @@ describe('production deposit policy cutovers', () => {
       (select count(*)::text from app.onewin_user_id_capture_sessions) as capture_sessions`);
     expect(result.rows).toEqual([
       {
-        onewin_runtime_grants: '19',
+        onewin_runtime_grants: '25',
         onewin_owner_grants: '6',
         kemerbet_runtime_grant: true,
         kemerbet_owner_grant: true,
@@ -11269,8 +11271,9 @@ describe('production deposit policy cutovers', () => {
       },
     ]);
 
-    // Rehearse fresh and repeat application without changing the later-profile
-    // fixture: the transaction rolls back its temporary grant pause.
+    // Rehearse the predecessor handoff with its historical 19-function grant
+    // set. The six later combined-card functions stay installed but their
+    // temporary revocation and the older pause both roll back below.
     const migration = await readFile(
       join(
         environment.migrationsDirectory,
@@ -11281,6 +11284,18 @@ describe('production deposit policy cutovers', () => {
     const body = migration.replace(/^begin;$/mu, '').replace(/\scommit;\s*$/u, '');
     await postCutoverClient.query('begin');
     try {
+      for (const signature of [
+        'app.admit_telegram_onewin_combined_request(uuid)',
+        'app.describe_active_telegram_onewin_combined_request(bigint,bigint)',
+        'app.reserve_telegram_onewin_combined_proof_event(uuid,uuid,text,text)',
+        'app.enqueue_telegram_onewin_combined_media(uuid,uuid,text,text,integer,text)',
+        'app.get_leased_telegram_onewin_combined_media_binding(bigint,uuid)',
+        'app.capture_leased_telegram_onewin_combined_media_candidate(bigint,uuid,text,text,text,text,smallint,smallint,text,text,text)',
+      ]) {
+        await postCutoverClient.query(
+          `revoke execute on function ${signature} from fetanagent_player_actions_runtime`,
+        );
+      }
       await postCutoverClient.query(body);
       await postCutoverClient.query(body);
       const repeated = await postCutoverClient.query<{

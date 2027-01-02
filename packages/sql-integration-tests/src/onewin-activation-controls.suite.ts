@@ -10,6 +10,7 @@ import {
   stubPostCutoverPauseHistory,
   walletFixture,
 } from './onewin-receiver-sms-settlement.suite.js';
+import { createPilotPrerequisites } from './private-live-money-pilot.suite.js';
 
 async function one<T extends QueryResultRow>(
   client: Client,
@@ -17,7 +18,7 @@ async function one<T extends QueryResultRow>(
   values: readonly unknown[] = [],
 ): Promise<T> {
   const rows = (await client.query<T>(sql, [...values])).rows;
-  expect(rows).toHaveLength(1);
+  expect(rows, sql).toHaveLength(1);
   return rows[0]!;
 }
 
@@ -97,6 +98,257 @@ async function provisionDisposableCredentials(client: Client): Promise<void> {
 
 export function registerOneWinActivationControlsSqlTests(getClient: () => Client): void {
   describe('1win guarded activation and exact method menu', () => {
+    it('freezes a combined card, binds an alternate source after Off, and keeps leased media on the original route', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        await createPilotPrerequisites(client);
+        await client.query(
+          'alter table app.onewin_route_control drop constraint if exists onewin_route_control_preparation_only',
+        );
+        await client.query(
+          'alter table app.onewin_payment_source_controls drop constraint if exists onewin_payment_source_controls_ready_check',
+        );
+        await client.query(`update app.onewin_route_control
+          set enabled=true,cutover_at=clock_timestamp() where singleton`);
+        await client.query(`update app.onewin_payment_source_controls
+          set ready=true where provider_code in ('telebirr','cbe_birr','cbe_bank')`);
+        await client.query(`create temp table onewin_combined_test_controls(
+          provider_code text primary key,accepting boolean not null) on commit drop`);
+        await client.query(`insert into pg_temp.onewin_combined_test_controls values
+          ('telebirr',true),('cbe_birr',true),('cbe_bank',true)`);
+        await client.query(`create or replace function app.public_provider_deposit_controls()
+          returns table(provider_code text,accepting boolean)
+          language sql security definer set search_path=pg_catalog as $$
+            select control.provider_code,control.accepting
+              from pg_temp.onewin_combined_test_controls control
+          $$`);
+        await client.query('set local session_replication_role=replica');
+        for (const [code, marker] of [
+          ['telebirr', 'a'],
+          ['cbe_birr', 'b'],
+          ['cbe_bank', 'c'],
+        ] as const) {
+          await ensureProtectedReceiver(client, code, marker);
+        }
+        await client.query('set local session_replication_role=origin');
+        const telegramUserId = '899191999997';
+        const choice = await menuEvent(client, telegramUserId);
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              `select app.set_telegram_deposit_platform_mode_for_event(
+                $1::uuid,'onewin') as mode`,
+              [choice],
+            )
+          ).mode,
+        ).toBe('onewin');
+        const begin = await menuEvent(client, telegramUserId);
+        const first = await menuEvent(client, telegramUserId);
+        const confirm = await menuEvent(client, telegramUserId);
+        await one(client, 'select * from app.begin_telegram_onewin_user_id_capture($1::uuid)', [
+          begin,
+        ]);
+        const digest = `hmac-sha256-v1:${'d'.repeat(64)}`;
+        await one(
+          client,
+          'select * from app.submit_telegram_onewin_user_id($1::uuid,$2::text,$3::text)',
+          [first, '234567890', digest],
+        );
+        await one(
+          client,
+          'select * from app.submit_telegram_onewin_user_id($1::uuid,$2::text,$3::text)',
+          [confirm, '234567890', digest],
+        );
+        const beforeCardEvent = await menuEvent(client, telegramUserId);
+        const cardEvent = await menuEvent(client, telegramUserId);
+        const card = await client.query<{
+          admitted: boolean;
+          request_id: string;
+          provider_code: string;
+          already_processed: boolean;
+        }>('select * from app.admit_telegram_onewin_combined_request($1::uuid)', [cardEvent]);
+        expect(card.rows.map((row) => row.provider_code)).toEqual([
+          'telebirr',
+          'cbe_birr',
+          'cbe_bank',
+        ]);
+        expect(card.rows.every((row) => row.admitted && !row.already_processed)).toBe(true);
+        const requestId = card.rows[0]!.request_id;
+        expect(card.rows.every((row) => row.request_id === requestId)).toBe(true);
+        await client.query('savepoint before_card_proof');
+        await expect(
+          client.query(
+            `select * from app.reserve_telegram_onewin_combined_proof_event(
+              $1::uuid,$2::uuid,'telebirr','text')`,
+            [beforeCardEvent, requestId],
+          ),
+        ).rejects.toThrow('predates');
+        await client.query('rollback to savepoint before_card_proof');
+        await client.query('savepoint before_card_media');
+        await expect(
+          client.query(
+            `select * from app.enqueue_telegram_onewin_combined_media(
+              $1::uuid,$2::uuid,'old-photo','photo',100,null)`,
+            [beforeCardEvent, requestId],
+          ),
+        ).rejects.toThrow('unavailable');
+        await client.query('rollback to savepoint before_card_media');
+        const replay = await client.query<{ already_processed: boolean; request_id: string }>(
+          'select * from app.admit_telegram_onewin_combined_request($1::uuid)',
+          [cardEvent],
+        );
+        expect(replay.rows).toHaveLength(3);
+        expect(
+          replay.rows.every((row) => row.already_processed && row.request_id === requestId),
+        ).toBe(true);
+        const before = await one<{ claims: string; intents: string }>(
+          client,
+          `select (select count(*)::text from app.deposit_payment_claims) as claims,
+            (select count(*)::text from app.deposit_intents) as intents`,
+        );
+        await client.query(`update pg_temp.onewin_combined_test_controls
+          set accepting=false where provider_code='cbe_birr'`);
+        await client.query(`update app.onewin_payment_source_controls
+          set ready=false where provider_code='cbe_birr'`);
+        const proofEvent = await menuEvent(client, telegramUserId);
+        const proof = await one<{
+          payment_session_id: string;
+          provider_code: string;
+          submission_review_required: boolean;
+          already_bound: boolean;
+        }>(
+          client,
+          `select * from app.reserve_telegram_onewin_combined_proof_event(
+            $1::uuid,$2::uuid,'cbe_birr','text')`,
+          [proofEvent, requestId],
+        );
+        expect(proof.provider_code).toBe('cbe_birr');
+        expect(proof.payment_session_id).not.toBe(requestId);
+        expect(proof.submission_review_required).toBe(true);
+        expect(proof.already_bound).toBe(false);
+        const repeated = await one<typeof proof>(
+          client,
+          `select * from app.reserve_telegram_onewin_combined_proof_event(
+            $1::uuid,$2::uuid,'cbe_birr','text')`,
+          [proofEvent, requestId],
+        );
+        expect(repeated.payment_session_id).toBe(proof.payment_session_id);
+        expect(repeated.already_bound).toBe(true);
+        const descriptor = await one<{
+          request_id: string;
+          status: string;
+        }>(
+          client,
+          `select * from app.describe_active_telegram_onewin_combined_request(
+            $1::bigint,$1::bigint)`,
+          [telegramUserId],
+        );
+        expect(descriptor).toMatchObject({ request_id: requestId, status: 'active' });
+        const followup = await one<{ payment_session_id: string }>(
+          client,
+          `select * from app.reserve_telegram_onewin_combined_proof_event(
+            $1::uuid,$2::uuid,'cbe_birr','text')`,
+          [await menuEvent(client, telegramUserId), requestId],
+        );
+        expect(followup.payment_session_id).toBe(proof.payment_session_id);
+        const mediaEvent = await menuEvent(client, telegramUserId);
+        const queued = await one<{
+          accepted: boolean;
+          newly_enqueued: boolean;
+          media_update_id: string;
+        }>(
+          client,
+          `select * from app.enqueue_telegram_onewin_combined_media(
+            $1::uuid,$2::uuid,'combined-test-photo','photo',100,null)`,
+          [mediaEvent, requestId],
+        );
+        expect(queued).toMatchObject({ accepted: true, newly_enqueued: true });
+        await client.query(
+          `update app.telegram_deposit_media_jobs
+            set next_attempt_at=clock_timestamp()
+            where telegram_update_id=$1::bigint`,
+          [queued.media_update_id],
+        );
+        const queuedState = await one<{
+          status: string;
+          due: boolean;
+          combined_bound: boolean;
+          earlier_onewin: string;
+        }>(
+          client,
+          `select job.status,job.next_attempt_at<=clock_timestamp() as due,
+            exists (select 1 from app.onewin_combined_telegram_media_bindings binding
+              where binding.telegram_update_id=job.telegram_update_id) as combined_bound,
+            (select count(*)::text from app.telegram_deposit_media_jobs earlier
+              where earlier.private_chat_id=job.private_chat_id
+                and earlier.telegram_update_id<job.telegram_update_id
+                and earlier.status in ('pending','leased')) as earlier_onewin
+          from app.telegram_deposit_media_jobs job
+          where job.telegram_update_id=$1::bigint`,
+          [queued.media_update_id],
+        );
+        expect(queuedState).toEqual({
+          status: 'pending',
+          due: true,
+          combined_bound: true,
+          earlier_onewin: '0',
+        });
+        expect(
+          (await client.query('select * from app.claim_telegram_deposit_media()')).rows,
+        ).toHaveLength(0);
+        const changed = await one<{ platform_code: string }>(
+          client,
+          'select * from app.cancel_telegram_onewin_user_id_capture_for_kemerbet($1::uuid)',
+          [await menuEvent(client, telegramUserId)],
+        );
+        expect(changed.platform_code).toBe('kemerbet');
+        const lease = await one<{
+          media_update_id: string;
+          media_lease_token: string;
+        }>(client, 'select * from app.claim_telegram_onewin_deposit_media()');
+        expect(lease.media_update_id).toBe(queued.media_update_id);
+        const replayedMedia = await one<{
+          accepted: boolean;
+          newly_enqueued: boolean;
+          media_update_id: string;
+        }>(
+          client,
+          `select * from app.enqueue_telegram_onewin_combined_media(
+            $1::uuid,$2::uuid,'combined-test-photo','photo',100,null)`,
+          [mediaEvent, requestId],
+        );
+        expect(replayedMedia).toMatchObject({
+          accepted: true,
+          newly_enqueued: false,
+          media_update_id: lease.media_update_id,
+        });
+        const candidate = await one<{ candidate_id: string; proof_status: string }>(
+          client,
+          `select * from app.capture_leased_telegram_onewin_combined_media_candidate(
+            $1::bigint,$2::uuid,'cbe_birr',$3::text,$4::text,'***AB12',
+            2::smallint,2::smallint,$5::text,null,null)`,
+          [
+            lease.media_update_id,
+            lease.media_lease_token,
+            `v2.cbe_birr.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(16)}`,
+            'e'.repeat(64),
+            `hmac-sha256-v1:${'f'.repeat(64)}`,
+          ],
+        );
+        expect(candidate.candidate_id).toMatch(/^[0-9a-f-]{36}$/u);
+        expect(candidate.proof_status).toBe('review_pending');
+        const after = await one<typeof before>(
+          client,
+          `select (select count(*)::text from app.deposit_payment_claims) as claims,
+            (select count(*)::text from app.deposit_intents) as intents`,
+        );
+        expect(after).toEqual(before);
+      } finally {
+        await client.query('rollback');
+      }
+    });
     it('installs the shared one-use guard while route and credentials remain Off', async () => {
       const client = getClient();
       const row = await one<{

@@ -2137,6 +2137,57 @@ describe('Telegram admission, private action, and ingress composition', () => {
     );
   });
 
+  it('opens the selected 1win deposit choices from the generic Deposit command', async () => {
+    stubReadyOnewinCatalog();
+    runtime.config = {
+      ...botConfig(false, true),
+      onewinCustomerFlowEnabled: true,
+      onewinDiscoveryEnabled: true,
+      supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+    };
+    runtime.actionResultsByKind.deposit_platform_mode_probe_command = {
+      version: 1,
+      outcome: 'deposit_platform_mode',
+      platformCode: 'onewin',
+    };
+    runtime.actionResultsByKind.onewin_platform_select_command = {
+      version: 1,
+      outcome: 'onewin_menu',
+      selectedUserId: '12345678',
+      availableProviderCodes: ['telebirr', 'cbe_birr'],
+    };
+    await import('./index.js');
+    const context = messageContext('/deposit');
+    await runtime.messageHandler!(context);
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'deposit_platform_mode_probe_command',
+      'onewin_platform_select_command',
+    ]);
+    expect(context.replies).toEqual([
+      'Choose a payment method for your 1win deposit (100–25,000 ETB).',
+    ]);
+  });
+
+  it('keeps the hidden 1win path closed when Deposit is typed', async () => {
+    runtime.config = {
+      ...botConfig(false, true),
+      onewinCustomerFlowEnabled: true,
+      onewinDiscoveryEnabled: false,
+    };
+    runtime.actionResultsByKind.deposit_platform_mode_probe_command = {
+      version: 1,
+      outcome: 'deposit_platform_mode',
+      platformCode: 'onewin',
+    };
+    await import('./index.js');
+    const context = messageContext('/deposit');
+    await runtime.messageHandler!(context);
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'deposit_platform_mode_probe_command',
+    ]);
+    expect(context.replies[0]).toContain('Tap Switch to KemerBet');
+  });
+
   it('keeps the unselected default KemerBet Home when the 1win route is enabled', async () => {
     runtime.config = {
       ...botConfig(false, true),

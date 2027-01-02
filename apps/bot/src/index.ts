@@ -1054,6 +1054,7 @@ bot.on('message', async (context) => {
       context.chat?.type === 'private' &&
       context.from?.id === context.chat.id &&
       !context.from.is_bot &&
+      text !== '/deposit' &&
       isPotentialOnewinPaymentMaterial({
         text,
         hasMedia: 'photo' in context.message || 'document' in context.message,
@@ -1228,6 +1229,54 @@ bot.on('message', async (context) => {
       }
     }
     if (isTelegramGuidedDepositStartCommand({ ...metadata, command: text })) {
+      if (config.onewinCustomerFlowEnabled) {
+        const modeAction = reduceDepositPlatformModeProbeAction(metadata);
+        let mode: TelegramPrivateActionResult | undefined;
+        try {
+          if (modeAction) mode = await deliverTelegramPrivateAction(modeAction, playerActions);
+        } catch {
+          // A generic Deposit command must not guess the platform when the saved choice is unknown.
+        }
+        if (mode?.outcome !== 'deposit_platform_mode') {
+          await replyOnewinRouteSupport(
+            (replyText, options) => context.reply(replyText, options),
+            depositRouteCheckUnavailableText,
+          );
+          return;
+        }
+        if (mode.platformCode === 'onewin') {
+          if (!(await onewinDiscoveryEnabled())) {
+            await context.reply(onewinHiddenText, { reply_markup: await hiddenOnewinKeyboard() });
+            return;
+          }
+          if (!modeAction) return;
+          try {
+            const result = await deliverTelegramPrivateActionWithRetry(
+              { ...modeAction, kind: 'onewin_platform_select_command' },
+              playerActions,
+            );
+            if (result.outcome !== 'onewin_menu' && result.outcome !== 'onewin_unavailable')
+              throw new Error('Unexpected 1win menu response.');
+            const presentation = presentOnewinDepositChoices(result);
+            const keyboard =
+              presentation.kind === 'menu'
+                ? presentation.menu.buttons.length
+                  ? inlineMenu(presentation.menu.buttons)
+                  : undefined
+                : await supportKeyboard();
+            await context.reply(
+              presentation.kind === 'menu' ? presentation.menu.text : presentation.text,
+              keyboard ? { reply_markup: keyboard } : undefined,
+            );
+          } catch {
+            await replyOnewinRouteSupport(
+              (replyText, options) => context.reply(replyText, options),
+              onewinProofIntakeUnavailableText,
+            );
+          }
+          return;
+        }
+      }
       if (
         !(await selectKemerbetForExplicitChoice(metadata, (replyText, options) =>
           context.reply(replyText, options),

@@ -67,6 +67,8 @@ const ONEWIN_CAPTURE_READY_SQL = `
       pg_catalog.to_regprocedure('app.probe_telegram_onewin_payment_session(bigint,bigint)'), 'EXECUTE'), false)
     and coalesce(pg_catalog.has_function_privilege(current_user,
       pg_catalog.to_regprocedure('app.describe_active_telegram_onewin_payment_session(bigint,bigint)'), 'EXECUTE'), false)
+    and coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.probe_telegram_deposit_platform_for_update(bigint,bigint,bigint)'), 'EXECUTE'), false)
   ) as ready
 `;
 const ONEWIN_MENU_SQL = `
@@ -96,6 +98,15 @@ const ONEWIN_PAYMENT_SESSION_PROBE_SQL =
   'select app.probe_telegram_onewin_payment_session($1::bigint, $2::bigint) as active';
 const ONEWIN_PAYMENT_SESSION_DESCRIPTOR_SQL = `
   select payment_session_id, provider_code, payment_deadline_at, status, platform_code
+  from app.describe_active_telegram_onewin_payment_session($1::bigint, $2::bigint)
+`;
+// The signed Telegram update determines the proof's platform even if a newer update switched
+// the menu while this one waited in delivery. This read does not consume the inbound event.
+const ONEWIN_EVENT_PAYMENT_SESSION_DESCRIPTOR_SQL = `
+  select payment_session_id, provider_code, payment_deadline_at, status,
+         app.probe_telegram_deposit_platform_for_update(
+           $1::bigint, $2::bigint, $3::bigint
+         ) as platform_code
   from app.describe_active_telegram_onewin_payment_session($1::bigint, $2::bigint)
 `;
 // A disabled customer flow must still detect sessions created before the stop. An older
@@ -3202,9 +3213,14 @@ export function createPostgresTelegramPlayerActionRuntime(
           }
           const row = oneRow(
             (
-              await pool.query(ONEWIN_PAYMENT_SESSION_DESCRIPTOR_SQL, [
+              await pool.query(config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled
+                ? ONEWIN_EVENT_PAYMENT_SESSION_DESCRIPTOR_SQL
+                : ONEWIN_PAYMENT_SESSION_DESCRIPTOR_SQL, [
                 action.telegramUserId,
                 action.privateChatId,
+                ...(config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled
+                  ? [action.updateId]
+                  : []),
               ])
             ).rows,
           );

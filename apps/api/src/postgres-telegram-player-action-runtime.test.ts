@@ -704,6 +704,10 @@ describe('default-off 1win account boundary', () => {
       paymentDeadline: deadline.toISOString(),
     });
     expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('probe_telegram_deposit_platform_for_update'),
+      ['20', '20', '10'],
+    );
     expect(
       query.mock.calls.some(([sql]) => sql.includes('record_public_telegram_action_inbound_event')),
     ).toBe(false);

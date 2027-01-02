@@ -100,6 +100,8 @@ describe('Player-ID action catalog preflight', () => {
       'app.claim_telegram_onewin_outcome()',
       'app.claim_telegram_onewin_sms_source_unavailable()',
       'app.complete_telegram_onewin_outcome(uuid,uuid,text,bigint)',
+      'app.begin_telegram_onewin_saved_user_id_change(uuid)',
+      'app.reserve_telegram_onewin_combined_v2_followup(uuid,text)',
       'app.admit_telegram_onewin_combined_request(uuid)',
       'app.describe_active_telegram_onewin_combined_request(bigint,bigint)',
       'app.reserve_telegram_onewin_combined_proof_event(uuid,uuid,text,text)',
@@ -128,6 +130,8 @@ describe('Player-ID action catalog preflight', () => {
     );
     expect(tempBranch).toContain('app.select_telegram_onewin_platform_mode(uuid)');
     expect(tempBranch).toContain('app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)');
+    expect(tempBranch).toContain('app.begin_telegram_onewin_saved_user_id_change(uuid)');
+    expect(tempBranch).toContain('app.reserve_telegram_onewin_combined_v2_followup(uuid,text)');
     expect(tempBranch).toContain('app.admit_telegram_onewin_combined_request(uuid)');
     expect(tempBranch).toContain(
       'app.capture_leased_telegram_onewin_combined_media_candidate(bigint,uuid,text,text,text,text,smallint,smallint,text,text,text)',

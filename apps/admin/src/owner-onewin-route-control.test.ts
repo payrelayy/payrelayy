@@ -25,6 +25,22 @@ describe('Owner 1win platform route control', () => {
     expect(query.mock.calls.some(([sql]) => sql.includes('provider_deposit_controls'))).toBe(false);
   });
 
+  it('accepts post-deploy missing-catalog and missing-Owner readiness without reporting ready', async () => {
+    for (const readinessCode of ['catalog_unavailable', 'owner_unavailable']) {
+      const query = vi.fn(async (sql: string) => ({
+        rows: sql.includes('has_function_privilege')
+          ? [{ allowed: true }]
+          : [{ enabled: false, changed_at: new Date(changedAt), readiness_code: readinessCode }],
+      }));
+      const control = new PostgresOwnerOnewinRouteControl({ query });
+      await expect(control.get(actor)).resolves.toEqual({
+        enabled: false,
+        changedAt,
+        readinessCode,
+      });
+    }
+  });
+
   it('remains unavailable until the dedicated function grant exists', async () => {
     const query = vi.fn(async () => ({ rows: [{ allowed: false }] }));
     const control = new PostgresOwnerOnewinRouteControl({ query });

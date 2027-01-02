@@ -5202,6 +5202,7 @@ function validPublicDepositCatalog(value) {
       value.methods.length < 2 || value.methods.length > 32)
     return undefined;
   const seenPlatforms = new Set();
+  let availableCreditPlatform = false;
   for (const platform of value.platforms) {
     if (!platform || typeof platform !== 'object' || Array.isArray(platform) ||
         Object.keys(platform).sort().join() !== 'available,code,displayName' ||
@@ -5209,14 +5210,13 @@ function validPublicDepositCatalog(value) {
         typeof platform.displayName !== 'string' || !platform.displayName.trim() ||
         platform.displayName.length > 80 || typeof platform.available !== 'boolean' ||
         seenPlatforms.has(platform.code) ||
-        (platform.code !== 'kemerbet' && platform.available))
+        (!['kemerbet', 'onewin'].includes(platform.code) && platform.available))
       return undefined;
     seenPlatforms.add(platform.code);
+    if (platform.available) availableCreditPlatform = true;
   }
   if (!seenPlatforms.has('kemerbet')) return undefined;
   const seenMethods = new Set();
-  const kemerbetAvailable = value.platforms.some((platform) =>
-    platform.code === 'kemerbet' && platform.available);
   for (const method of value.methods) {
     if (!method || typeof method !== 'object' || Array.isArray(method) ||
         Object.keys(method).sort().join() !== 'accepting,code,displayName,implemented' ||
@@ -5226,7 +5226,7 @@ function validPublicDepositCatalog(value) {
         typeof method.implemented !== 'boolean' || seenMethods.has(method.code) ||
         (!['telebirr', 'cbe_birr', 'cbe_bank'].includes(method.code) &&
           (method.implemented || method.accepting)) ||
-        (method.accepting && (!method.implemented || !kemerbetAvailable)))
+        (method.accepting && (!method.implemented || !availableCreditPlatform)))
       return undefined;
     seenMethods.add(method.code);
   }
@@ -5254,6 +5254,8 @@ function validDepositAvailability(value) {
 
 const onewinRouteReadiness = {
   ready: 'Ready',
+  catalog_unavailable: '1win deposit catalog unavailable',
+  owner_unavailable: '1win Owner review unavailable',
   policy_unavailable: '1win deposit policy unavailable',
   source_unavailable: 'payment source unavailable',
   credit_unavailable: '1win credit worker unavailable',
@@ -5359,7 +5361,7 @@ async function setOnewinRouteControl() {
 function catalogMethodReady(catalog, providerCode) {
   if (!catalog) return true;
   return catalog.platforms.some((platform) =>
-    platform.code === 'kemerbet' && platform.available) &&
+    ['kemerbet', 'onewin'].includes(platform.code) && platform.available) &&
     catalog.methods.some((method) => method.code === providerCode && method.implemented);
 }
 

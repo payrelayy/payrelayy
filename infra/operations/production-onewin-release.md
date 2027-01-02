@@ -94,7 +94,72 @@ helper lock, archives the predecessor, disables its sudoers grant before the
 swap, installs the exact successor, validates sudoers and production health,
 and records completion. Run `inspect` again; it must report
 `successor-exact; rotation complete; no production runtime changed`. Stop on
-any unexpected state. This script is prepared only; no rotation has run.
+any unexpected state. This rotation completed before the 1win staging release;
+this is the historical procedure for that helper transition.
+
+## GNU awk capacity-check repair
+
+The first protected 1win profile start on the sealed
+`88e8b6f9e2c2c40a314b56bdd2c616b7addf3f25` release stopped during its
+read-only host capacity check. The measured memory, disk, CPU, and load passed
+their limits, but GNU awk rejects `load` as a variable name. The profile did
+not start, and the 1win admission route stayed Off. The reviewed helper uses
+`current_load`; its actual capacity function is tested with GNU awk at the
+measured values and both sides of the load threshold.
+
+The installed predecessor helper digest is
+`a63d4777f1e8f88e69643795c23cc86f704181831dfbcc545f22b852ad99e485`.
+The repaired helper and its sudoers grant use
+`d7a1eb5584395e246e784f8302fc58f9b6f42ea62ff19d94ef506f9368e9e20f`.
+The one-use root script is
+`infra/operations/fetanagent-production-v2-onewin-capacity-helper-rotation-v2.sh`.
+Its SHA-256 is
+`7987013894434fdad986935b02f88c8ce7f0368ec40d36d691b5bc1742fbb666`.
+It does not start 1win, restart a container, change a database role, or enable
+a financial switch.
+
+Before deploying a release containing the repaired helper, stage the exact
+reviewed helper from that commit through an authenticated channel to a
+root-owned mode `0700` directory at
+`/root/fetanagent-production-v2-onewin-capacity-helper-rotation-v2-input`.
+Save it there as `fetanagent-production-deploy-helper-v2.next`, owned by root
+with mode `0600`. Stage the exact rotation script separately as a root-owned
+mode `0700` file. On the Droplet, use `sha256sum` to compare **both** staged
+files to the reviewed commit, and run `bash -n` on both. Stop if either hash,
+the active release, or the installed predecessor helper differs. Do not run a
+production deployment concurrently with rotation.
+
+After the two files are staged, run this in the root shell. The `inspect`
+command is read-only and must report `predecessor-exact` before `rotate` is
+considered:
+
+```bash
+set -euo pipefail
+[[ "$(id -u)" == 0 ]] || { printf 'root shell required\n' >&2; exit 1; }
+helper=/root/fetanagent-production-v2-onewin-capacity-helper-rotation-v2-input/fetanagent-production-deploy-helper-v2.next
+rotation=/root/fetanagent-production-v2-onewin-capacity-helper-rotation-v2.sh
+printf '%s  %s\n' \
+  d7a1eb5584395e246e784f8302fc58f9b6f42ea62ff19d94ef506f9368e9e20f "$helper" \
+  7987013894434fdad986935b02f88c8ce7f0368ec40d36d691b5bc1742fbb666 "$rotation" | sha256sum -c -
+bash -n "$helper"
+bash -n "$rotation"
+"$rotation" inspect
+"$rotation" rotate 'ROTATE EXACT PRODUCTION V2 1WIN CAPACITY HELPER V2'
+"$rotation" inspect
+```
+
+Run the staged script as root with `inspect`; it must report
+`predecessor-exact; no production runtime changed`. Then run `rotate` with the
+exact argument `ROTATE EXACT PRODUCTION V2 1WIN CAPACITY HELPER V2`. It holds
+the production helper lock, archives the old helper, disables the old sudoers
+grant, installs the reviewed successor and grant, verifies the restricted
+account, and checks the active release health. Run `inspect` again; it must
+report `successor-exact; rotation complete; no production runtime changed`.
+Only then deploy the reviewed release and rerun the protected 1win profile
+start with the Owner route still Off. The profile start must pass the capacity
+step before any dedicated credentials are provisioned. Its later checks must
+still verify the workers, source readiness, and credit transport before a
+separate Owner route activation.
 
 ## Pausing and stopping
 

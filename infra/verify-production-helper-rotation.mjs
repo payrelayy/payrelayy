@@ -970,10 +970,8 @@ const oneWinRotation = read(
   'infra/operations/fetanagent-production-v2-onewin-helper-rotation-v1.sh',
 ).toString();
 const oneWinRunbook = read('infra/operations/production-onewin-release.md').toString();
-const oneWinSuccessor = createHash('sha256')
-  .update(read('infra/operations/fetanagent-production-deploy-helper-v2.sh'))
-  .digest('hex');
-assert.equal(oneWinSuccessor, 'a63d4777f1e8f88e69643795c23cc86f704181831dfbcc545f22b852ad99e485');
+// V1 is a completed historical transition; its successor is now V2's predecessor.
+const oneWinSuccessor = 'a63d4777f1e8f88e69643795c23cc86f704181831dfbcc545f22b852ad99e485';
 for (const value of [
   '593344964',
   '8243cf456c8946ec751572a37daaac53695c8f9a',
@@ -1009,5 +1007,54 @@ assert.ok(
     oneWinStep('mv -T -- "$NEXT_SUDOERS" "$SUDOERS"'),
 );
 assert.doesNotMatch(oneWinRotation, /\b(?:docker|psql|rm|sed|chmod|chown)\s/u);
+
+const oneWinCapacityRotation = read(
+  'infra/operations/fetanagent-production-v2-onewin-capacity-helper-rotation-v2.sh',
+).toString();
+const oneWinCapacitySuccessor = createHash('sha256')
+  .update(read('infra/operations/fetanagent-production-deploy-helper-v2.sh'))
+  .digest('hex');
+for (const value of [
+  '593344964',
+  '88e8b6f9e2c2c40a314b56bdd2c616b7addf3f25',
+  oneWinSuccessor,
+  oneWinCapacitySuccessor,
+  'ROTATE EXACT PRODUCTION V2 1WIN CAPACITY HELPER V2',
+]) {
+  assert.ok(oneWinCapacityRotation.includes(value), `1win capacity rotation lost ${value}`);
+  assert.ok(oneWinRunbook.includes(value), `1win runbook lost ${value}`);
+}
+for (const value of [
+  'require_staged_successor',
+  'require_file "$PREDECESSOR_ARCHIVE" 400 "$PREDECESSOR_SHA256"',
+  'require_sudoers "$DISABLED_SUDOERS" "$PREDECESSOR_SHA256"',
+  'visudo -cf /etc/sudoers',
+  'runuser -u fetanagent-admin -- sudo -n "$HELPER" verify "$SUCCESSOR_SHA256"',
+]) {
+  assert.ok(
+    oneWinCapacityRotation.includes(value),
+    `1win capacity rotation lost boundary: ${value}`,
+  );
+}
+const oneWinCapacityRotate = oneWinCapacityRotation.slice(
+  oneWinCapacityRotation.indexOf('rotate() {'),
+);
+const oneWinCapacityStep = (value) => {
+  const index = oneWinCapacityRotate.indexOf(value);
+  assert.ok(index >= 0, `1win capacity rotation step absent: ${value}`);
+  return index;
+};
+assert.ok(
+  oneWinCapacityStep('acquire_lock') < oneWinCapacityStep('install_record "$INTENT" intent_body'),
+);
+assert.ok(
+  oneWinCapacityStep('mv -T -- "$SUDOERS" "$DISABLED_SUDOERS"') <
+    oneWinCapacityStep('mv -T -- "$NEXT_HELPER" "$HELPER"'),
+);
+assert.ok(
+  oneWinCapacityStep('mv -T -- "$NEXT_HELPER" "$HELPER"') <
+    oneWinCapacityStep('mv -T -- "$NEXT_SUDOERS" "$SUDOERS"'),
+);
+assert.doesNotMatch(oneWinCapacityRotation, /\b(?:docker|psql|rm|sed|chmod|chown)\s/u);
 
 console.log('Production helper rotation pins and no-runtime-change ordering verified.');

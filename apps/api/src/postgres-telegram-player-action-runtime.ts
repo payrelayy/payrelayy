@@ -138,7 +138,9 @@ const ONEWIN_ADMIT_PAYMENT_METHOD_SQL = `
          already_processed
   from app.admit_telegram_onewin_payment_method($1::uuid, $2::text)
 `;
-const ONEWIN_COMBINED_READY_SQL = `
+// A card is safe to show when its descriptor and typed proof path are usable.
+// Media intake is an independent lane and must not block text or bank links.
+const ONEWIN_COMBINED_ADMISSION_READY_SQL = `
   select (
     coalesce(pg_catalog.has_function_privilege(current_user,
       pg_catalog.to_regprocedure('app.admit_telegram_onewin_combined_request(uuid)'),
@@ -149,7 +151,24 @@ const ONEWIN_COMBINED_READY_SQL = `
     and coalesce(pg_catalog.has_function_privilege(current_user,
       pg_catalog.to_regprocedure('app.reserve_telegram_onewin_combined_proof_event(uuid,uuid,text,text)'),
       'EXECUTE'), false)
-    and coalesce(pg_catalog.has_function_privilege(current_user,
+  ) as ready
+`;
+const ONEWIN_COMBINED_DESCRIPTOR_ACCESS_SQL = `
+  select
+    pg_catalog.to_regprocedure('app.describe_active_telegram_onewin_combined_request(bigint,bigint)')
+      is not null as installed,
+    coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.describe_active_telegram_onewin_combined_request(bigint,bigint)'),
+      'EXECUTE'), false) as ready
+`;
+const ONEWIN_COMBINED_PROOF_READY_SQL = `
+  select coalesce(pg_catalog.has_function_privilege(current_user,
+    pg_catalog.to_regprocedure('app.reserve_telegram_onewin_combined_proof_event(uuid,uuid,text,text)'),
+    'EXECUTE'), false) as ready
+`;
+const ONEWIN_COMBINED_MEDIA_READY_SQL = `
+  select (
+    coalesce(pg_catalog.has_function_privilege(current_user,
       pg_catalog.to_regprocedure('app.enqueue_telegram_onewin_combined_media(uuid,uuid,text,text,integer,text)'),
       'EXECUTE'), false)
     and coalesce(pg_catalog.has_function_privilege(current_user,
@@ -572,6 +591,14 @@ function isOwnerDepositOffRejection(error: unknown): boolean {
     error.code === 'P0001' &&
     (error.message === 'Deposits are paused by the Owner.' ||
       error.message === 'This payment method is paused by the Owner.')
+  );
+}
+
+function isOnewinBoundMethodConflict(error: unknown): boolean {
+  return (
+    isPgRejection(error) &&
+    isRecord(error) &&
+    error.message === 'This 1win request is already bound to another payment method.'
   );
 }
 
@@ -1372,8 +1399,36 @@ async function onewinMediaReady(database: TelegramPlayerActionDatabase): Promise
   return row.ready;
 }
 
-async function onewinCombinedReady(database: TelegramPlayerActionDatabase): Promise<boolean> {
-  const row = oneRow((await database.query(ONEWIN_COMBINED_READY_SQL, [])).rows);
+async function onewinCombinedAdmissionReady(database: TelegramPlayerActionDatabase): Promise<boolean> {
+  const row = oneRow((await database.query(ONEWIN_COMBINED_ADMISSION_READY_SQL, [])).rows);
+  if (Object.keys(row).length !== 1 || typeof row.ready !== 'boolean')
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return row.ready;
+}
+
+async function onewinCombinedDescriptorAccess(
+  database: TelegramPlayerActionDatabase,
+): Promise<{ readonly installed: boolean; readonly ready: boolean }> {
+  const row = oneRow((await database.query(ONEWIN_COMBINED_DESCRIPTOR_ACCESS_SQL, [])).rows);
+  if (
+    Object.keys(row).length !== 2 ||
+    typeof row.installed !== 'boolean' ||
+    typeof row.ready !== 'boolean' ||
+    (row.ready && !row.installed)
+  )
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return { installed: row.installed, ready: row.ready };
+}
+
+async function onewinCombinedProofReady(database: TelegramPlayerActionDatabase): Promise<boolean> {
+  const row = oneRow((await database.query(ONEWIN_COMBINED_PROOF_READY_SQL, [])).rows);
+  if (Object.keys(row).length !== 1 || typeof row.ready !== 'boolean')
+    throw new TelegramPlayerActionRuntimeUnavailableError();
+  return row.ready;
+}
+
+async function onewinCombinedMediaReady(database: TelegramPlayerActionDatabase): Promise<boolean> {
+  const row = oneRow((await database.query(ONEWIN_COMBINED_MEDIA_READY_SQL, [])).rows);
   if (Object.keys(row).length !== 1 || typeof row.ready !== 'boolean')
     throw new TelegramPlayerActionRuntimeUnavailableError();
   return row.ready;
@@ -1700,7 +1755,7 @@ async function admitOnewinCombinedRequest(
   inboundEventId: string,
   config: EnabledPlayerActionConfig,
 ): Promise<TelegramPrivateActionResult> {
-  if (config.financialActionsMode !== 'live' || !(await onewinCombinedReady(database)))
+  if (config.financialActionsMode !== 'live' || !(await onewinCombinedAdmissionReady(database)))
     return { version: 1, outcome: 'onewin_unavailable' };
   const rows = (await database.query(ONEWIN_COMBINED_ADMIT_SQL, [inboundEventId])).rows;
   if (rows.length < 1 || rows.length > 3) throw new TelegramPlayerActionRuntimeUnavailableError();
@@ -3477,7 +3532,7 @@ export function createPostgresTelegramPlayerActionRuntime(
             config.financialActionsMode !== 'live' ||
             !(await onewinProofReady(pool)) ||
             !(await onewinMediaReady(pool)) ||
-            (combined && !(await onewinCombinedReady(pool)))
+            (combined && !(await onewinCombinedMediaReady(pool)))
           )
             return { version: 1, outcome: 'onewin_unavailable' };
           return combined
@@ -3681,11 +3736,14 @@ export function createPostgresTelegramPlayerActionRuntime(
             throw new TelegramPlayerActionRuntimeUnavailableError();
           // Keep the existing KemerBet path at one descriptor query. Combined
           // parent state takes precedence over its selected legacy child session.
-          if (
+          const combinedDescriptorAccess =
             row.platform_code === 'onewin' &&
-            config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled &&
-            (await onewinCombinedReady(pool))
-          ) {
+            config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled
+              ? await onewinCombinedDescriptorAccess(pool)
+              : { installed: false, ready: false };
+          if (combinedDescriptorAccess.installed && !combinedDescriptorAccess.ready)
+            return { version: 1, outcome: 'onewin_unavailable' };
+          if (combinedDescriptorAccess.ready) {
             const combined = oneRow(
               (
                 await pool.query(ONEWIN_COMBINED_DESCRIPTOR_SQL, [
@@ -3828,13 +3886,24 @@ export function createPostgresTelegramPlayerActionRuntime(
         if (action.kind === 'onewin_media_enqueue' && !(await onewinMediaReady(pool)))
           return { version: 1, outcome: 'onewin_unavailable' };
         if (
-          (action.kind === 'onewin_combined_start_command' ||
-            action.kind === 'onewin_combined_reference_command' ||
-            action.kind === 'onewin_combined_cbe_bank_v2_command' ||
-            action.kind === 'onewin_combined_media_enqueue') &&
+          action.kind === 'onewin_combined_start_command' &&
           (config.financialActionsMode !== 'live' ||
-            !(await onewinCombinedReady(pool)) ||
-            !(await onewinProofReady(pool)) ||
+            !(await onewinCombinedAdmissionReady(pool)) ||
+            !(await onewinProofReady(pool)))
+        )
+          return { version: 1, outcome: 'onewin_unavailable' };
+        if (
+          (action.kind === 'onewin_combined_reference_command' ||
+            action.kind === 'onewin_combined_cbe_bank_v2_command') &&
+          (config.financialActionsMode !== 'live' ||
+            !(await onewinCombinedProofReady(pool)) ||
+            !(await onewinProofReady(pool)))
+        )
+          return { version: 1, outcome: 'onewin_unavailable' };
+        if (
+          action.kind === 'onewin_combined_media_enqueue' &&
+          (config.financialActionsMode !== 'live' ||
+            !(await onewinCombinedMediaReady(pool)) ||
             !(await onewinMediaReady(pool)))
         )
           return { version: 1, outcome: 'onewin_unavailable' };
@@ -3964,6 +4033,14 @@ export function createPostgresTelegramPlayerActionRuntime(
             return await handleDepositStatus(pool, inboundEventId, action);
         }
       } catch (error) {
+        if (
+          isOnewinBoundMethodConflict(error) &&
+          (action.kind === 'onewin_combined_reference_command' ||
+            action.kind === 'onewin_combined_cbe_bank_v2_command' ||
+            action.kind === 'onewin_combined_media_reference_candidate' ||
+            action.kind === 'onewin_combined_media_cbe_bank_v2_candidate')
+        )
+          return { version: 1, outcome: 'onewin_payment_proof_invalid' };
         // The Owner may switch a method Off between the read-only presentation
         // snapshot and the authoritative SQL capture/session gate. That SQL
         // exception rolls back its call, so project the same unavailable reply.

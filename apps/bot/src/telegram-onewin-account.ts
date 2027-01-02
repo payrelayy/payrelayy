@@ -459,7 +459,7 @@ export async function presentOnewinPrivateActionResult(
     case 'onewin_payment_proof_invalid':
       return {
         kind: 'support',
-        text: '⚠️ I couldn’t use that payment proof. Check the reference or contact /support if you already paid.',
+        text: '⚠️ I couldn’t use that payment proof. If you already paid, keep your receipt and contact /support.',
       };
     case 'onewin_unavailable':
       return {

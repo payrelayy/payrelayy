@@ -509,6 +509,9 @@ describe('inert 1win account menu', () => {
         { version: 1, outcome: 'onewin_payment_proof_invalid' },
         options,
       ),
-    ).toMatchObject({ kind: 'support' });
+    ).toEqual({
+      kind: 'support',
+      text: '⚠️ I couldn’t use that payment proof. If you already paid, keep your receipt and contact /support.',
+    });
   });
 });

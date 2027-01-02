@@ -3816,10 +3816,14 @@ try {
 await import('./verify-production-rollback.mjs');
 await import('./verify-production-deploy-helper-v2-rollback.mjs');
 await import('./verify-production-onewin-marker-handoff.mjs');
+await import('./verify-production-onewin-capacity.mjs');
 
 const oneWinRuntimeOverlay = await read('infra/compose.production.onewin.yaml');
 const oneWinCustomerFlowOverlay = await read('infra/compose.production.onewin-customer-flow.yaml');
 const oneWinProfileWorkflow = await read('.github/workflows/production-onewin-runtime.yml');
+const oneWinCapacityRotation = await read(
+  'infra/operations/fetanagent-production-v2-onewin-capacity-helper-rotation-v2.sh',
+);
 const oneWinEmptyProfileGate = await read('infra/sql/production-onewin-profile-empty-and-off.sql');
 const oneWinRestartProfileGate = await read(
   'infra/sql/production-onewin-profile-restart-and-off.sql',
@@ -3861,6 +3865,26 @@ assert.match(
   /if \[\[ "\$onewin_enabled" == true \]\]; then\s+compose_files\+=\(--file "\$release\/compose\.production\.onewin\.yaml"\)/u,
 );
 assert.match(helper, /onewin_capacity_preflight\(\)/u);
+assert.match(oneWinCapacityRotation, /readonly EXPECTED_DROPLET_ID='593344964'/u);
+assert.match(
+  oneWinCapacityRotation,
+  /readonly EXPECTED_CURRENT_SHA='88e8b6f9e2c2c40a314b56bdd2c616b7addf3f25'/u,
+);
+assert.match(
+  oneWinCapacityRotation,
+  /readonly PREDECESSOR_SHA256='a63d4777f1e8f88e69643795c23cc86f704181831dfbcc545f22b852ad99e485'/u,
+);
+assert.ok(
+  oneWinCapacityRotation.includes(`readonly SUCCESSOR_SHA256='${helperDigest}'`),
+  '1win capacity helper rotation must pin the checked-in successor digest',
+);
+assert.match(oneWinCapacityRotation, /flock --nonblock 9/u);
+assert.match(oneWinCapacityRotation, /require_sudoers "\$SUDOERS" "\$PREDECESSOR_SHA256"/u);
+assert.match(oneWinCapacityRotation, /require_sudoers "\$SUDOERS" "\$SUCCESSOR_SHA256"/u);
+assert.match(
+  workflow,
+  /bash -n infra\/operations\/fetanagent-production-v2-onewin-capacity-helper-rotation-v2\.sh/u,
+);
 assert.match(helper, /onewin-start\)/u);
 assert.match(helper, /onewin-stop\)/u);
 assert.match(helper, /an active 1win profile requires the guarded 1win profile stop first/u);

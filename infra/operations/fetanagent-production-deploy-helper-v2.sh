@@ -266,7 +266,7 @@ onewin_capacity_preflight() {
   # existing production services and at least 2 GiB for Docker logs/recovery.
   (( available_kib >= 1572864 && disk_available_bytes >= 2147483648 && cpu_count >= 1 )) ||
     die 'the production host lacks 1win memory, disk, or CPU headroom'
-  awk -v load="$load_one" -v cpus="$cpu_count" 'BEGIN {exit !(load <= cpus * 1.5)}' ||
+  awk -v current_load="$load_one" -v cpus="$cpu_count" 'BEGIN {exit !(current_load <= cpus * 1.5)}' ||
     die 'the production host is too busy to start 1win workers safely'
 }
 

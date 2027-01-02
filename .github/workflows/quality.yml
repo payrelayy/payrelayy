@@ -83,6 +83,8 @@ jobs:
       - name: Verify production infrastructure contract
         shell: bash
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gawk
           pnpm test:infra
           node infra/verify-cbe-bank-production-release.mjs
           node infra/verify-receipt-runtime-retirement.mjs
@@ -145,6 +147,7 @@ jobs:
           bash -n infra/operations/fetanagent-production-v2-player-id-auto-detect-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-short-player-id-menu-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-player-credit-speed-helper-rotation-v1.sh
+          bash -n infra/operations/fetanagent-production-v2-onewin-capacity-helper-rotation-v2.sh
           bash -n infra/operations/fetanagent-production-v2-deposit-range-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-cbe-reference-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-owner-full-stage1-helper-rotation-v1.sh

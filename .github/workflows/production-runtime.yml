@@ -331,6 +331,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gawk
           node infra/verify-production-runtime.mjs
           bash -n infra/operations/fetanagent-production-deploy-helper.sh
           bash -n infra/operations/fetanagent-production-deploy-helper-v2.sh
@@ -353,6 +355,7 @@ jobs:
           bash -n infra/operations/fetanagent-production-v2-short-player-id-menu-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-player-credit-speed-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-onewin-helper-rotation-v1.sh
+          bash -n infra/operations/fetanagent-production-v2-onewin-capacity-helper-rotation-v2.sh
           bash -n infra/operations/fetanagent-production-v2-deposit-range-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-cbe-reference-helper-rotation-v1.sh
           bash -n infra/operations/fetanagent-production-v2-owner-full-stage1-helper-rotation-v1.sh

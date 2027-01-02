@@ -1590,7 +1590,8 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(runtime.mediaReads).toHaveLength(0);
     expect(replies).toHaveLength(2);
     for (const response of replies) {
-      expect(response.text).toContain('earlier 1win payment request is still open');
+      expect(response.text).toContain('earlier 1win request');
+      expect(response.text).not.toContain('before sending another deposit');
       expect(response.buttons).toEqual([{ text: '💬 Support', url: 'https://t.me/help_team' }]);
     }
   });
@@ -1788,7 +1789,8 @@ describe('Telegram admission, private action, and ingress composition', () => {
       message: { photo: [{ file_id: 'photo-id', file_size: 100 }] },
     };
     await runtime.messageHandler!(receipt);
-    expect(receipt.replies[0]).toContain('earlier 1win payment request is still open');
+    expect(receipt.replies[0]).toContain('earlier 1win request');
+    expect(receipt.replies[0]).not.toContain('before sending another deposit');
     expect(receipt.replies[0]).not.toContain('Receipt reading is busy');
     expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
       'onewin_payment_session_descriptor_command',

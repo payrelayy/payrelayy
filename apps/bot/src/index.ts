@@ -413,7 +413,7 @@ const onewinHiddenText =
 const onewinReturnGuidanceText =
   '1win deposits are unavailable right now. Tap Switch to KemerBet. If you already paid, contact /support.';
 const onewinOpenSessionSupportText =
-  '⚠️ An earlier 1win payment request is still open for this chat. Please contact /support before sending another deposit. We’ll update you here.';
+  '⚠️ This chat has an earlier 1win request. Keep its receipt and contact /support if you already paid.';
 const KEMERBET_OPEN_MENU_CALLBACK_DATA = 'platform.kemerbet.open.v1';
 
 type OnewinSessionDescriptor = Extract<

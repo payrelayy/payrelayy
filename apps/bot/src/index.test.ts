@@ -11,6 +11,8 @@ const runtime = vi.hoisted(() => ({
   actionResult: { version: 1, outcome: 'player_id_pending' } as unknown,
   actionResultsByKind: {} as Record<string, unknown>,
   actionError: false,
+  observeOnewinSessionDescriptor: false,
+  descriptorAfterEnqueueError: undefined as unknown,
   admissionCalls: [] as unknown[],
   admissionOutcome: 'ignored' as 'ignored' | 'admitted' | 'unavailable',
   callbackHandler: undefined as ((context: unknown) => Promise<void>) | undefined,
@@ -195,7 +197,27 @@ vi.mock('./telegram-beta-invite-admission.js', () => ({
 
 vi.mock('./telegram-private-action-client.js', () => {
   const deliver = async (action: { kind: string }) => {
+    if (
+      action.kind === 'onewin_payment_session_descriptor_command' &&
+      !(runtime.config as { onewinCustomerFlowEnabled?: boolean } | undefined)
+        ?.onewinCustomerFlowEnabled &&
+      !runtime.observeOnewinSessionDescriptor
+    )
+      return {
+        version: 1,
+        outcome: 'onewin_payment_session_descriptor',
+        status: 'none',
+        platformCode: 'kemerbet',
+        sessionToken: null,
+        providerCode: null,
+        paymentDeadline: null,
+      };
     runtime.actionDeliveries.push(action);
+    if (action.kind === 'deposit_media_enqueue' && runtime.descriptorAfterEnqueueError) {
+      runtime.actionResultsByKind.onewin_payment_session_descriptor_command =
+        runtime.descriptorAfterEnqueueError;
+      throw new Error('The guarded media enqueue rejected this route.');
+    }
     if (runtime.actionError) throw new Error('Simulated transport failure.');
     return runtime.actionResultsByKind[action.kind] ?? runtime.actionResult;
   };
@@ -346,6 +368,8 @@ beforeEach(() => {
   runtime.actionResult = { version: 1, outcome: 'player_id_pending' };
   runtime.actionResultsByKind = {};
   runtime.actionError = false;
+  runtime.observeOnewinSessionDescriptor = false;
+  runtime.descriptorAfterEnqueueError = undefined;
   runtime.admissionCalls = [];
   runtime.admissionOutcome = 'ignored';
   runtime.callbackHandler = undefined;
@@ -1490,6 +1514,185 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(runtime.onewinOutcomeSend).toBeTypeOf('function');
   });
 
+  it('keeps media and typed proof out of KemerBet while a hidden 1win session is unresolved', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(Response.json({ supportContact: { telegramUsername: 'help_team' } })),
+    );
+    runtime.config = {
+      ...botConfig(false, true, true, false, true, true, true),
+      nodeEnv: 'production',
+      onewinCustomerFlowEnabled: false,
+      supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+    };
+    runtime.observeOnewinSessionDescriptor = true;
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'proof_pending',
+      platformCode: 'onewin',
+      sessionToken: 'A'.repeat(22),
+      providerCode: 'telebirr',
+      paymentDeadline: '2027-01-02T00:00:00.000Z',
+    };
+    await import('./index.js');
+    const replies: Array<{
+      text: string;
+      buttons: Array<{ text: string; url?: string }> | undefined;
+    }> = [];
+    const reply = async (
+      text: string,
+      options?: { reply_markup?: { buttons: Array<{ text: string; url?: string }> } },
+    ) => {
+      replies.push({ text, buttons: options?.reply_markup?.buttons });
+    };
+    await runtime.messageHandler!({
+      ...messageContext(''),
+      message: { photo: [{ file_id: 'photo-id', file_size: 100 }] },
+      reply,
+    });
+    await runtime.messageHandler!({
+      ...messageContext('EA26123456'),
+      update: { update_id: 123457 },
+      reply,
+    });
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'onewin_payment_session_descriptor_command',
+      'onewin_payment_session_descriptor_command',
+    ]);
+    expect(runtime.mediaReads).toHaveLength(0);
+    expect(replies).toHaveLength(2);
+    for (const response of replies) {
+      expect(response.text).toContain('earlier 1win payment request is still open');
+      expect(response.buttons).toEqual([{ text: '💬 Support', url: 'https://t.me/help_team' }]);
+    }
+  });
+
+  it('fails closed when a hidden 1win session cannot be checked', async () => {
+    await loadComposition(false, true, true, false, true, true, true);
+    runtime.observeOnewinSessionDescriptor = true;
+    runtime.actionError = true;
+    const receipt = {
+      ...messageContext(''),
+      message: { photo: [{ file_id: 'photo-id', file_size: 100 }] },
+    };
+    await runtime.messageHandler!(receipt);
+    expect(receipt.replies[0]).toContain('can’t check which deposit this belongs to');
+    expect(runtime.actionDeliveries).toEqual([
+      expect.objectContaining({ kind: 'onewin_payment_session_descriptor_command' }),
+    ]);
+  });
+
+  it('keeps the normal KemerBet media route when the observed binding has no 1win session', async () => {
+    runtime.config = {
+      ...botConfig(false, true, true, false, true, true, true),
+      nodeEnv: 'production',
+      onewinCustomerFlowEnabled: false,
+    };
+    runtime.observeOnewinSessionDescriptor = true;
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'none',
+      platformCode: 'kemerbet',
+      sessionToken: null,
+      providerCode: null,
+      paymentDeadline: null,
+    };
+    runtime.actionResultsByKind.deposit_media_enqueue = {
+      version: 1,
+      outcome: 'deposit_media_enqueued',
+      accepted: true,
+      newlyEnqueued: false,
+    };
+    await import('./index.js');
+    const receipt = {
+      ...messageContext(''),
+      message: { photo: [{ file_id: 'photo-id', file_size: 100 }] },
+    };
+    await runtime.messageHandler!(receipt);
+    expect(receipt.replies).toEqual([]);
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'onewin_payment_session_descriptor_command',
+      'deposit_media_enqueue',
+    ]);
+  });
+
+  it('uses a signed KemerBet choice to release only a proven terminal hidden 1win session', async () => {
+    runtime.config = {
+      ...botConfig(false, true, true, false, true),
+      nodeEnv: 'production',
+      onewinCustomerFlowEnabled: false,
+    };
+    runtime.observeOnewinSessionDescriptor = true;
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'proof_pending',
+      platformCode: 'onewin',
+      sessionToken: 'A'.repeat(22),
+      providerCode: 'telebirr',
+      paymentDeadline: '2027-01-02T00:00:00.000Z',
+    };
+    runtime.actionResultsByKind.kemerbet_platform_select_command = {
+      version: 1,
+      outcome: 'kemerbet_platform_selected',
+      state: 'cancelled',
+      platformCode: 'kemerbet',
+      alreadyProcessed: false,
+    };
+    await import('./index.js');
+    const menu = messageContext('/menu');
+    await runtime.messageHandler!(menu);
+    expect(menu.replies).toEqual(['✅ KemerBet selected. Send /menu to open the KemerBet menu.']);
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'onewin_payment_session_descriptor_command',
+      'kemerbet_platform_select_command',
+    ]);
+  });
+
+  it('rechecks the platform after a guarded media enqueue rejects a route change', async () => {
+    runtime.config = {
+      ...botConfig(false, true, true, false, true, true, true),
+      nodeEnv: 'production',
+      onewinCustomerFlowEnabled: false,
+    };
+    runtime.observeOnewinSessionDescriptor = true;
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'none',
+      platformCode: 'kemerbet',
+      sessionToken: null,
+      providerCode: null,
+      paymentDeadline: null,
+    };
+    runtime.descriptorAfterEnqueueError = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'proof_pending',
+      platformCode: 'onewin',
+      sessionToken: 'A'.repeat(22),
+      providerCode: 'telebirr',
+      paymentDeadline: '2027-01-02T00:00:00.000Z',
+    };
+    await import('./index.js');
+    const receipt = {
+      ...messageContext(''),
+      message: { photo: [{ file_id: 'photo-id', file_size: 100 }] },
+    };
+    await runtime.messageHandler!(receipt);
+    expect(receipt.replies[0]).toContain('earlier 1win payment request is still open');
+    expect(receipt.replies[0]).not.toContain('Receipt reading is busy');
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'onewin_payment_session_descriptor_command',
+      'deposit_media_enqueue',
+      'onewin_payment_session_descriptor_command',
+    ]);
+  });
+
   it('contains an old KemerBet Deposit callback while a 1win payment session is active', async () => {
     runtime.config = {
       ...botConfig(false, true),
@@ -1733,7 +1936,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(runtime.actionDeliveries).toEqual([
       expect.objectContaining({ kind: 'kemerbet_platform_select_command' }),
     ]);
-    expect(changed.replies[0]).toContain('1win payment proof');
+    expect(changed.replies[0]).toContain('earlier 1win payment request is still open');
     expect(changed.replies).not.toContain(TELEGRAM_GUIDED_DEPOSIT_PROMPT_TEXT);
   });
 

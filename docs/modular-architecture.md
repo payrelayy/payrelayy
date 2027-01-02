@@ -63,6 +63,12 @@ A verified receipt held only because its payment time exceeded the one-hour wind
 - A manual Owner credit records a verified outside action. It must not claim that the platform credited a customer before the Owner has performed and checked that action.
 - Verification retries and credit retries have different safety rules. A missing or delayed source event can be polled and then reviewed. A fenced external credit cannot be submitted again merely because its response was lost.
 
+### Prepared 1win deposit route
+
+The 1win route is hidden and Off until the Owner activates it. Its combined instruction shows the enabled TeleBirr, CBE Birr, and CBE Bank receiver snapshots without asking the customer to choose a method. The payment edge identifies the method from the submitted proof and still requires authoritative receiver evidence. The shared ledger keeps one incoming payment claim across KemerBet and 1win; only the 1win account lookup and credit action belong to the 1win adapter.
+
+Telegram platform selection and the saved 1win User ID are read at the receipt's update, then frozen with that submission. A later menu switch or User ID change cannot move an earlier proof. A new deposit request can open while an older 1win payment is pending or in Owner review. A repeated reference is resolved against the original request or sent to Support review. An older unread image in the same chat may cause a short wait and then Owner review when it could be the same payment; other chats continue. An uncertain fenced 1win credit remains for reconciliation or Owner review and never authorizes an automatic second credit.
+
 ## Incremental migration
 
 1. **Foundation (PR #1063):** document the current path and export payment-evidence and platform-credit ports. No schema, bot, Owner, Companion, or switch behavior changes.

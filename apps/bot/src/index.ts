@@ -68,6 +68,7 @@ import {
 } from './telegram-onewin-account.js';
 import {
   presentOnewinProofCandidateFailure,
+  reduceOnewinCombinedProofCandidate,
   reduceOnewinSessionProofCandidate,
 } from './telegram-onewin-proof-candidate.js';
 import { presentTelegramReferral, type ReferralMessageEntity } from './telegram-referrals.js';
@@ -108,6 +109,11 @@ import {
   reduceKemerbetPlatformSelectAction,
   reduceKemerbetMenuCallbackAction,
   reduceOnewinDepositMenuCallbackAction,
+  reduceOnewinCombinedDepositCallbackAction,
+  reduceOnewinCombinedStartAction,
+  reduceOnewinCombinedMediaEnqueueAction,
+  reduceOnewinCombinedTextProofAction,
+  reduceOnewinCombinedLeasedMediaProofAction,
   reduceOnewinMenuCallbackAction,
   reduceOnewinMenuCommandAction,
   reduceOnewinMediaEnqueueAction,
@@ -117,6 +123,7 @@ import {
   reduceOnewinPaymentSessionProbeAction,
   reduceOnewinTextProofAction,
   reduceOnewinUserIdBeginCallbackAction,
+  reduceOnewinSavedUserIdChangeCallbackAction,
   reduceOnewinUserIdTextAction,
   reduceTelegramStandalonePlayerIdSubmission,
   reduceTelegramPlayerRegistrationCallbackAction,
@@ -406,7 +413,7 @@ const onewinHiddenText =
 const onewinReturnGuidanceText =
   '1win deposits are unavailable right now. Tap Switch to KemerBet. If you already paid, contact /support.';
 const onewinOpenSessionSupportText =
-  '⚠️ An earlier 1win payment request is still open for this chat. Please contact /support before sending another deposit. We’ll update you here.';
+  '⚠️ This chat has an earlier 1win request. Keep its receipt and contact /support if you already paid.';
 const KEMERBET_OPEN_MENU_CALLBACK_DATA = 'platform.kemerbet.open.v1';
 
 type OnewinSessionDescriptor = Extract<
@@ -666,14 +673,20 @@ async function deliverPlayerAction(
       action.kind === 'onewin_menu_command' ||
       action.kind === 'onewin_platform_select_command' ||
       action.kind === 'onewin_user_id_begin_command' ||
+      action.kind === 'onewin_saved_user_id_change_begin_command' ||
       action.kind === 'onewin_user_id_text_command' ||
       action.kind === 'onewin_payment_method_command' ||
       action.kind === 'onewin_payment_reference_command' ||
-      action.kind === 'onewin_cbe_bank_v2_command'
+      action.kind === 'onewin_cbe_bank_v2_command' ||
+      action.kind === 'onewin_combined_start_command' ||
+      action.kind === 'onewin_combined_reference_command' ||
+      action.kind === 'onewin_combined_cbe_bank_v2_command'
     ) {
       await reply(
         action.kind === 'onewin_payment_reference_command' ||
-          action.kind === 'onewin_cbe_bank_v2_command'
+          action.kind === 'onewin_cbe_bank_v2_command' ||
+          action.kind === 'onewin_combined_reference_command' ||
+          action.kind === 'onewin_combined_cbe_bank_v2_command'
           ? '⚠️ I couldn’t confirm your 1win proof submission. Keep your receipt and contact /support if you already paid.'
           : '⚠️ 1win is unavailable right now. If you already paid, contact /support.',
         await supportKeyboard(),
@@ -1129,7 +1142,11 @@ bot.on('message', async (context) => {
         }
         if (
           result.platformCode === 'onewin' &&
-          (result.status === 'active' || result.status === 'proof_pending') &&
+          (result.status === 'active' ||
+            result.status === 'proof_pending' ||
+            result.status === 'combined_active' ||
+            result.status === 'combined_proof_pending' ||
+            result.status === 'combined_expired_review') &&
           hasMedia
         ) {
           if (!config.depositMediaQueueEnabled || !config.depositMediaWorkerEnabled) {
@@ -1151,12 +1168,25 @@ bot.on('message', async (context) => {
             );
             return;
           }
-          const enqueue = reduceOnewinMediaEnqueueAction(
-            metadata,
-            { sessionToken: result.sessionToken, providerCode: result.providerCode },
-            selection.media,
-            'caption' in context.message ? (context.message.caption ?? null) : null,
-          );
+          const caption = 'caption' in context.message ? (context.message.caption ?? null) : null;
+          const enqueue =
+            result.status === 'combined_active' ||
+            result.status === 'combined_proof_pending' ||
+            result.status === 'combined_expired_review'
+              ? reduceOnewinCombinedMediaEnqueueAction(
+                  metadata,
+                  result.requestToken,
+                  selection.media,
+                  caption,
+                )
+              : result.status === 'active' || result.status === 'proof_pending'
+                ? reduceOnewinMediaEnqueueAction(
+                    metadata,
+                    { sessionToken: result.sessionToken, providerCode: result.providerCode },
+                    selection.media,
+                    caption,
+                  )
+                : undefined;
           if (!enqueue) {
             const keyboard = await supportKeyboard();
             await context.reply(
@@ -1168,7 +1198,11 @@ bot.on('message', async (context) => {
           let newlyEnqueued = false;
           try {
             const queued = await deliverTelegramPrivateActionWithRetry(enqueue, playerActions);
-            if (queued.outcome !== 'onewin_media_enqueued' || !queued.accepted)
+            if (
+              (queued.outcome !== 'onewin_media_enqueued' &&
+                queued.outcome !== 'onewin_combined_media_enqueued') ||
+              !queued.accepted
+            )
               throw new Error('The 1win media enqueue was unavailable.');
             newlyEnqueued = queued.newlyEnqueued;
           } catch {
@@ -1190,6 +1224,31 @@ bot.on('message', async (context) => {
             } catch {
               // The proof is already durably queued; a temporary progress message is optional.
             }
+          }
+          return;
+        }
+        if (
+          result.platformCode === 'onewin' &&
+          (result.status === 'combined_active' ||
+            result.status === 'combined_proof_pending' ||
+            result.status === 'combined_expired_review')
+        ) {
+          const candidate = reduceOnewinCombinedProofCandidate({
+            request: { requestToken: result.requestToken },
+            text: text ?? '',
+            sourceKind: 'sms',
+          });
+          const proofAction = reduceOnewinCombinedTextProofAction(metadata, result, candidate);
+          if (proofAction) {
+            await deliverPlayerAction(proofAction, (replyText, keyboard) =>
+              context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+            );
+          } else {
+            const keyboard = await supportKeyboard();
+            await context.reply(
+              presentOnewinProofCandidateFailure(candidate) ?? onewinProofIntakeUnavailableText,
+              keyboard ? { reply_markup: keyboard } : undefined,
+            );
           }
           return;
         }
@@ -1272,38 +1331,14 @@ bot.on('message', async (context) => {
             await context.reply(onewinHiddenText, { reply_markup: await hiddenOnewinKeyboard() });
             return;
           }
-          if (descriptor.status !== 'none') {
-            await replyOnewinRouteSupport(
-              (replyText, options) => context.reply(replyText, options),
-              onewinOpenSessionSupportText,
+          // SQL admission reuses an unproven card or opens the next card after
+          // an earlier proof was durably submitted. Prior payments keep their
+          // original request and User ID; the menu never decides that binding.
+          const combinedAction = reduceOnewinCombinedStartAction(metadata);
+          if (combinedAction)
+            await deliverPlayerAction(combinedAction, (replyText, keyboard) =>
+              context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
             );
-            return;
-          }
-          if (!descriptorAction) return;
-          try {
-            const result = await deliverTelegramPrivateActionWithRetry(
-              { ...descriptorAction, kind: 'onewin_platform_select_command' },
-              playerActions,
-            );
-            if (result.outcome !== 'onewin_menu' && result.outcome !== 'onewin_unavailable')
-              throw new Error('Unexpected 1win menu response.');
-            const presentation = presentOnewinDepositChoices(result);
-            const keyboard =
-              presentation.kind === 'menu'
-                ? presentation.menu.buttons.length
-                  ? inlineMenu(presentation.menu.buttons)
-                  : undefined
-                : await supportKeyboard();
-            await context.reply(
-              presentation.kind === 'menu' ? presentation.menu.text : presentation.text,
-              keyboard ? { reply_markup: keyboard } : undefined,
-            );
-          } catch {
-            await replyOnewinRouteSupport(
-              (replyText, options) => context.reply(replyText, options),
-              onewinProofIntakeUnavailableText,
-            );
-          }
           return;
         }
       }
@@ -1800,8 +1835,9 @@ if (playerActions.enabled) {
         : undefined;
     const onewinAction =
       reduceOnewinMenuCallbackAction(callbackMetadata) ??
-      reduceOnewinUserIdBeginCallbackAction(callbackMetadata);
-    const onewinDepositMenuAction = reduceOnewinDepositMenuCallbackAction(callbackMetadata);
+      reduceOnewinUserIdBeginCallbackAction(callbackMetadata) ??
+      reduceOnewinSavedUserIdChangeCallbackAction(callbackMetadata);
+    const onewinDepositMenuAction = reduceOnewinCombinedDepositCallbackAction(callbackMetadata);
     const onewinMethodAction = reduceOnewinPaymentMethodCallbackAction(callbackMetadata);
     const referralAction = reduceTelegramReferralCallbackAction(callbackMetadata);
     const changePlayer = isTelegramSavedPlayerChangeCallback(callbackMetadata);
@@ -1865,31 +1901,9 @@ if (playerActions.enabled) {
       return;
     }
     if (onewinDepositMenuAction) {
-      try {
-        const result = await deliverTelegramPrivateActionWithRetry(
-          onewinDepositMenuAction,
-          playerActions,
-        );
-        if (result.outcome !== 'onewin_menu' && result.outcome !== 'onewin_unavailable')
-          throw new Error('Unexpected 1win menu response.');
-        const presentation = presentOnewinDepositChoices(result);
-        const keyboard =
-          presentation.kind === 'menu'
-            ? presentation.menu.buttons.length
-              ? inlineMenu(presentation.menu.buttons)
-              : undefined
-            : await supportKeyboard();
-        await context.reply(
-          presentation.kind === 'menu' ? presentation.menu.text : presentation.text,
-          keyboard ? { reply_markup: keyboard } : undefined,
-        );
-      } catch {
-        const keyboard = await supportKeyboard();
-        await context.reply(
-          '⚠️ 1win deposits are unavailable right now. If you already paid, contact /support.',
-          keyboard ? { reply_markup: keyboard } : undefined,
-        );
-      }
+      await deliverPlayerAction(onewinDepositMenuAction, (replyText, keyboard) =>
+        context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+      );
       return;
     }
     if (onewinMethodAction) {
@@ -2004,7 +2018,10 @@ if (playerActions.enabled) {
 }
 
 async function processQueuedOnewinMedia(
-  delivery: Extract<TelegramPrivateActionResult, { readonly outcome: 'onewin_media_delivery' }>,
+  delivery: Extract<
+    TelegramPrivateActionResult,
+    { readonly outcome: 'onewin_media_delivery' | 'onewin_combined_media_delivery' }
+  >,
 ): Promise<void> {
   if (!playerActions.enabled) throw new Error('Telegram private actions are disabled.');
   const chatId = Number(delivery.privateChatId);
@@ -2014,7 +2031,10 @@ async function processQueuedOnewinMedia(
     fileSize: delivery.fileSize ?? undefined,
   };
   const sourceKind = delivery.fileKind === 'pdf' ? ('pdf_text' as const) : ('ocr_text' as const);
-  const session = { sessionToken: delivery.sessionToken, providerCode: delivery.providerCode };
+  const session =
+    delivery.outcome === 'onewin_media_delivery'
+      ? { sessionToken: delivery.sessionToken, providerCode: delivery.providerCode }
+      : null;
   const reply = (text: string, keyboard?: InlineKeyboard) =>
     bot.api.sendMessage(chatId, text, keyboard ? { reply_markup: keyboard } : undefined);
   const replyWithSupport = async (text: string): Promise<void> => {
@@ -2022,12 +2042,26 @@ async function processQueuedOnewinMedia(
     if (!keyboard) throw new Error('The 1win Support action is unavailable.');
     await reply(text, keyboard);
   };
-  const captionV2 = reduceOnewinSessionProofCandidate({
-    session,
-    text: '',
-    caption: delivery.caption ?? '',
-    sourceKind,
-  });
+  const captionV2 = session
+    ? reduceOnewinSessionProofCandidate({
+        session,
+        text: '',
+        caption: delivery.caption ?? '',
+        sourceKind,
+      })
+    : reduceOnewinCombinedProofCandidate({
+        request: {
+          requestToken: (
+            delivery as Extract<
+              TelegramPrivateActionResult,
+              { readonly outcome: 'onewin_combined_media_delivery' }
+            >
+          ).requestToken,
+        },
+        text: '',
+        caption: delivery.caption ?? '',
+        sourceKind,
+      });
   const captionV2Fallback =
     captionV2.kind === 'cbe_bank_v2_candidate' ? ({ kind: 'text', text: '' } as const) : undefined;
   let extracted: Awaited<ReturnType<typeof extractSelectedProofMedia>>;
@@ -2049,13 +2083,31 @@ async function processQueuedOnewinMedia(
       return;
     }
   }
-  const candidate = reduceOnewinSessionProofCandidate({
-    session,
-    text: extracted.text,
-    caption: delivery.caption ?? '',
-    sourceKind,
-  });
-  const proofAction = reduceOnewinLeasedMediaProofAction(delivery, session, candidate);
+  const candidate =
+    delivery.outcome === 'onewin_media_delivery'
+      ? reduceOnewinSessionProofCandidate({
+          session: { sessionToken: delivery.sessionToken, providerCode: delivery.providerCode },
+          text: extracted.text,
+          caption: delivery.caption ?? '',
+          sourceKind,
+        })
+      : reduceOnewinCombinedProofCandidate({
+          request: { requestToken: delivery.requestToken },
+          text: extracted.text,
+          caption: delivery.caption ?? '',
+          sourceKind,
+        });
+  const proofAction =
+    delivery.outcome === 'onewin_media_delivery'
+      ? reduceOnewinLeasedMediaProofAction(
+          delivery,
+          { sessionToken: delivery.sessionToken, providerCode: delivery.providerCode },
+          candidate as ReturnType<typeof reduceOnewinSessionProofCandidate>,
+        )
+      : reduceOnewinCombinedLeasedMediaProofAction(
+          delivery,
+          candidate as ReturnType<typeof reduceOnewinCombinedProofCandidate>,
+        );
   if (!proofAction) {
     await replyWithSupport(
       presentOnewinProofCandidateFailure(candidate) ?? onewinProofIntakeUnavailableText,

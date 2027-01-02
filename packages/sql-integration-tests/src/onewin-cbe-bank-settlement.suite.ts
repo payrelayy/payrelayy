@@ -42,10 +42,16 @@ type BankFixture = {
   telegramUserId: string;
 };
 
-async function bankFixture(
+export async function bankFixture(
   client: Client,
   sourceKind: 'pdf' | 'v2',
   amountMinor = 12500,
+  beforeProofEvent?: (context: {
+    client: Client;
+    priorEvent: string;
+    sessionId: string;
+    telegramUserId: string;
+  }) => Promise<void>,
 ): Promise<BankFixture> {
   // Structural activation exists only in this rolled-back disposable test.
   await client.query(
@@ -169,6 +175,10 @@ async function bankFixture(
     where selection.id=$1::uuid and policy.status='active' returning id`,
     [selection.selection_id, provider.id, receiver.id, receiver.version, fingerprint()],
   );
+  if (beforeProofEvent) {
+    const priorEvent = await inbound(client, telegramUserId);
+    await beforeProofEvent({ client, priorEvent, sessionId: session.id, telegramUserId });
+  }
   const proofEvent = await inbound(client, telegramUserId);
   await one(
     client,

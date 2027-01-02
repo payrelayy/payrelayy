@@ -43,10 +43,14 @@ import {
   TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
   TELEGRAM_ONEWIN_MENU_CALLBACK_DATA,
   TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
+  TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
   onewinPaymentProviderFromCallback,
   type OnewinPaymentProviderCode,
 } from './telegram-onewin-account.js';
-import type { OnewinSessionProofCandidate } from './telegram-onewin-proof-candidate.js';
+import type {
+  OnewinCombinedProofCandidate,
+  OnewinSessionProofCandidate,
+} from './telegram-onewin-proof-candidate.js';
 
 export interface TelegramPrivateActionMetadata {
   readonly updateId: number;
@@ -264,6 +268,23 @@ export function reduceOnewinPaymentMethodCallbackAction(
     : undefined;
 }
 
+/** A single 1win Deposit click asks SQL for every currently ready receiver. */
+export function reduceOnewinCombinedDepositCallbackAction(
+  metadata: TelegramPlayerRegistrationCallbackMetadata,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_combined_start_command' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity && metadata.callbackData === TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA
+    ? { ...identity, kind: 'onewin_combined_start_command' }
+    : undefined;
+}
+
+export function reduceOnewinCombinedStartAction(
+  metadata: TelegramPrivateActionMetadata,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_combined_start_command' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity ? { ...identity, kind: 'onewin_combined_start_command' } : undefined;
+}
+
 export function reduceOnewinMenuCommandAction(
   metadata: TelegramRootMenuMetadata,
 ): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_platform_select_command' }> | undefined {
@@ -279,6 +300,17 @@ export function reduceOnewinUserIdBeginCallbackAction(
   const identity = toTelegramPrivateActionIdentity(metadata);
   return identity && metadata.callbackData === TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA
     ? { ...identity, kind: 'onewin_user_id_begin_command' }
+    : undefined;
+}
+
+export function reduceOnewinSavedUserIdChangeCallbackAction(
+  metadata: TelegramPlayerRegistrationCallbackMetadata,
+):
+  | Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_saved_user_id_change_begin_command' }>
+  | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity && metadata.callbackData === TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA
+    ? { ...identity, kind: 'onewin_saved_user_id_change_begin_command' }
     : undefined;
 }
 
@@ -389,6 +421,126 @@ export function reduceOnewinTextProofAction(
       ...(candidate.claimedReference ? { claimedReference: candidate.claimedReference } : {}),
     };
   return undefined;
+}
+
+/** The reference nominates one frozen method; SQL independently checks the request and source. */
+export function reduceOnewinCombinedTextProofAction(
+  metadata: TelegramPrivateActionMetadata,
+  descriptor: Extract<
+    TelegramPrivateActionResult,
+    {
+      readonly outcome: 'onewin_payment_session_descriptor';
+      readonly status:
+        | 'combined_active'
+        | 'combined_proof_pending'
+        | 'combined_expired_review'
+        | 'combined_correction_pending';
+    }
+  >,
+  candidate: OnewinCombinedProofCandidate,
+):
+  | Extract<
+      TelegramPrivateActionEnvelope,
+      { kind: 'onewin_combined_reference_command' | 'onewin_combined_cbe_bank_v2_command' }
+    >
+  | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  if (
+    !identity ||
+    (descriptor.status !== 'combined_active' &&
+      descriptor.status !== 'combined_proof_pending' &&
+      descriptor.status !== 'combined_expired_review') ||
+    (candidate.kind !== 'reference_candidate' && candidate.kind !== 'cbe_bank_v2_candidate') ||
+    candidate.sourceKind !== 'sms' ||
+    candidate.requestToken !== descriptor.requestToken
+  )
+    return undefined;
+  if (candidate.kind === 'reference_candidate')
+    return {
+      ...identity,
+      kind: 'onewin_combined_reference_command',
+      requestToken: candidate.requestToken,
+      providerCode: candidate.providerCode,
+      proofKind: 'text',
+      transactionReference: candidate.transactionReference,
+    };
+  return {
+    ...identity,
+    kind: 'onewin_combined_cbe_bank_v2_command',
+    requestToken: candidate.requestToken,
+    proofKind: 'v2_link',
+    receiptUrl: candidate.receiptUrl,
+    ...(candidate.claimedReference ? { claimedReference: candidate.claimedReference } : {}),
+  };
+}
+
+export function reduceOnewinCombinedMediaEnqueueAction(
+  metadata: TelegramPrivateActionMetadata,
+  requestToken: string,
+  media: {
+    readonly fileId: string;
+    readonly kind: 'photo' | 'image' | 'pdf';
+    readonly fileSize: number | undefined;
+  },
+  caption: string | null,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_combined_media_enqueue' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  if (!identity || !/^[A-Za-z0-9_-]{22}$/u.test(requestToken)) return undefined;
+  return {
+    ...identity,
+    kind: 'onewin_combined_media_enqueue',
+    requestToken,
+    fileId: media.fileId,
+    fileKind: media.kind,
+    fileSize: media.fileSize ?? null,
+    caption,
+  };
+}
+
+export function reduceOnewinCombinedLeasedMediaProofAction(
+  delivery: {
+    readonly updateId: string;
+    readonly leaseToken: string;
+    readonly requestToken: string;
+  },
+  candidate: OnewinCombinedProofCandidate,
+):
+  | Extract<
+      TelegramPrivateActionEnvelope,
+      {
+        kind:
+          | 'onewin_combined_media_reference_candidate'
+          | 'onewin_combined_media_cbe_bank_v2_candidate';
+      }
+    >
+  | undefined {
+  if (
+    !/^(?:0|[1-9][0-9]{0,15})$/u.test(delivery.updateId) ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+      delivery.leaseToken,
+    ) ||
+    (candidate.kind !== 'reference_candidate' && candidate.kind !== 'cbe_bank_v2_candidate') ||
+    candidate.sourceKind === 'sms' ||
+    candidate.requestToken !== delivery.requestToken
+  )
+    return undefined;
+  if (candidate.kind === 'reference_candidate')
+    return {
+      version: 1,
+      kind: 'onewin_combined_media_reference_candidate',
+      updateId: delivery.updateId,
+      leaseToken: delivery.leaseToken,
+      providerCode: candidate.providerCode,
+      transactionReference: candidate.transactionReference,
+    };
+  return {
+    version: 1,
+    kind: 'onewin_combined_media_cbe_bank_v2_candidate',
+    updateId: delivery.updateId,
+    leaseToken: delivery.leaseToken,
+    receiptUrl: candidate.receiptUrl,
+    ...(candidate.claimedReference ? { claimedReference: candidate.claimedReference } : {}),
+  };
 }
 
 /** The API atomically binds this Telegram media update to the selected 1win payment session. */

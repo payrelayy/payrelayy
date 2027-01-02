@@ -132,6 +132,8 @@ export function presentTelegramPlayerIdFlowResult(
     case 'onewin_media_binding':
     case 'onewin_media_none':
     case 'onewin_media_delivery':
+    case 'onewin_combined_media_enqueued':
+    case 'onewin_combined_media_delivery':
     case 'onewin_outcome_none':
     case 'onewin_outcome_delivery':
     case 'onewin_outcome_completed':
@@ -142,6 +144,7 @@ export function presentTelegramPlayerIdFlowResult(
     case 'onewin_user_id_mismatch':
     case 'onewin_user_id_received':
     case 'onewin_payment_destination':
+    case 'onewin_combined_destination':
     case 'onewin_payment_candidate_received':
     case 'onewin_cbe_bank_v2_reference_needed':
     case 'onewin_payment_proof_invalid':

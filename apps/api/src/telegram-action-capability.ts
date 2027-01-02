@@ -130,7 +130,9 @@ type CbeBirrBoundProofSemanticInput = Omit<
 };
 
 type OnewinPaymentCandidateSemanticInput = {
-  readonly consumer: 'capture_telegram_onewin_payment_candidate';
+  readonly consumer:
+    | 'capture_telegram_onewin_payment_candidate'
+    | 'capture_leased_telegram_onewin_combined_media_candidate';
   readonly originInboundEventId: string;
   readonly paymentSessionId: string;
   readonly providerCode: DepositProofProviderCode;
@@ -457,6 +459,7 @@ export function createTelegramActionSemanticHmac(input: TelegramActionSemanticHm
       });
       break;
     case 'capture_telegram_onewin_payment_candidate':
+    case 'capture_leased_telegram_onewin_combined_media_candidate':
       if (
         (input.providerCode !== 'cbe_birr' &&
           input.providerCode !== 'telebirr' &&

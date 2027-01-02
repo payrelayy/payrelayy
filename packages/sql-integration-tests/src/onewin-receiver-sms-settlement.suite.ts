@@ -2,7 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Client, QueryResultRow } from 'pg';
 import { describe, expect, it } from 'vitest';
 
-import { createPilotPrerequisites } from './private-live-money-pilot.suite.js';
+import {
+  createPilotPrerequisites,
+  ensureTelebirrBoundary,
+} from './private-live-money-pilot.suite.js';
 import { fixturePaymentEvent } from './receiver-sms-payment-ledger.suite.js';
 
 let eventNumber = 89919140000;
@@ -45,8 +48,17 @@ export async function walletFixture(
   client: Client,
   ageMinutes: number,
   existingFingerprint?: string,
+  beforeProofEvent?: (context: {
+    client: Client;
+    priorEvent: string;
+    sessionId: string;
+    telegramUserId: string;
+  }) => Promise<void>,
+  providerCode: 'telebirr' | 'cbe_birr' = 'cbe_birr',
 ) {
   const prerequisite = await createPilotPrerequisites(client);
+  const boundary =
+    providerCode === 'telebirr' ? await ensureTelebirrBoundary(client) : prerequisite;
   // These changes live only inside the rolled-back disposable test transaction.
   await client.query(
     'alter table app.onewin_route_control drop constraint if exists onewin_route_control_preparation_only',
@@ -68,10 +80,14 @@ export async function walletFixture(
   );
   await client.query(
     `update app.onewin_payment_source_controls set ready=true
-       where provider_code='cbe_birr'`,
+       where provider_code=$1::text`,
+    [providerCode],
   );
-  await client.query(`update app.owner_provider_deposit_controls
-    set enabled=true,receiver_rotation_pending=false where provider_code='cbe_birr'`);
+  await client.query(
+    `update app.owner_provider_deposit_controls
+    set enabled=true,receiver_rotation_pending=false where provider_code=$1::text`,
+    [providerCode],
+  );
   await client.query(`update app.owner_deposit_availability
     set enabled=true where singleton`);
   await client.query(
@@ -107,7 +123,7 @@ export async function walletFixture(
       receiver_masked_snapshot,receiver_instructions_snapshot,amount_policy_id,
       amount_policy_version,freshness_window_seconds,opened_at,payment_deadline_at
     ) select selection.customer_id,selection.customer_identity_id,selection.id,
-      $2::uuid,$3::uuid,$4::integer,'receiver-v1.cbe_birr.fixture',
+      $2::uuid,$3::uuid,$4::integer,$6::text,
       $5::text,'Synthetic Receiver','***9001','{}'::jsonb,
       policy.id,policy.version,policy.freshness_window_seconds,
       opened.at,opened.at+interval '1 hour'
@@ -117,13 +133,18 @@ export async function walletFixture(
     returning id`,
     [
       confirmed.selection_id,
-      prerequisite.paymentProviderId,
-      prerequisite.receiverAccountId,
-      prerequisite.receiverAccountVersion,
+      boundary.paymentProviderId,
+      boundary.receiverAccountId,
+      boundary.receiverAccountVersion,
       fingerprint(),
+      `receiver-v1.${providerCode}.fixture`,
     ],
   );
 
+  if (beforeProofEvent) {
+    const priorEvent = await inbound(client, telegramUserId);
+    await beforeProofEvent({ client, priorEvent, sessionId: session.id, telegramUserId });
+  }
   const proofEvent = await inbound(client, telegramUserId);
   if (ageMinutes > 0) {
     await client.query(
@@ -136,15 +157,15 @@ export async function walletFixture(
   await one(
     client,
     `select * from app.bind_telegram_onewin_proof_event(
-      $1::uuid,$2::uuid,'cbe_birr','text')`,
-    [proofEvent, session.id],
+      $1::uuid,$2::uuid,$3::text,'text')`,
+    [proofEvent, session.id, providerCode],
   );
   const paymentFingerprint = existingFingerprint ?? fingerprint();
-  const proofCiphertext = `v2.cbe_birr.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(22)}`;
+  const proofCiphertext = `v2.${providerCode}.${'A'.repeat(16)}.${'B'.repeat(22)}.${'C'.repeat(22)}`;
   const candidateArgs = [
     proofEvent,
     session.id,
-    'cbe_birr',
+    providerCode,
     proofCiphertext,
     paymentFingerprint,
     '***AB12',

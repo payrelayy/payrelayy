@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { TELEGRAM_DEPOSIT_PROOF_COMMAND_MAX_BYTES } from './telegram-deposit-proof-input.js';
 import {
   presentOnewinProofCandidateFailure,
+  reduceOnewinCombinedProofCandidate,
   reduceOnewinSessionProofCandidate,
   type OnewinProofSessionBinding,
 } from './telegram-onewin-proof-candidate.js';
@@ -13,6 +14,52 @@ const session = (providerCode: OnewinProofSessionBinding['providerCode']) => ({
   providerCode,
 });
 const v2ReceiptUrl = 'https://mbreciept.cbe.com.et/v2-abcdefghijklmnopqrst';
+
+describe('combined 1win proof candidate extraction', () => {
+  const request = { requestToken: sessionToken };
+
+  it('identifies each method from the reference without a method button', () => {
+    for (const [reference, providerCode] of [
+      ['AB12CD3456', 'telebirr'],
+      ['AB12CD34567', 'cbe_birr'],
+      ['FT26001ABCDE', 'cbe_bank'],
+    ] as const) {
+      expect(
+        reduceOnewinCombinedProofCandidate({ request, text: reference, sourceKind: 'sms' }),
+      ).toMatchObject({
+        kind: 'reference_candidate',
+        requestToken: sessionToken,
+        providerCode,
+        transactionReference: reference,
+      });
+    }
+  });
+
+  it('keeps an official CBE Bank link as a candidate and rejects mixed references', () => {
+    expect(
+      reduceOnewinCombinedProofCandidate({ request, text: v2ReceiptUrl, sourceKind: 'sms' }),
+    ).toMatchObject({
+      kind: 'cbe_bank_v2_candidate',
+      providerCode: 'cbe_bank',
+      receiptUrl: v2ReceiptUrl,
+    });
+    expect(
+      reduceOnewinCombinedProofCandidate({
+        request,
+        text: 'Transaction ID: AB12CD3456',
+        caption: 'AB12CD34567',
+        sourceKind: 'ocr_text',
+      }),
+    ).toEqual({ kind: 'selection_required' });
+    expect(
+      reduceOnewinCombinedProofCandidate({
+        request: { requestToken: 'bad' },
+        text: 'AB12CD3456',
+        sourceKind: 'sms',
+      }),
+    ).toEqual({ kind: 'invalid_binding' });
+  });
+});
 
 describe('1win session-bound proof candidate extraction', () => {
   it('nominates TeleBirr and CBE Birr references only for the selected method', () => {

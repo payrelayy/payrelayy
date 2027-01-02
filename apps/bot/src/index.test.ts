@@ -1590,7 +1590,8 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(runtime.mediaReads).toHaveLength(0);
     expect(replies).toHaveLength(2);
     for (const response of replies) {
-      expect(response.text).toContain('earlier 1win payment request is still open');
+      expect(response.text).toContain('earlier 1win request');
+      expect(response.text).not.toContain('before sending another deposit');
       expect(response.buttons).toEqual([{ text: '💬 Support', url: 'https://t.me/help_team' }]);
     }
   });
@@ -1788,7 +1789,8 @@ describe('Telegram admission, private action, and ingress composition', () => {
       message: { photo: [{ file_id: 'photo-id', file_size: 100 }] },
     };
     await runtime.messageHandler!(receipt);
-    expect(receipt.replies[0]).toContain('earlier 1win payment request is still open');
+    expect(receipt.replies[0]).toContain('earlier 1win request');
+    expect(receipt.replies[0]).not.toContain('before sending another deposit');
     expect(receipt.replies[0]).not.toContain('Receipt reading is busy');
     expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
       'onewin_payment_session_descriptor_command',
@@ -2162,6 +2164,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     for (const reply of replies) {
       expect(reply.buttons).toEqual([
         { text: '💰 Deposit', callbackData: 'onewin.deposit.v1' },
+        { text: '✏️ Change User ID', callbackData: 'onewin.user_id.change.v1' },
         { text: '▶️ Play', url: 'https://1win.example/play' },
         { text: '💸 Withdraw', url: 'https://t.me/balem18' },
         { text: '🔄 Switch to KemerBet', callbackData: 'platform.kemerbet.v1' },
@@ -2172,7 +2175,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     );
   });
 
-  it('opens the selected 1win deposit choices from the generic Deposit command', async () => {
+  it('opens one all-method 1win deposit card from the generic Deposit command', async () => {
     stubReadyOnewinCatalog();
     runtime.config = {
       ...botConfig(false, true),
@@ -2189,22 +2192,43 @@ describe('Telegram admission, private action, and ingress composition', () => {
       providerCode: null,
       paymentDeadline: null,
     };
-    runtime.actionResultsByKind.onewin_platform_select_command = {
+    runtime.actionResultsByKind.onewin_combined_start_command = {
       version: 1,
-      outcome: 'onewin_menu',
+      outcome: 'onewin_combined_destination',
+      requestToken: 'A'.repeat(22),
       selectedUserId: '12345678',
-      availableProviderCodes: ['telebirr', 'cbe_birr'],
+      receivers: [
+        {
+          providerCode: 'telebirr',
+          providerName: 'TeleBirr',
+          receiverAccountHolderName: 'Official Receiver',
+          receiverAccountReference: '1234567890',
+          receiverAccountMasked: '***7890',
+        },
+        {
+          providerCode: 'cbe_birr',
+          providerName: 'CBE Birr',
+          receiverAccountHolderName: 'Official Receiver',
+          receiverAccountReference: '12345678901',
+          receiverAccountMasked: '***8901',
+        },
+      ],
+      minimumAmountMinor: '10000',
+      maximumAmountMinor: '2500000',
+      paymentDeadline: '2099-01-02T12:00:00.000Z',
+      acceptsPayments: true,
     };
     await import('./index.js');
     const context = messageContext('/deposit');
     await runtime.messageHandler!(context);
     expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
       'onewin_payment_session_descriptor_command',
-      'onewin_platform_select_command',
+      'onewin_combined_start_command',
     ]);
-    expect(context.replies).toEqual([
-      'Choose a payment method for your 1win deposit (100–25,000 ETB).',
-    ]);
+    expect(context.replies).toHaveLength(1);
+    expect(context.replies[0]).toContain('💰 1win deposit');
+    expect(context.replies[0]).toContain('TeleBirr\nName: Official Receiver\nNumber: 1234567890');
+    expect(context.replies[0]).toContain('CBE Birr\nName: Official Receiver\nNumber: 12345678901');
   });
 
   it('keeps the hidden 1win path closed when Deposit is typed', async () => {
@@ -2231,7 +2255,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(context.replies[0]).toContain('Tap Switch to KemerBet');
   });
 
-  it('does not open a second 1win payment request from Deposit while one is unresolved', async () => {
+  it('asks SQL for a new 1win card after an earlier proof was submitted', async () => {
     stubReadyOnewinCatalog();
     runtime.config = {
       ...botConfig(false, true),
@@ -2242,19 +2266,109 @@ describe('Telegram admission, private action, and ingress composition', () => {
     runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
       version: 1,
       outcome: 'onewin_payment_session_descriptor',
-      status: 'proof_pending',
+      status: 'combined_proof_pending',
       platformCode: 'onewin',
-      sessionToken: 'session-token',
-      providerCode: 'telebirr',
+      sessionToken: null,
+      providerCode: null,
+      requestToken: 'A'.repeat(22),
       paymentDeadline: '2027-01-03T00:00:00.000Z',
+    };
+    runtime.actionResultsByKind.onewin_combined_start_command = {
+      version: 1,
+      outcome: 'onewin_combined_destination',
+      requestToken: 'B'.repeat(22),
+      selectedUserId: '987654321',
+      receivers: [
+        {
+          providerCode: 'telebirr',
+          providerName: 'TeleBirr',
+          receiverAccountHolderName: 'Official Receiver',
+          receiverAccountReference: '1234567890',
+          receiverAccountMasked: '***7890',
+        },
+      ],
+      minimumAmountMinor: '10000',
+      maximumAmountMinor: '2500000',
+      paymentDeadline: '2099-01-03T00:00:00.000Z',
+      acceptsPayments: true,
     };
     await import('./index.js');
     const context = messageContext('/deposit');
     await runtime.messageHandler!(context);
     expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
       'onewin_payment_session_descriptor_command',
+      'onewin_combined_start_command',
     ]);
-    expect(context.replies[0]).toContain('earlier 1win payment request');
+    expect(context.replies[0]).toContain('🎮 1win User ID: 987654321');
+    expect(context.replies[0]).not.toContain('earlier 1win payment request');
+  });
+
+  it('passes an older receipt update to SQL even when the visible card is newer', async () => {
+    runtime.config = { ...botConfig(false, true), onewinCustomerFlowEnabled: true };
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'combined_active',
+      platformCode: 'onewin',
+      sessionToken: null,
+      providerCode: null,
+      requestToken: 'B'.repeat(22),
+      paymentDeadline: '2099-01-03T00:00:00.000Z',
+    };
+    runtime.actionResultsByKind.onewin_combined_reference_command = {
+      version: 1,
+      outcome: 'onewin_payment_candidate_received',
+      providerCode: 'telebirr',
+      status: 'pending_source',
+      duplicateState: 'none',
+    };
+    await import('./index.js');
+    const context = {
+      ...messageContext('ABCDEF1234'),
+      update: { update_id: 123450 },
+    };
+    await runtime.messageHandler!(context);
+    expect(runtime.actionDeliveries).toEqual([
+      expect.objectContaining({
+        kind: 'onewin_payment_session_descriptor_command',
+        updateId: '123450',
+      }),
+      expect.objectContaining({
+        kind: 'onewin_combined_reference_command',
+        updateId: '123450',
+        requestToken: 'B'.repeat(22),
+        providerCode: 'telebirr',
+        transactionReference: 'ABCDEF1234',
+      }),
+    ]);
+    expect(runtime.actionDeliveries[1]).not.toHaveProperty('userId');
+    expect(context.replies).toContain('⏳ Payment details received. We’ll update you here.');
+  });
+
+  it('routes Change User ID through saved selection, never old-payment correction', async () => {
+    stubReadyOnewinCatalog();
+    runtime.config = {
+      ...botConfig(false, true),
+      onewinCustomerFlowEnabled: true,
+      onewinDiscoveryEnabled: true,
+      supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+    };
+    runtime.actionResultsByKind.onewin_saved_user_id_change_begin_command = {
+      version: 1,
+      outcome: 'onewin_user_id_prompt',
+      purpose: 'selection',
+    };
+    await import('./index.js');
+    const context = {
+      ...messageContext(''),
+      callbackQuery: { data: 'onewin.user_id.change.v1' },
+      answerCallbackQuery: async () => {},
+    };
+    await runtime.callbackHandler!(context);
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'onewin_saved_user_id_change_begin_command',
+    ]);
+    expect(context.replies).toEqual(['🎮 Send your 1win User ID.']);
   });
 
   it('keeps generic Deposit on KemerBet after switching away from an unresolved 1win request', async () => {
@@ -2778,7 +2892,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
       expect.objectContaining({ kind: 'onewin_payment_session_descriptor_command' }),
     ]);
     expect(context.replies).toHaveLength(1);
-    expect(context.replies[0]).toContain('official v2 receipt link');
+    expect(context.replies[0]).toContain('receipt link or full bank SMS');
   });
 
   it('routes repeated 1win wallet references to the same pending session for a source-hold reply', async () => {
@@ -2817,6 +2931,40 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(context.replies).toContain(
       '⚠️ We couldn’t verify this payment yet. Keep your receipt and contact /support. Do not pay again.',
     );
+  });
+
+  it('routes a late receipt by detected method under its original combined 1win request', async () => {
+    runtime.config = { ...botConfig(false, true), onewinCustomerFlowEnabled: true };
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'combined_expired_review',
+      platformCode: 'onewin',
+      sessionToken: null,
+      providerCode: null,
+      requestToken: 'A'.repeat(22),
+      paymentDeadline: '2027-01-02T00:00:00.000Z',
+    };
+    runtime.actionResultsByKind.onewin_combined_reference_command = {
+      version: 1,
+      outcome: 'onewin_payment_candidate_received',
+      providerCode: 'cbe_birr',
+      status: 'review_pending',
+      duplicateState: 'none',
+    };
+    await import('./index.js');
+    const context = messageContext('AB12CD34567');
+    await runtime.messageHandler!(context);
+    expect(runtime.actionDeliveries).toEqual([
+      expect.objectContaining({ kind: 'onewin_payment_session_descriptor_command' }),
+      expect.objectContaining({
+        kind: 'onewin_combined_reference_command',
+        requestToken: 'A'.repeat(22),
+        providerCode: 'cbe_birr',
+        transactionReference: 'AB12CD34567',
+      }),
+    ]);
+    expect(context.replies).toContain('⏳ Payment details received. We’ll update you here.');
   });
 
   it('submits a later official v2 URL under the original 1win bank session', async () => {
@@ -2887,7 +3035,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     ).toHaveLength(2);
     for (const context of [first, second]) {
       expect(context.replies).toHaveLength(1);
-      expect(context.replies[0]).toContain('official v2 receipt link');
+      expect(context.replies[0]).toContain('receipt link or full bank SMS');
       expect(context.replies[0]).not.toContain('Deposit');
     }
   });
@@ -2968,6 +3116,46 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(runtime.sentMessages.at(-1)?.text).toBe(
       '⏳ Payment details received. We’ll update you here.',
     );
+  });
+
+  it('queues a combined 1win receipt by request before OCR without choosing a method', async () => {
+    runtime.config = {
+      ...botConfig(false, true, false, false, true, true, true),
+      onewinCustomerFlowEnabled: true,
+    };
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'combined_expired_review',
+      platformCode: 'onewin',
+      sessionToken: null,
+      providerCode: null,
+      requestToken: 'A'.repeat(22),
+      paymentDeadline: '2027-01-02T00:00:00.000Z',
+    };
+    runtime.actionResultsByKind.onewin_combined_media_enqueue = {
+      version: 1,
+      outcome: 'onewin_combined_media_enqueued',
+      accepted: true,
+      newlyEnqueued: true,
+    };
+    runtime.actionResultsByKind.deposit_temporary_record = {
+      version: 1,
+      outcome: 'deposit_temporary_recorded',
+      accepted: true,
+    };
+    await import('./index.js');
+    await runtime.messageHandler!({
+      ...messageContext(''),
+      message: { photo: [{ file_id: 'photo-id', file_size: 100 }] },
+    });
+    expect(runtime.mediaReads).toHaveLength(0);
+    expect(runtime.actionDeliveries[1]).toMatchObject({
+      kind: 'onewin_combined_media_enqueue',
+      requestToken: 'A'.repeat(22),
+      fileId: 'photo-id',
+    });
+    expect(runtime.actionDeliveries[1]).not.toHaveProperty('providerCode');
   });
 
   it('adds Support beside a remaining status action when its Deposit action is unavailable', async () => {

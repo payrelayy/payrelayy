@@ -28,7 +28,7 @@ describe('1win customer-entered User ID', () => {
     expect(first).toEqual({
       kind: 'confirmation_needed',
       state: { kind: 'awaiting_confirmation', purpose: 'selection', candidateUserId: '123456789' },
-      text: 'Please enter the same 1win User ID again to confirm it.',
+      text: 'Send the same 1win User ID once more.',
     });
     if (first.kind !== 'confirmation_needed') throw new Error('First entry was not accepted.');
     expect(reduceOnewinUserIdInput(first.state, '123456789')).toEqual({
@@ -48,12 +48,12 @@ describe('1win customer-entered User ID', () => {
     expect(reduceOnewinUserIdInput(state, 'Receipt: 123456789')).toEqual({
       kind: 'invalid_input',
       state,
-      text: 'Enter the same 1win User ID again. Do not send a payment receipt here.',
+      text: 'Send the same 1win User ID once more. You can send your receipt after this step.',
     });
     expect(reduceOnewinUserIdInput(state, '987654321')).toEqual({
       kind: 'mismatch',
       state: { kind: 'awaiting_user_id', purpose: 'selection' },
-      text: 'The two User IDs did not match. Please enter your 1win User ID again.',
+      text: 'Those User IDs don’t match. Please send your 1win User ID again.',
     });
   });
 
@@ -287,7 +287,7 @@ describe('inert 1win account menu', () => {
     ).toEqual({
       kind: 'menu',
       menu: {
-        text: 'Add your 1win User ID to continue.',
+        text: '🎮 Send your 1win User ID to continue.',
         buttons: [
           { text: '➕ Add User ID', callbackData: TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA },
           { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
@@ -301,7 +301,7 @@ describe('inert 1win account menu', () => {
       ),
     ).toEqual({
       kind: 'message',
-      text: 'Please enter the same 1win User ID again to confirm it.',
+      text: 'Send the same 1win User ID once more.',
     });
     expect(
       await presentOnewinPrivateActionResult(
@@ -344,7 +344,11 @@ describe('inert 1win account menu', () => {
     if (presentation.kind !== 'message') throw new Error('Expected payment instructions.');
     expect(presentation.text).toContain('100–25,000 ETB');
     expect(presentation.text).toContain('1234567890123');
-    expect(presentation.text).toContain('not yet verified by 1win');
+    expect(presentation.text).toContain('🎮 1win User ID: 123456789');
+    expect(presentation.text).toContain('Valid until Jan 2, 2027, 3:00 PM (Ethiopia time)');
+    expect(presentation.text).toContain('After paying, send your receipt or reference here.');
+    expect(presentation.text).toContain('For CBE Bank, you can send the official v2 receipt link');
+    expect(presentation.text).not.toMatch(/not yet verified|payment request expires|UTC/iu);
     expect(presentation.text).not.toContain(result.sessionToken);
     expect(
       await presentOnewinPrivateActionResult(result, {

@@ -390,8 +390,7 @@ const onewinProofIntakeUnavailableText =
   '⚠️ I can’t accept your 1win payment proof right now. If you already paid, contact /support and keep your receipt.';
 const depositRouteCheckUnavailableText =
   '⚠️ I can’t check which deposit this belongs to right now. Please try again shortly. If you already paid, contact /support.';
-const onewinSelectionGuidanceText =
-  'Your 1win account is selected. Use the 1win menu to enter or confirm your User ID and choose a payment method before sending a receipt.';
+const onewinSelectionGuidanceText = '✅ 1win selected. Send /menu to continue.';
 // Discovery requires both the explicit customer-flow gate and current public route readiness.
 // A missing or malformed catalog keeps 1win hidden without affecting KemerBet menus.
 async function onewinDiscoveryEnabled(): Promise<boolean> {

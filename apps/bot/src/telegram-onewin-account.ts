@@ -11,8 +11,7 @@ import { loadTelegramWithdrawalContact } from './telegram-withdrawal-contact.js'
 export const ONEWIN_PLATFORM_CODE = 'onewin';
 export const ONEWIN_CBE_BANK_V2_RETRY_TEXT =
   '⚠️ I couldn’t confirm this CBE Bank receipt yet. Send the official v2 receipt link or full CBE SMS containing it. If you already paid, contact /support. We’ll update you here.';
-export const ONEWIN_USER_ID_INPUT_TEXT =
-  'Enter your 1win User ID (1–15 digits, starting with 1–9).';
+export const ONEWIN_USER_ID_INPUT_TEXT = '🎮 Send your 1win User ID.';
 /** Deliberately distinct from the existing KemerBet callback and gated off by default. */
 export const TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA = 'onewin.deposit.v1';
 /** A signed begin action handles this only when the 1win customer flow is enabled. */
@@ -118,12 +117,12 @@ export function reduceOnewinUserIdInput(
       return {
         kind: 'invalid_input',
         state,
-        text: ONEWIN_USER_ID_INPUT_TEXT,
+        text: 'That User ID doesn’t look right. Send 1–15 digits, starting with 1–9.',
       };
     return {
       kind: 'confirmation_needed',
       state: { kind: 'awaiting_confirmation', purpose: state.purpose, candidateUserId: userId },
-      text: 'Please enter the same 1win User ID again to confirm it.',
+      text: 'Send the same 1win User ID once more.',
     };
   }
 
@@ -139,13 +138,13 @@ export function reduceOnewinUserIdInput(
     return {
       kind: 'invalid_input',
       state,
-      text: 'Enter the same 1win User ID again. Do not send a payment receipt here.',
+      text: 'Send the same 1win User ID once more. You can send your receipt after this step.',
     };
   if (confirmation !== state.candidateUserId)
     return {
       kind: 'mismatch',
       state: { kind: 'awaiting_user_id', purpose: state.purpose },
-      text: 'The two User IDs did not match. Please enter your 1win User ID again.',
+      text: 'Those User IDs don’t match. Please send your 1win User ID again.',
     };
   return {
     kind: 'customer_confirmed',
@@ -220,7 +219,7 @@ export function presentOnewinDepositChoices(
     return {
       kind: 'menu',
       menu: {
-        text: 'Add your 1win User ID before choosing a payment method.',
+        text: '🎮 Send your 1win User ID to continue.',
         buttons: [
           { text: '➕ Add User ID', callbackData: TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA },
           { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
@@ -316,7 +315,7 @@ export async function presentOnewinPrivateActionResult(
         return {
           kind: 'menu',
           menu: {
-            text: 'Add your 1win User ID to continue.',
+            text: '🎮 Send your 1win User ID to continue.',
             buttons: [
               { text: '➕ Add User ID', callbackData: TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA },
               {
@@ -340,15 +339,15 @@ export async function presentOnewinPrivateActionResult(
         kind: 'message',
         text:
           result.purpose === 'correction'
-            ? 'Enter your corrected 1win User ID (1–15 digits, starting with 1–9).'
+            ? '🎮 Send your correct 1win User ID.'
             : ONEWIN_USER_ID_INPUT_TEXT,
       };
     case 'onewin_user_id_confirmation_needed':
-      return { kind: 'message', text: 'Please enter the same 1win User ID again to confirm it.' };
+      return { kind: 'message', text: 'Send the same 1win User ID once more.' };
     case 'onewin_user_id_mismatch':
       return {
         kind: 'message',
-        text: 'The two User IDs did not match. Please enter your 1win User ID again.',
+        text: 'Those User IDs don’t match. Please send your 1win User ID again.',
       };
     case 'onewin_user_id_received':
       if (result.purpose === 'correction')
@@ -368,21 +367,30 @@ export async function presentOnewinPrivateActionResult(
           kind: 'support',
           text: '⚠️ This 1win payment request expired. Please contact /support if you already paid.',
         };
-      const proofHint =
-        result.providerCode === 'cbe_bank'
-          ? 'the FT reference, official v2 receipt link, full CBE SMS, screenshot, or PDF'
-          : 'the transaction reference, full payment SMS, screenshot, or PDF';
       return {
         kind: 'message',
         text: [
-          '1win deposit — pay 100–25,000 ETB',
-          `Your 1win User ID: ${result.selectedUserId} (entered by you; not yet verified by 1win)`,
-          `Method: ${result.providerName}`,
-          `Receiver: ${result.receiverAccountHolderName}`,
-          `Number: ${result.receiverAccountReference}`,
-          `Payment request expires: ${result.paymentDeadline} (UTC)`,
-          `After paying, send ${proofHint} here.`,
-          'Keep your receipt. We credit only after confirming the incoming payment.',
+          '💰 1win deposit',
+          'Send 100–25,000 ETB to:',
+          result.providerName,
+          `👤 Name: ${result.receiverAccountHolderName}`,
+          `📱 Number: ${result.receiverAccountReference}`,
+          `🎮 1win User ID: ${result.selectedUserId}`,
+          `Valid until ${new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Africa/Addis_Ababa',
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+          }).format(
+            new Date(result.paymentDeadline),
+          )} (Ethiopia time). Check the receiver name before paying.`,
+          'After paying, send your receipt or reference here.',
+          ...(result.providerCode === 'cbe_bank'
+            ? ['For CBE Bank, you can send the official v2 receipt link or the full CBE SMS.']
+            : []),
         ].join('\n'),
       };
     }

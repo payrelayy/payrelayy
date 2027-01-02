@@ -1954,8 +1954,8 @@ describe('Telegram admission, private action, and ingress composition', () => {
       'onewin_capture_probe_command',
       'onewin_payment_session_descriptor_command',
     ]);
-    expect(id.replies[0]).toContain('1win account is selected');
-    expect(receipt.replies[0]).toContain('1win account is selected');
+    expect(id.replies[0]).toBe('✅ 1win selected. Send /menu to continue.');
+    expect(receipt.replies[0]).toBe('✅ 1win selected. Send /menu to continue.');
     expect(runtime.mediaReads).toHaveLength(0);
   });
 
@@ -2011,7 +2011,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
       'onewin_capture_probe_command',
       'onewin_user_id_text_command',
     ]);
-    expect(id.replies[0]).toContain('again');
+    expect(id.replies[0]).toBe('Send the same 1win User ID once more.');
   });
 
   it('lets the newer explicit KemerBet choice cancel only an unprotected 1win capture', async () => {

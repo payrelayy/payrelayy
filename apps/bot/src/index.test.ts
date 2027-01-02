@@ -1820,6 +1820,143 @@ describe('Telegram admission, private action, and ingress composition', () => {
     ]);
   });
 
+  it('hides 1win from the production Home while keeping the KemerBet menu', async () => {
+    runtime.config = {
+      ...botConfig(false, true),
+      nodeEnv: 'production',
+      onewinCustomerFlowEnabled: true,
+    };
+    runtime.actionResultsByKind.deposit_platform_mode_probe_command = {
+      version: 1,
+      outcome: 'deposit_platform_mode',
+      platformCode: 'kemerbet',
+    };
+    runtime.actionResult = {
+      version: 1,
+      outcome: 'menu',
+      callbackData: 'prc1.AAAAAAAAAAAAAAAAAAAAAA._____________________w',
+      selectedPlayerId: null,
+    };
+    await import('./index.js');
+    const buttons: Array<{ text: string; callbackData?: string }> = [];
+    await runtime.messageHandler!({
+      ...messageContext('/menu'),
+      reply: async (_text: string, options?: { reply_markup?: { buttons: typeof buttons } }) => {
+        buttons.push(...(options?.reply_markup?.buttons ?? []));
+      },
+    });
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'deposit_platform_mode_probe_command',
+      'root_menu',
+    ]);
+    expect(buttons.some((button) => button.text === '1win')).toBe(false);
+  });
+
+  it('returns an idle 1win selection to KemerBet through a guarded transition', async () => {
+    runtime.config = {
+      ...botConfig(false, true),
+      nodeEnv: 'production',
+      onewinCustomerFlowEnabled: true,
+    };
+    runtime.actionResultsByKind.deposit_platform_mode_probe_command = {
+      version: 1,
+      outcome: 'deposit_platform_mode',
+      platformCode: 'onewin',
+    };
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'none',
+      platformCode: 'onewin',
+      sessionToken: null,
+      providerCode: null,
+      paymentDeadline: null,
+    };
+    runtime.actionResultsByKind.kemerbet_platform_select_command = {
+      version: 1,
+      outcome: 'kemerbet_platform_selected',
+      state: 'none',
+      platformCode: 'kemerbet',
+      alreadyProcessed: false,
+    };
+    await import('./index.js');
+    const first = messageContext('/menu');
+    await runtime.messageHandler!(first);
+    expect(first.replies).toEqual(['✅ KemerBet selected. Send /menu to open the KemerBet menu.']);
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'deposit_platform_mode_probe_command',
+      'onewin_payment_session_descriptor_command',
+      'kemerbet_platform_select_command',
+    ]);
+  });
+
+  it('keeps an active 1win payment open while hiding new 1win selection in production', async () => {
+    runtime.config = {
+      ...botConfig(false, true),
+      nodeEnv: 'production',
+      onewinCustomerFlowEnabled: true,
+    };
+    runtime.actionResultsByKind.deposit_platform_mode_probe_command = {
+      version: 1,
+      outcome: 'deposit_platform_mode',
+      platformCode: 'onewin',
+    };
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'active',
+      platformCode: 'onewin',
+      sessionToken: 'A'.repeat(22),
+      providerCode: 'telebirr',
+      paymentDeadline: '2027-01-02T00:00:00.000Z',
+    };
+    await import('./index.js');
+    const menu = messageContext('/menu');
+    await runtime.messageHandler!(menu);
+    expect(menu.replies[0]).toContain('payment request is still open');
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'deposit_platform_mode_probe_command',
+      'onewin_payment_session_descriptor_command',
+    ]);
+    const select = messageContext('/onewin');
+    await runtime.messageHandler!(select);
+    expect(select.replies[0]).toContain('1win deposits are unavailable');
+    expect(runtime.actionDeliveries).toHaveLength(2);
+  });
+
+  it('does not restart idle 1win capture through old text or buttons in production', async () => {
+    runtime.config = {
+      ...botConfig(false, true),
+      nodeEnv: 'production',
+      onewinCustomerFlowEnabled: true,
+    };
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'none',
+      platformCode: 'onewin',
+      sessionToken: null,
+      providerCode: null,
+      paymentDeadline: null,
+    };
+    await import('./index.js');
+    const id = messageContext('12345678');
+    await runtime.messageHandler!(id);
+    expect(id.replies[0]).toContain('Send /menu to switch to KemerBet');
+    expect(runtime.actionDeliveries).toEqual([
+      expect.objectContaining({ kind: 'onewin_payment_session_descriptor_command' }),
+    ]);
+    const callback = {
+      ...messageContext(''),
+      update: { update_id: 123457 },
+      callbackQuery: { data: 'onewin.menu.v1' },
+      answerCallbackQuery: async () => {},
+    };
+    await runtime.callbackHandler!(callback);
+    expect(callback.replies[0]).toContain('1win deposits are unavailable');
+    expect(runtime.actionDeliveries).toHaveLength(1);
+  });
+
   it('asks for official v2 proof after a 1win bank FT without submitting another FT candidate', async () => {
     runtime.config = {
       ...botConfig(false, true),

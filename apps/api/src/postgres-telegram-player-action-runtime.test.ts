@@ -373,6 +373,39 @@ describe('default-off 1win account boundary', () => {
     await runtime.close();
   });
 
+  it('reports the selected KemerBet menu while preserving an older 1win payment session', async () => {
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(actionConfig, {
+      async query(sql) {
+        if (sql.includes('sessions_present'))
+          return {
+            rows: [{ sessions_present: true, descriptor_ready: true, kemerbet_select_ready: true }],
+          };
+        if (sql.includes('describe_active_telegram_onewin_payment_session'))
+          return {
+            rows: [
+              {
+                payment_session_id: '33333333-3333-4333-8333-333333333333',
+                provider_code: 'telebirr',
+                payment_deadline_at: new Date('2027-01-02T00:00:00Z'),
+                status: 'proof_pending',
+                platform_code: 'kemerbet',
+              },
+            ],
+          };
+        throw new Error('Unexpected SQL');
+      },
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'onewin_payment_session_descriptor_command' } as const;
+    expect(await runtime.handle(action, Buffer.from(JSON.stringify(action)))).toMatchObject({
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'proof_pending',
+      platformCode: 'kemerbet',
+      providerCode: 'telebirr',
+    });
+    await runtime.close();
+  });
+
   it('keeps a pre-1win KemerBet database available when no 1win session table exists', async () => {
     const query = vi.fn(async () => ({
       rows: [{ sessions_present: false, descriptor_ready: false, kemerbet_select_ready: false }],
@@ -433,6 +466,50 @@ describe('default-off 1win account boundary', () => {
     expect(
       queries.filter((sql) => sql.includes('record_public_telegram_action_inbound_event')),
     ).toHaveLength(1);
+    await runtime.close();
+  });
+
+  it('returns the saved KemerBet Player menu state after selecting with an older 1win payment', async () => {
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(actionConfig, {
+      async query(sql) {
+        if (sql.includes('sessions_present'))
+          return {
+            rows: [{ sessions_present: true, descriptor_ready: true, kemerbet_select_ready: true }],
+          };
+        if (sql.includes('record_public_telegram_action_inbound_event'))
+          return {
+            rows: [
+              {
+                inbound_event_id: inboundEventId,
+                received_at: new Date(),
+                inbound_event_already_recorded: false,
+              },
+            ],
+          };
+        if (sql.includes('cancel_telegram_onewin_user_id_capture_for_kemerbet'))
+          return {
+            rows: [
+              {
+                state: 'selected_with_pending_onewin',
+                platform_code: 'kemerbet',
+                already_processed: false,
+              },
+            ],
+          };
+        if (sql.includes('get_telegram_saved_player_selection'))
+          return { rows: [{ selected_player_id: '12345678' }] };
+        throw new Error('Unexpected SQL');
+      },
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'kemerbet_platform_select_command' } as const;
+    expect(await runtime.handle(action, Buffer.from(JSON.stringify(action)))).toEqual({
+      version: 1,
+      outcome: 'kemerbet_platform_selected',
+      state: 'selected_with_pending_onewin',
+      platformCode: 'kemerbet',
+      alreadyProcessed: false,
+    });
     await runtime.close();
   });
 
@@ -2608,7 +2685,7 @@ describe('bot-only durable Telegram media queue runtime', () => {
     const database: TelegramPlayerActionDatabase = {
       async query(query, values) {
         calls.push({ query, values });
-        if (query.includes('enqueue_telegram_deposit_media'))
+        if (query.includes('enqueue_telegram_kemerbet_deposit_media'))
           return { rows: [{ accepted: true, newly_enqueued: true }] };
         if (query.includes('claim_telegram_deposit_media'))
           return {

@@ -378,7 +378,7 @@ const COMPLETE_TELEGRAM_DEPOSIT_TEMPORARY_CLEANUP_SQL = `
   ) as accepted
 `;
 const ENQUEUE_TELEGRAM_MEDIA_SQL = `
-  select accepted, newly_enqueued from app.enqueue_telegram_deposit_media(
+  select accepted, newly_enqueued from app.enqueue_telegram_kemerbet_deposit_media(
     $1::bigint, $2::bigint, $3::text, $4::text, $5::integer, $6::text, $7::text
   )
 `;
@@ -3238,7 +3238,6 @@ export function createPostgresTelegramPlayerActionRuntime(
           )
             throw new TelegramPlayerActionRuntimeUnavailableError();
           if (
-            row.platform_code !== 'onewin' ||
             typeof row.payment_session_id !== 'string' ||
             !UUID_PATTERN.test(row.payment_session_id) ||
             (row.provider_code !== 'telebirr' &&
@@ -3252,7 +3251,7 @@ export function createPostgresTelegramPlayerActionRuntime(
             version: 1,
             outcome: 'onewin_payment_session_descriptor',
             status: row.status,
-            platformCode: 'onewin',
+            platformCode: row.platform_code,
             sessionToken: encodeTelegramCapabilityId(row.payment_session_id),
             providerCode: row.provider_code,
             paymentDeadline: row.payment_deadline_at.toISOString(),
@@ -3334,12 +3333,16 @@ export function createPostgresTelegramPlayerActionRuntime(
             );
             if (
               Object.keys(row).length !== 3 ||
-              !['none', 'cancelled', 'blocked_correction', 'blocked_payment_session'].includes(
-                String(row.state),
-              ) ||
+              ![
+                'none',
+                'cancelled',
+                'selected_with_pending_onewin',
+                'blocked_correction',
+                'blocked_payment_session',
+              ].includes(String(row.state)) ||
               (row.platform_code !== 'onewin' && row.platform_code !== 'kemerbet') ||
               typeof row.already_processed !== 'boolean' ||
-              ['none', 'cancelled'].includes(String(row.state)) !==
+              ['none', 'cancelled', 'selected_with_pending_onewin'].includes(String(row.state)) !==
                 (row.platform_code === 'kemerbet')
             )
               throw new TelegramPlayerActionRuntimeUnavailableError();
@@ -3347,7 +3350,11 @@ export function createPostgresTelegramPlayerActionRuntime(
               version: 1,
               outcome: 'kemerbet_platform_selected',
               state: row.state as
-                'none' | 'cancelled' | 'blocked_correction' | 'blocked_payment_session',
+                | 'none'
+                | 'cancelled'
+                | 'selected_with_pending_onewin'
+                | 'blocked_correction'
+                | 'blocked_payment_session',
               platformCode: row.platform_code,
               alreadyProcessed: row.already_processed,
             };

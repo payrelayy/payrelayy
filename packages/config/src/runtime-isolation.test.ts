@@ -456,6 +456,7 @@ describe('runtime configuration isolation', () => {
       depositMediaQueueEnabled: false,
       depositMediaWorkerEnabled: false,
       onewinCustomerFlowEnabled: false,
+      onewinDiscoveryEnabled: false,
       onewinOutcomeNotifierEnabled: false,
       screenshotReferenceReader: {
         enabled: false,

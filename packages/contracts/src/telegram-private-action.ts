@@ -598,7 +598,12 @@ export type TelegramPrivateActionResult =
   | {
       readonly version: 1;
       readonly outcome: 'kemerbet_platform_selected';
-      readonly state: 'none' | 'cancelled' | 'blocked_correction' | 'blocked_payment_session';
+      readonly state:
+        | 'none'
+        | 'cancelled'
+        | 'selected_with_pending_onewin'
+        | 'blocked_correction'
+        | 'blocked_payment_session';
       readonly platformCode: 'onewin' | 'kemerbet';
       readonly alreadyProcessed: boolean;
     }
@@ -625,7 +630,8 @@ export type TelegramPrivateActionResult =
       readonly version: 1;
       readonly outcome: 'onewin_payment_session_descriptor';
       readonly status: 'active' | 'proof_pending' | 'expired_review' | 'correction_pending';
-      readonly platformCode: 'onewin';
+      /** Current menu choice; the older session remains bound to 1win. */
+      readonly platformCode: 'onewin' | 'kemerbet';
       readonly sessionToken: string;
       readonly providerCode: DepositProofProviderCode;
       readonly paymentDeadline: string;

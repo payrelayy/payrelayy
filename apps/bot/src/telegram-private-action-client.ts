@@ -506,7 +506,8 @@ function parseResult(value: unknown): TelegramPrivateActionResult | undefined {
   if (value.outcome === 'kemerbet_platform_selected')
     return keys.length === 5 &&
       typeof value.alreadyProcessed === 'boolean' &&
-      ((['none', 'cancelled'].includes(String(value.state)) && value.platformCode === 'kemerbet') ||
+      ((['none', 'cancelled', 'selected_with_pending_onewin'].includes(String(value.state)) &&
+        value.platformCode === 'kemerbet') ||
         (['blocked_correction', 'blocked_payment_session'].includes(String(value.state)) &&
           value.platformCode === 'onewin'))
       ? (value as unknown as TelegramPrivateActionResult)

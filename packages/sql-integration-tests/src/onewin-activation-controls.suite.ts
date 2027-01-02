@@ -298,7 +298,7 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
       }
     });
 
-    it('returns a delivered, globally claimed duplicate to KemerBet but keeps other holds', async () => {
+    it('selects KemerBet without changing an unresolved 1win session or its claim', async () => {
       const client = getClient();
       await client.query('begin');
       try {
@@ -394,8 +394,8 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
           [await menuEvent(client, duplicate.telegramUserId)],
         );
         expect(blocked).toMatchObject({
-          state: 'blocked_payment_session',
-          platform_code: 'onewin',
+          state: 'selected_with_pending_onewin',
+          platform_code: 'kemerbet',
         });
 
         const notice = await one<{
@@ -469,9 +469,622 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
           [await menuEvent(client, first.telegramUserId)],
         );
         expect(firstChoice).toMatchObject({
-          state: 'blocked_payment_session',
-          platform_code: 'onewin',
+          state: 'selected_with_pending_onewin',
+          platform_code: 'kemerbet',
         });
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('keeps a first-contact KemerBet photo on its original route after a later choice', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const telegramUserId = '899191999991';
+        const firstContactUpdateId = String(++nextUpdateId);
+        const noIdentity = await one<{ count: string }>(
+          client,
+          `select count(*)::text as count from app.telegram_identities
+            where telegram_user_id=$1::bigint`,
+          [telegramUserId],
+        );
+        expect(noIdentity.count).toBe('0');
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint) as mode',
+              [telegramUserId, firstContactUpdateId],
+            )
+          ).mode,
+        ).toBe('kemerbet');
+        const firstMedia = await one<{ accepted: boolean; newly_enqueued: boolean }>(
+          client,
+          `select * from app.enqueue_telegram_kemerbet_deposit_media(
+            $1::bigint,$2::bigint,'first-contact-photo','photo',100,null,null)`,
+          [firstContactUpdateId, telegramUserId],
+        );
+        expect(firstMedia).toEqual({ accepted: true, newly_enqueued: true });
+        const binding = await one<{ customer_identity_id: string | null }>(
+          client,
+          `select customer_identity_id from app.telegram_kemerbet_media_bindings
+            where telegram_update_id=$1::bigint`,
+          [firstContactUpdateId],
+        );
+        expect(binding.customer_identity_id).toBeNull();
+
+        await client.query('savepoint delayed_older_selection');
+        const delayedChoice = await one<{ inbound_event_id: string }>(
+          client,
+          `select inbound_event_id from app.record_public_telegram_action_inbound_event(
+            $1::bigint,$2::bigint,$2::bigint,$3::text,'en')`,
+          [
+            String(BigInt(firstContactUpdateId) - 1n),
+            telegramUserId,
+            `hmac-sha256-v1:${randomUUID().replaceAll('-', '').repeat(2)}`,
+          ],
+        );
+        await client.query(
+          `select app.set_telegram_deposit_platform_mode_for_event($1::uuid,'onewin')`,
+          [delayedChoice.inbound_event_id],
+        );
+        await expect(
+          client.query(
+            'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint)',
+            [telegramUserId, firstContactUpdateId],
+          ),
+        ).rejects.toThrow('first-contact Telegram proof platform conflicts');
+        await client.query('rollback to savepoint delayed_older_selection');
+        await client.query('release savepoint delayed_older_selection');
+
+        const delayedMediaUpdateId = String(++nextUpdateId);
+        const laterChoice = await menuEvent(client, telegramUserId);
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              `select app.set_telegram_deposit_platform_mode_for_event(
+                $1::uuid,'onewin') as mode`,
+              [laterChoice],
+            )
+          ).mode,
+        ).toBe('onewin');
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint) as mode',
+              [telegramUserId, firstContactUpdateId],
+            )
+          ).mode,
+        ).toBe('kemerbet');
+        const replay = await one<{ accepted: boolean; newly_enqueued: boolean }>(
+          client,
+          `select * from app.enqueue_telegram_kemerbet_deposit_media(
+            $1::bigint,$2::bigint,'first-contact-photo','photo',100,null,null)`,
+          [firstContactUpdateId, telegramUserId],
+        );
+        expect(replay).toEqual({ accepted: true, newly_enqueued: false });
+        const delayedMedia = await one<{ accepted: boolean; newly_enqueued: boolean }>(
+          client,
+          `select * from app.enqueue_telegram_kemerbet_deposit_media(
+            $1::bigint,$2::bigint,'delayed-first-photo','photo',100,null,null)`,
+          [delayedMediaUpdateId, telegramUserId],
+        );
+        expect(delayedMedia).toEqual({ accepted: true, newly_enqueued: true });
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint) as mode',
+              [telegramUserId, delayedMediaUpdateId],
+            )
+          ).mode,
+        ).toBe('kemerbet');
+
+        await client.query(
+          `update app.telegram_deposit_media_jobs
+             set next_attempt_at=pg_catalog.clock_timestamp()-interval '1 second'
+           where telegram_update_id=$1::bigint`,
+          [firstContactUpdateId],
+        );
+        const leased = await one<{ media_update_id: string; media_lease_token: string }>(
+          client,
+          'select media_update_id::text,media_lease_token::text from app.claim_telegram_deposit_media()',
+        );
+        expect(leased.media_update_id).toBe(firstContactUpdateId);
+        expect(
+          (
+            await one<{ accepted: boolean }>(
+              client,
+              `select app.complete_telegram_deposit_media(
+                $1::bigint,$2::uuid,'complete') as accepted`,
+              [firstContactUpdateId, leased.media_lease_token],
+            )
+          ).accepted,
+        ).toBe(true);
+        await client.query(
+          `update app.telegram_deposit_media_jobs
+             set completed_at=pg_catalog.clock_timestamp()-interval '8 days'
+           where telegram_update_id=$1::bigint`,
+          [firstContactUpdateId],
+        );
+        await client.query('select * from app.claim_telegram_deposit_media()');
+        expect(
+          (
+            await one<{ count: string }>(
+              client,
+              `select count(*)::text as count from app.telegram_deposit_media_jobs
+                 where telegram_update_id=$1::bigint`,
+              [firstContactUpdateId],
+            )
+          ).count,
+        ).toBe('0');
+        expect(
+          (
+            await one<{ count: string }>(
+              client,
+              `select count(*)::text as count from app.telegram_kemerbet_media_bindings
+                 where telegram_update_id=$1::bigint`,
+              [firstContactUpdateId],
+            )
+          ).count,
+        ).toBe('0');
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('accepts a delayed typed KemerBet proof before a newly recorded first 1win choice', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const telegramUserId = '899191999992';
+        const olderProofEvent = await menuEvent(client, telegramUserId);
+        const olderProof = await one<{ telegram_update_id: string; customer_identity_id: string }>(
+          client,
+          `select telegram_update_id::text,customer_identity_id
+             from app.inbound_events where id=$1::uuid`,
+          [olderProofEvent],
+        );
+        const laterChoice = await menuEvent(client, telegramUserId);
+        await client.query(
+          `select app.set_telegram_deposit_platform_mode_for_event($1::uuid,'onewin')`,
+          [laterChoice],
+        );
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint) as mode',
+              [telegramUserId, olderProof.telegram_update_id],
+            )
+          ).mode,
+        ).toBe('kemerbet');
+        await client.query(`create table app.test_first_choice_typed_candidate (
+          origin_inbound_event_id uuid not null,
+          origin_identity_id uuid not null,
+          platform_id uuid not null,
+          provider_code text not null,
+          reference_fingerprint text not null
+        )`);
+        await client.query(`create trigger test_first_choice_typed_platform_guard
+          before insert on app.test_first_choice_typed_candidate
+          for each row execute function app.guard_telegram_proof_platform_at_submission()`);
+        const platform = await one<{ id: string }>(
+          client,
+          `select id from app.platforms where code='kemerbet'`,
+        );
+        await client.query(
+          `insert into app.test_first_choice_typed_candidate(
+            origin_inbound_event_id,origin_identity_id,platform_id,
+            provider_code,reference_fingerprint)
+            values($1::uuid,$2::uuid,$3::uuid,'cbe_birr',$4::text)`,
+          [
+            olderProofEvent,
+            olderProof.customer_identity_id,
+            platform.id,
+            randomUUID().replaceAll('-', '').repeat(2),
+          ],
+        );
+        expect(
+          (
+            await one<{ count: string }>(
+              client,
+              'select count(*)::text as count from app.test_first_choice_typed_candidate',
+            )
+          ).count,
+        ).toBe('1');
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('binds old and new Telegram proof updates to their own selected platform', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const newCustomerTelegramId = '899191999991';
+        const existingIdentity = await one<{ count: string }>(
+          client,
+          `select count(*)::text as count from app.telegram_identities
+            where telegram_user_id=$1::bigint`,
+          [newCustomerTelegramId],
+        );
+        expect(existingIdentity.count).toBe('0');
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint) as mode',
+              [newCustomerTelegramId, String(nextUpdateId + 1)],
+            )
+          ).mode,
+        ).toBe('kemerbet');
+        const fixture = await walletFixture(client, 0);
+        const identity = await one<{ id: string }>(
+          client,
+          `select identity.id from app.customer_identities identity
+             join app.telegram_identities telegram_identity
+               on telegram_identity.customer_identity_id=identity.id
+            where telegram_identity.telegram_user_id=$1::bigint`,
+          [fixture.telegramUserId],
+        );
+        const oldUpdate = await menuEvent(client, fixture.telegramUserId);
+        const oldUpdateId = await one<{ telegram_update_id: string }>(
+          client,
+          'select telegram_update_id::text from app.inbound_events where id=$1::uuid',
+          [oldUpdate],
+        );
+        const firstMode = await one<{ selected_update_id: string }>(
+          client,
+          `select selected_update_id::text from app.telegram_deposit_platform_modes
+            where customer_identity_id=$1::uuid`,
+          [identity.id],
+        );
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.telegram_deposit_platform_at_update($1::uuid,$2::bigint) as mode',
+              [identity.id, oldUpdateId.telegram_update_id],
+            )
+          ).mode,
+        ).toBe('onewin');
+        const routeProbePrivileges = await one<{
+          runtime_execute: boolean;
+          public_execute: boolean;
+        }>(
+          client,
+          `select has_function_privilege('fetanagent_player_actions_runtime',
+              'app.probe_telegram_deposit_platform_for_update(bigint,bigint,bigint)','EXECUTE')
+              as runtime_execute,
+              has_function_privilege('anon',
+              'app.probe_telegram_deposit_platform_for_update(bigint,bigint,bigint)','EXECUTE')
+              as public_execute`,
+        );
+        expect(routeProbePrivileges).toEqual({ runtime_execute: true, public_execute: false });
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint) as mode',
+              [fixture.telegramUserId, oldUpdateId.telegram_update_id],
+            )
+          ).mode,
+        ).toBe('onewin');
+        // This disposable fixture creates its first choice after migration;
+        // model the production backfill to check ambiguous earlier history.
+        await client.query(`alter table app.telegram_deposit_platform_selection_events
+          disable trigger telegram_deposit_platform_selection_events_immutable`);
+        await client.query(
+          `update app.telegram_deposit_platform_selection_events
+             set is_backfilled=true where customer_identity_id=$1::uuid`,
+          [identity.id],
+        );
+        await client.query(`alter table app.telegram_deposit_platform_selection_events
+          enable trigger telegram_deposit_platform_selection_events_immutable`);
+        await client.query('savepoint prehistory_unknown');
+        await expect(
+          client.query(
+            'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint)',
+            [fixture.telegramUserId, String(BigInt(firstMode.selected_update_id) - 1n)],
+          ),
+        ).rejects.toThrow('earlier Telegram proof platform cannot be established');
+        await client.query('rollback to savepoint prehistory_unknown');
+        await client.query('release savepoint prehistory_unknown');
+
+        const choice = await menuEvent(client, fixture.telegramUserId);
+        const switched = await one<{ state: string; platform_code: string }>(
+          client,
+          'select state,platform_code from app.cancel_telegram_onewin_user_id_capture_for_kemerbet($1::uuid)',
+          [choice],
+        );
+        expect(switched).toEqual({
+          state: 'selected_with_pending_onewin',
+          platform_code: 'kemerbet',
+        });
+        const descriptor = await one<{ status: string; platform_code: string }>(
+          client,
+          'select status,platform_code from app.describe_active_telegram_onewin_payment_session($1::bigint,$1::bigint)',
+          [fixture.telegramUserId],
+        );
+        expect(descriptor).toEqual({ status: 'proof_pending', platform_code: 'kemerbet' });
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.telegram_deposit_platform_at_update($1::uuid,$2::bigint) as mode',
+              [identity.id, oldUpdateId.telegram_update_id],
+            )
+          ).mode,
+        ).toBe('onewin');
+
+        const newUpdate = await menuEvent(client, fixture.telegramUserId);
+        const newUpdateId = await one<{ telegram_update_id: string }>(
+          client,
+          'select telegram_update_id::text from app.inbound_events where id=$1::uuid',
+          [newUpdate],
+        );
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.telegram_deposit_platform_at_update($1::uuid,$2::bigint) as mode',
+              [identity.id, newUpdateId.telegram_update_id],
+            )
+          ).mode,
+        ).toBe('kemerbet');
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint) as mode',
+              [fixture.telegramUserId, oldUpdateId.telegram_update_id],
+            )
+          ).mode,
+        ).toBe('onewin');
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint) as mode',
+              [fixture.telegramUserId, newUpdateId.telegram_update_id],
+            )
+          ).mode,
+        ).toBe('kemerbet');
+        const unsavedNextUpdateId = String(BigInt(newUpdateId.telegram_update_id) + 1n);
+        expect(
+          (
+            await one<{ mode: string }>(
+              client,
+              'select app.probe_telegram_deposit_platform_for_update($1::bigint,$1::bigint,$2::bigint) as mode',
+              [fixture.telegramUserId, unsavedNextUpdateId],
+            )
+          ).mode,
+        ).toBe('kemerbet');
+        expect(
+          (
+            await one<{ count: string }>(
+              client,
+              `select count(*)::text as count from app.inbound_events
+            where telegram_update_id=$1::bigint`,
+              [unsavedNextUpdateId],
+            )
+          ).count,
+        ).toBe('0');
+        await client.query('savepoint wrong_onewin_proof');
+        await expect(
+          client.query(
+            `select * from app.bind_telegram_onewin_proof_event(
+            $1::uuid,$2::uuid,'cbe_birr','text')`,
+            [newUpdate, fixture.session.id],
+          ),
+        ).rejects.toThrow('does not belong to 1win');
+        await client.query('rollback to savepoint wrong_onewin_proof');
+        await client.query('release savepoint wrong_onewin_proof');
+
+        await client.query('savepoint unbound_kemerbet_media');
+        await expect(
+          client.query(
+            `select * from app.enqueue_telegram_deposit_media(
+            $1::bigint,$2::bigint,'fixture-file-a','photo',100,null,null)`,
+            [newUpdateId.telegram_update_id, fixture.telegramUserId],
+          ),
+        ).rejects.toThrow('does not match its platform');
+        await client.query('rollback to savepoint unbound_kemerbet_media');
+        await client.query('release savepoint unbound_kemerbet_media');
+        const queued = await one<{ accepted: boolean; newly_enqueued: boolean }>(
+          client,
+          `select * from app.enqueue_telegram_kemerbet_deposit_media(
+            $1::bigint,$2::bigint,'fixture-file-a','photo',100,null,null)`,
+          [newUpdateId.telegram_update_id, fixture.telegramUserId],
+        );
+        expect(queued).toEqual({ accepted: true, newly_enqueued: true });
+        const replay = await one<typeof queued>(
+          client,
+          `select * from app.enqueue_telegram_kemerbet_deposit_media(
+            $1::bigint,$2::bigint,'fixture-file-a','photo',100,null,null)`,
+          [newUpdateId.telegram_update_id, fixture.telegramUserId],
+        );
+        expect(replay).toEqual({ accepted: true, newly_enqueued: false });
+        const bindings = await one<{ kemerbet: string; onewin: string }>(
+          client,
+          `select (select count(*)::text from app.telegram_kemerbet_media_bindings
+              where telegram_update_id=$1::bigint) as kemerbet,
+                  (select count(*)::text from app.onewin_telegram_media_bindings
+              where telegram_update_id=$1::bigint) as onewin`,
+          [newUpdateId.telegram_update_id],
+        );
+        expect(bindings).toEqual({ kemerbet: '1', onewin: '0' });
+
+        // The post-cutover fixture omits the older CBE Bank table. Exercise
+        // the same guard against its column shape (which has no provider_code).
+        await client.query(`create table app.cbe_bank_deposit_candidates (
+          origin_inbound_event_id uuid not null,
+          origin_identity_id uuid not null,
+          platform_id uuid not null,
+          reference_fingerprint text not null
+        )`);
+        await client.query(`create trigger cbe_bank_candidate_platform_at_submission
+          before insert on app.cbe_bank_deposit_candidates
+          for each row execute function app.guard_telegram_proof_platform_at_submission()`);
+        const bankEvent = await menuEvent(client, fixture.telegramUserId);
+        await client.query(
+          `insert into app.cbe_bank_deposit_candidates(
+          origin_inbound_event_id,origin_identity_id,platform_id,reference_fingerprint
+        ) values($1::uuid,$2::uuid,$3::uuid,$4::text)`,
+          [
+            bankEvent,
+            identity.id,
+            fixture.prerequisite.platformId,
+            randomUUID().replaceAll('-', '').repeat(2),
+          ],
+        );
+        const bankGuarded = await one<{ count: string }>(
+          client,
+          'select count(*)::text as count from app.cbe_bank_deposit_candidates',
+        );
+        expect(bankGuarded.count).toBe('1');
+
+        await client.query(`create table app.test_switch_receiver_candidate (
+          origin_inbound_event_id uuid not null,
+          origin_identity_id uuid not null,
+          platform_id uuid not null,
+          provider_code text not null,
+          reference_fingerprint text not null
+        )`);
+        await client.query(`create trigger test_receiver_platform_at_submission
+          before insert on app.test_switch_receiver_candidate
+          for each row execute function app.guard_telegram_proof_platform_at_submission()`);
+        const duplicateEvent = await menuEvent(client, fixture.telegramUserId);
+        await client.query('savepoint cross_platform_reference');
+        await expect(
+          client.query(
+            `insert into app.test_switch_receiver_candidate(
+              origin_inbound_event_id,origin_identity_id,platform_id,
+              provider_code,reference_fingerprint
+            ) values($1::uuid,$2::uuid,$3::uuid,'cbe_birr',$4::text)`,
+            [
+              duplicateEvent,
+              identity.id,
+              fixture.prerequisite.platformId,
+              fixture.paymentFingerprint,
+            ],
+          ),
+        ).rejects.toThrow('already has a 1win proof');
+        await client.query('rollback to savepoint cross_platform_reference');
+        await client.query('release savepoint cross_platform_reference');
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
+    it('requires a durable 1win media binding before the shared queue insert', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const fixture = await walletFixture(client, 0);
+        const proofOnly = await menuEvent(client, fixture.telegramUserId);
+        const proofOnlyId = await one<{ telegram_update_id: string }>(
+          client,
+          'select telegram_update_id::text from app.inbound_events where id=$1::uuid',
+          [proofOnly],
+        );
+        await one(
+          client,
+          `select * from app.bind_telegram_onewin_proof_event(
+            $1::uuid,$2::uuid,'cbe_birr','photo')`,
+          [proofOnly, fixture.session.id],
+        );
+        await client.query('savepoint proof_only_legacy_enqueue');
+        await expect(
+          client.query(
+            `select * from app.enqueue_telegram_deposit_media(
+            $1::bigint,$2::bigint,'fixture-file-b','photo',100,null,null)`,
+            [proofOnlyId.telegram_update_id, fixture.telegramUserId],
+          ),
+        ).rejects.toThrow('does not match its platform');
+        await client.query('rollback to savepoint proof_only_legacy_enqueue');
+        await client.query('release savepoint proof_only_legacy_enqueue');
+
+        const mediaEvent = await menuEvent(client, fixture.telegramUserId);
+        const mediaId = await one<{ telegram_update_id: string }>(
+          client,
+          'select telegram_update_id::text from app.inbound_events where id=$1::uuid',
+          [mediaEvent],
+        );
+        const queued = await one<{
+          accepted: boolean;
+          newly_enqueued: boolean;
+          payment_session_id: string;
+        }>(
+          client,
+          `select accepted,newly_enqueued,payment_session_id
+             from app.enqueue_telegram_onewin_deposit_media(
+               $1::uuid,$2::uuid,'cbe_birr','fixture-file-c','photo',100,null)`,
+          [mediaEvent, fixture.session.id],
+        );
+        expect(queued).toEqual({
+          accepted: true,
+          newly_enqueued: true,
+          payment_session_id: fixture.session.id,
+        });
+        const replay = await one<typeof queued>(
+          client,
+          `select accepted,newly_enqueued,payment_session_id
+             from app.enqueue_telegram_onewin_deposit_media(
+               $1::uuid,$2::uuid,'cbe_birr','fixture-file-c','photo',100,null)`,
+          [mediaEvent, fixture.session.id],
+        );
+        expect(replay).toEqual({ ...queued, newly_enqueued: false });
+        const boundJob = await one<{ bound: string; job: string }>(
+          client,
+          `select (select count(*)::text from app.onewin_telegram_media_bindings
+              where telegram_update_id=$1::bigint) as bound,
+                  (select count(*)::text from app.telegram_deposit_media_jobs
+              where telegram_update_id=$1::bigint) as job`,
+          [mediaId.telegram_update_id],
+        );
+        expect(boundJob).toEqual({ bound: '1', job: '1' });
+        await client.query(
+          `update app.telegram_deposit_media_jobs
+             set next_attempt_at=pg_catalog.clock_timestamp()-interval '1 second'
+           where telegram_update_id=$1::bigint`,
+          [mediaId.telegram_update_id],
+        );
+        const leased = await one<{ media_update_id: string; media_lease_token: string }>(
+          client,
+          'select media_update_id::text,media_lease_token::text from app.claim_telegram_onewin_deposit_media()',
+        );
+        expect(leased.media_update_id).toBe(mediaId.telegram_update_id);
+        expect(
+          (
+            await one<{ accepted: boolean }>(
+              client,
+              `select app.complete_telegram_deposit_media(
+                $1::bigint,$2::uuid,'complete') as accepted`,
+              [mediaId.telegram_update_id, leased.media_lease_token],
+            )
+          ).accepted,
+        ).toBe(true);
+        await client.query(
+          `update app.telegram_deposit_media_jobs
+             set completed_at=pg_catalog.clock_timestamp()-interval '8 days'
+           where telegram_update_id=$1::bigint`,
+          [mediaId.telegram_update_id],
+        );
+        await client.query('select * from app.claim_telegram_deposit_media()');
+        const afterRetention = await one<{ bound: string; job: string }>(
+          client,
+          `select (select count(*)::text from app.onewin_telegram_media_bindings
+              where telegram_update_id=$1::bigint) as bound,
+                  (select count(*)::text from app.telegram_deposit_media_jobs
+              where telegram_update_id=$1::bigint) as job`,
+          [mediaId.telegram_update_id],
+        );
+        expect(afterRetention).toEqual({ bound: '0', job: '0' });
       } finally {
         await client.query('rollback');
       }

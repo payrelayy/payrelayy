@@ -10,6 +10,7 @@ import {
   isTelegramCbeSmsDepositStartCommand,
   isTelegramSavedPlayerChangeCallback,
   reduceOnewinCaptureProbeAction,
+  reduceKemerbetMenuCallbackAction,
   reduceOnewinDepositMenuCallbackAction,
   reduceOnewinMenuCallbackAction,
   reduceOnewinMenuCommandAction,
@@ -64,6 +65,7 @@ import {
 } from './telegram-guided-deposit.js';
 import {
   TELEGRAM_ONEWIN_MENU_CALLBACK_DATA,
+  TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
   TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
   TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA,
   TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
@@ -102,6 +104,21 @@ const priorPaymentPrompt = [
 ].join('\n');
 
 describe('private Telegram action reducers', () => {
+  it('recognizes a private one-tap return to KemerBet', () => {
+    expect(
+      reduceKemerbetMenuCallbackAction({
+        ...privateMetadata,
+        callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
+      }),
+    ).toMatchObject({ kind: 'kemerbet_platform_select_command' });
+    expect(
+      reduceKemerbetMenuCallbackAction({
+        ...privateMetadata,
+        chat: { id: 123456789, type: 'group' },
+        callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
+      }),
+    ).toBeUndefined();
+  });
   it('keeps 1win User ID actions behind a server-confirmed capture and private chat', () => {
     expect(reduceOnewinMenuCommandAction({ ...privateMetadata, command: '/onewin' })).toMatchObject(
       {

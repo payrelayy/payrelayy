@@ -440,6 +440,8 @@ describe('Player-ID Find intake cutover', () => {
     expect(redactedBotConfigForLog(config).playerValidationIntakeEnabled).toBe(false);
     expect(config.onewinCustomerFlowEnabled).toBe(false);
     expect(redactedBotConfigForLog(config).onewinCustomerFlowEnabled).toBe(false);
+    expect(config.onewinDiscoveryEnabled).toBe(false);
+    expect(redactedBotConfigForLog(config).onewinDiscoveryEnabled).toBe(false);
     expect(config.onewinOutcomeNotifierEnabled).toBe(false);
     expect(redactedBotConfigForLog(config).onewinOutcomeNotifierEnabled).toBe(false);
   });
@@ -475,6 +477,22 @@ describe('Player-ID Find intake cutover', () => {
         INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED: 'true',
       }),
     ).toThrow('1win customer flow requires the private Telegram action channel.');
+  });
+
+  it('requires a separate explicit opt-in before exposing 1win discovery', () => {
+    expect(
+      loadBotConfig({
+        ...enabledBot,
+        INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED: 'true',
+      }).onewinDiscoveryEnabled,
+    ).toBe(false);
+    const config = loadBotConfig({
+      ...enabledBot,
+      INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED: 'true',
+      INTERNAL_TELEGRAM_ONEWIN_DISCOVERY_ENABLED: 'true',
+    });
+    expect(config.onewinDiscoveryEnabled).toBe(true);
+    expect(redactedBotConfigForLog(config).onewinDiscoveryEnabled).toBe(true);
   });
 
   it('requires the exact opt-in and an enabled private action channel', () => {

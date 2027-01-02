@@ -67,6 +67,8 @@ const ONEWIN_CAPTURE_READY_SQL = `
       pg_catalog.to_regprocedure('app.probe_telegram_onewin_payment_session(bigint,bigint)'), 'EXECUTE'), false)
     and coalesce(pg_catalog.has_function_privilege(current_user,
       pg_catalog.to_regprocedure('app.describe_active_telegram_onewin_payment_session(bigint,bigint)'), 'EXECUTE'), false)
+    and coalesce(pg_catalog.has_function_privilege(current_user,
+      pg_catalog.to_regprocedure('app.probe_telegram_deposit_platform_for_update(bigint,bigint,bigint)'), 'EXECUTE'), false)
   ) as ready
 `;
 const ONEWIN_MENU_SQL = `
@@ -96,6 +98,15 @@ const ONEWIN_PAYMENT_SESSION_PROBE_SQL =
   'select app.probe_telegram_onewin_payment_session($1::bigint, $2::bigint) as active';
 const ONEWIN_PAYMENT_SESSION_DESCRIPTOR_SQL = `
   select payment_session_id, provider_code, payment_deadline_at, status, platform_code
+  from app.describe_active_telegram_onewin_payment_session($1::bigint, $2::bigint)
+`;
+// The signed Telegram update determines the proof's platform even if a newer update switched
+// the menu while this one waited in delivery. This read does not consume the inbound event.
+const ONEWIN_EVENT_PAYMENT_SESSION_DESCRIPTOR_SQL = `
+  select payment_session_id, provider_code, payment_deadline_at, status,
+         app.probe_telegram_deposit_platform_for_update(
+           $1::bigint, $2::bigint, $3::bigint
+         ) as platform_code
   from app.describe_active_telegram_onewin_payment_session($1::bigint, $2::bigint)
 `;
 // A disabled customer flow must still detect sessions created before the stop. An older
@@ -378,7 +389,7 @@ const COMPLETE_TELEGRAM_DEPOSIT_TEMPORARY_CLEANUP_SQL = `
   ) as accepted
 `;
 const ENQUEUE_TELEGRAM_MEDIA_SQL = `
-  select accepted, newly_enqueued from app.enqueue_telegram_deposit_media(
+  select accepted, newly_enqueued from app.enqueue_telegram_kemerbet_deposit_media(
     $1::bigint, $2::bigint, $3::text, $4::text, $5::integer, $6::text, $7::text
   )
 `;
@@ -3202,10 +3213,18 @@ export function createPostgresTelegramPlayerActionRuntime(
           }
           const row = oneRow(
             (
-              await pool.query(ONEWIN_PAYMENT_SESSION_DESCRIPTOR_SQL, [
-                action.telegramUserId,
-                action.privateChatId,
-              ])
+              await pool.query(
+                config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled
+                  ? ONEWIN_EVENT_PAYMENT_SESSION_DESCRIPTOR_SQL
+                  : ONEWIN_PAYMENT_SESSION_DESCRIPTOR_SQL,
+                [
+                  action.telegramUserId,
+                  action.privateChatId,
+                  ...(config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled
+                    ? [action.updateId]
+                    : []),
+                ],
+              )
             ).rows,
           );
           if (
@@ -3238,7 +3257,6 @@ export function createPostgresTelegramPlayerActionRuntime(
           )
             throw new TelegramPlayerActionRuntimeUnavailableError();
           if (
-            row.platform_code !== 'onewin' ||
             typeof row.payment_session_id !== 'string' ||
             !UUID_PATTERN.test(row.payment_session_id) ||
             (row.provider_code !== 'telebirr' &&
@@ -3252,7 +3270,7 @@ export function createPostgresTelegramPlayerActionRuntime(
             version: 1,
             outcome: 'onewin_payment_session_descriptor',
             status: row.status,
-            platformCode: 'onewin',
+            platformCode: row.platform_code,
             sessionToken: encodeTelegramCapabilityId(row.payment_session_id),
             providerCode: row.provider_code,
             paymentDeadline: row.payment_deadline_at.toISOString(),
@@ -3334,12 +3352,16 @@ export function createPostgresTelegramPlayerActionRuntime(
             );
             if (
               Object.keys(row).length !== 3 ||
-              !['none', 'cancelled', 'blocked_correction', 'blocked_payment_session'].includes(
-                String(row.state),
-              ) ||
+              ![
+                'none',
+                'cancelled',
+                'selected_with_pending_onewin',
+                'blocked_correction',
+                'blocked_payment_session',
+              ].includes(String(row.state)) ||
               (row.platform_code !== 'onewin' && row.platform_code !== 'kemerbet') ||
               typeof row.already_processed !== 'boolean' ||
-              ['none', 'cancelled'].includes(String(row.state)) !==
+              ['none', 'cancelled', 'selected_with_pending_onewin'].includes(String(row.state)) !==
                 (row.platform_code === 'kemerbet')
             )
               throw new TelegramPlayerActionRuntimeUnavailableError();
@@ -3347,7 +3369,11 @@ export function createPostgresTelegramPlayerActionRuntime(
               version: 1,
               outcome: 'kemerbet_platform_selected',
               state: row.state as
-                'none' | 'cancelled' | 'blocked_correction' | 'blocked_payment_session',
+                | 'none'
+                | 'cancelled'
+                | 'selected_with_pending_onewin'
+                | 'blocked_correction'
+                | 'blocked_payment_session',
               platformCode: row.platform_code,
               alreadyProcessed: row.already_processed,
             };

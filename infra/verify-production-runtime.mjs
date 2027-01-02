@@ -3933,6 +3933,14 @@ assert.match(oneWinProfileWorkflow, /Restore the base profile after an incomplet
 assert.match(oneWinProfileWorkflow, /--set=request_scope="\$GITHUB_RUN_ID:\$GITHUB_RUN_ATTEMPT"/u);
 assert.match(oneWinProfileWorkflow, /RETIRE INACTIVE 1WIN WORKER CREDENTIALS/u);
 assert.match(oneWinProfileWorkflow, /production-onewin-worker-credentials-retire\.sql/u);
+assert.match(
+  oneWinProfileWorkflow,
+  /- name: Retire dedicated 1win logins after confirmed inactive profile\s+if: inputs\.action == 'retire'/u,
+);
+assert.equal(
+  oneWinProfileWorkflow.match(/production-onewin-worker-credentials-retire\.sql/gu)?.length,
+  1,
+);
 assert.ok(
   oneWinProfileWorkflow.indexOf('Provision four dedicated 1win worker logins') <
     oneWinProfileWorkflow.indexOf('Apply the guarded 1win profile operation'),

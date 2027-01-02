@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: Inspect, start, stop, or retire inactive 1win credentials on the exact current release
+        description: Inspect, start, stop, or explicitly retire inactive 1win credentials on the exact current release
         required: true
         type: choice
         default: status
@@ -288,6 +288,9 @@ jobs:
             *) echo '::error::The 1win profile did not reach the reviewed state.'; exit 1 ;;
           esac
           echo "1win workers: $resulting_state. The payment-admission route was not changed by this workflow." >>"$GITHUB_STEP_SUMMARY"
+          if [[ "$REQUESTED_ACTION" == 'stop' ]]; then
+            echo 'Dedicated 1win database logins remain provisioned; routine stop does not retire them.' >>"$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Mark 1win source and credit ready after all profiled services are healthy
         id: start_readiness
@@ -341,7 +344,7 @@ jobs:
           state="$(ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' onewin-state '$GITHUB_SHA'")"
           if [[ "$state" == 'inactive' ]]; then
             ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' status '$GITHUB_SHA'"
-            echo '1win startup did not leave an active profile; base services are healthy.' >>"$GITHUB_STEP_SUMMARY"
+            echo '1win startup did not leave an active profile; base services are healthy. Dedicated 1win database logins were not retired.' >>"$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           [[ "$state" == 'active' ]] || {
@@ -360,6 +363,7 @@ jobs:
             "sudo -n '$helper' verify '$HELPER_SHA' && sudo -n '$helper' onewin-stop '$GITHUB_SHA' ROUTE_OFF_AND_WORK_DRAINED"
           [[ "$(ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' onewin-state '$GITHUB_SHA'")" == 'inactive' ]]
           ssh "${ssh_opts[@]}" "$remote" "sudo -n '$helper' status '$GITHUB_SHA'"
+          echo 'The base profile was restored. Dedicated 1win database logins were not retired.' >>"$GITHUB_STEP_SUMMARY"
 
       - name: Release 1win stop drain after stop or failure
         if: always() && steps.stop_drain.outputs.attempted == 'true'
@@ -420,7 +424,7 @@ jobs:
           echo 'Failed stop restored healthy 1win workers and source/credit readiness; Owner route stayed Off.' >>"$GITHUB_STEP_SUMMARY"
 
       - name: Retire dedicated 1win logins after confirmed inactive profile
-        if: always() && (inputs.action == 'retire' || (inputs.action == 'stop' && steps.profile_operation.outcome == 'success') || (inputs.action == 'start' && steps.provision_credentials.outputs.attempted == 'true' && steps.start_readiness.outcome != 'success'))
+        if: inputs.action == 'retire'
         shell: bash
         env:
           PROTECTED: ${{ steps.connection.outputs.protected }}

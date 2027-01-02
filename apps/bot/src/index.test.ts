@@ -2145,10 +2145,14 @@ describe('Telegram admission, private action, and ingress composition', () => {
       onewinDiscoveryEnabled: true,
       supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
     };
-    runtime.actionResultsByKind.deposit_platform_mode_probe_command = {
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
       version: 1,
-      outcome: 'deposit_platform_mode',
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'none',
       platformCode: 'onewin',
+      sessionToken: null,
+      providerCode: null,
+      paymentDeadline: null,
     };
     runtime.actionResultsByKind.onewin_platform_select_command = {
       version: 1,
@@ -2160,7 +2164,7 @@ describe('Telegram admission, private action, and ingress composition', () => {
     const context = messageContext('/deposit');
     await runtime.messageHandler!(context);
     expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
-      'deposit_platform_mode_probe_command',
+      'onewin_payment_session_descriptor_command',
       'onewin_platform_select_command',
     ]);
     expect(context.replies).toEqual([
@@ -2174,18 +2178,48 @@ describe('Telegram admission, private action, and ingress composition', () => {
       onewinCustomerFlowEnabled: true,
       onewinDiscoveryEnabled: false,
     };
-    runtime.actionResultsByKind.deposit_platform_mode_probe_command = {
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
       version: 1,
-      outcome: 'deposit_platform_mode',
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'none',
       platformCode: 'onewin',
+      sessionToken: null,
+      providerCode: null,
+      paymentDeadline: null,
     };
     await import('./index.js');
     const context = messageContext('/deposit');
     await runtime.messageHandler!(context);
     expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
-      'deposit_platform_mode_probe_command',
+      'onewin_payment_session_descriptor_command',
     ]);
     expect(context.replies[0]).toContain('Tap Switch to KemerBet');
+  });
+
+  it('does not open a second 1win payment request from Deposit while one is unresolved', async () => {
+    stubReadyOnewinCatalog();
+    runtime.config = {
+      ...botConfig(false, true),
+      onewinCustomerFlowEnabled: true,
+      onewinDiscoveryEnabled: true,
+      supportContactUrl: 'https://owner.fetanagent.com/v1/public/support-contact',
+    };
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'proof_pending',
+      platformCode: 'onewin',
+      sessionToken: 'session-token',
+      providerCode: 'telebirr',
+      paymentDeadline: '2027-01-03T00:00:00.000Z',
+    };
+    await import('./index.js');
+    const context = messageContext('/deposit');
+    await runtime.messageHandler!(context);
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'onewin_payment_session_descriptor_command',
+    ]);
+    expect(context.replies[0]).toContain('earlier 1win payment request');
   });
 
   it('keeps the unselected default KemerBet Home when the 1win route is enabled', async () => {

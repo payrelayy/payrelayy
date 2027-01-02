@@ -1229,29 +1229,37 @@ bot.on('message', async (context) => {
     }
     if (isTelegramGuidedDepositStartCommand({ ...metadata, command: text })) {
       if (config.onewinCustomerFlowEnabled) {
-        const modeAction = reduceDepositPlatformModeProbeAction(metadata);
-        let mode: TelegramPrivateActionResult | undefined;
+        const descriptorAction = reduceOnewinPaymentSessionDescriptorAction(metadata);
+        let descriptor: TelegramPrivateActionResult | undefined;
         try {
-          if (modeAction) mode = await deliverTelegramPrivateAction(modeAction, playerActions);
+          if (descriptorAction)
+            descriptor = await deliverTelegramPrivateAction(descriptorAction, playerActions);
         } catch {
           // A generic Deposit command must not guess the platform when the saved choice is unknown.
         }
-        if (mode?.outcome !== 'deposit_platform_mode') {
+        if (descriptor?.outcome !== 'onewin_payment_session_descriptor') {
           await replyOnewinRouteSupport(
             (replyText, options) => context.reply(replyText, options),
             depositRouteCheckUnavailableText,
           );
           return;
         }
-        if (mode.platformCode === 'onewin') {
+        if (descriptor.platformCode === 'onewin') {
           if (!(await onewinDiscoveryEnabled())) {
             await context.reply(onewinHiddenText, { reply_markup: await hiddenOnewinKeyboard() });
             return;
           }
-          if (!modeAction) return;
+          if (descriptor.status !== 'none') {
+            await replyOnewinRouteSupport(
+              (replyText, options) => context.reply(replyText, options),
+              onewinOpenSessionSupportText,
+            );
+            return;
+          }
+          if (!descriptorAction) return;
           try {
             const result = await deliverTelegramPrivateActionWithRetry(
-              { ...modeAction, kind: 'onewin_platform_select_command' },
+              { ...descriptorAction, kind: 'onewin_platform_select_command' },
               playerActions,
             );
             if (result.outcome !== 'onewin_menu' && result.outcome !== 'onewin_unavailable')

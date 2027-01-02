@@ -33,8 +33,8 @@ the 1win SQL admission route.
    three source lanes and credit transport ready. It does not turn the Owner
    1win admission route On. If the start or its health check fails after the
    helper is called, the workflow inspects the exact marker, drains credit,
-   clears readiness, and restores the base profile. It retires the dedicated
-   role passwords only after the helper confirms the profile is inactive.
+   clears readiness, and restores the base profile. It leaves the dedicated
+   role passwords provisioned; routine rollback does not retire them.
 6. Verify the source and credit preflights, notices, Owner review, and the
    platform-specific 1win link in the inactive route. Enable the 1win route
    only through its separately reviewed Owner control after these checks.
@@ -177,10 +177,16 @@ review sessions with that terminal case and notice are allowed, so a later
 profile restart is not blocked by completed reviews. The protected workflow arms the 1win
 credit drain, clears source and credit readiness, then has the helper restore
 the base API/bot configuration and stop the four 1win workers. It disarms the
-exact drain on completion, then disables the four dedicated database logins,
-clears their passwords, and terminates remaining worker sessions. If that
-last cleanup fails, `action=retire` retries it only after an inactive-profile
-check. The normal production `mode=stop` refuses an active 1win profile;
+exact drain on completion. The four dedicated database logins remain valid,
+with their passwords in protected stores, but the stopped 1win workers do not
+use them and the Owner admission route remains Off. Routine stop and failed
+start rollback must not retire these logins: stale Supavisor authentication
+attempts against newly disabled roles can trigger a shared pooler IP ban and
+interrupt unrelated KemerBet deposits. The explicit `action=retire` remains
+available only for a separately reviewed emergency after confirming no client
+will retry those logins and preparing pooler recovery. A future routine
+credential retirement needs its own pooler-safe procedure. The normal
+production `mode=stop` refuses an active 1win profile;
 perform the guarded 1win profile stop first. If stop fails and the helper restores healthy
 profiled workers, the workflow restores readiness with the route still Off.
 KemerBet remains on the existing production release.

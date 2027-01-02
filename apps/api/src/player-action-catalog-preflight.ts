@@ -56,6 +56,10 @@ const OPTIONAL_MEDIA_QUEUE_FUNCTIONS = [
   'app.claim_telegram_deposit_media()',
   'app.complete_telegram_deposit_media(bigint,uuid,text)',
 ] as const;
+// A future KemerBet-specific enqueue can be staged and granted to the runtime
+// independently. Keep the existing three-function queue grant parity unchanged.
+const OPTIONAL_KEMERBET_MEDIA_ENQUEUE_FUNCTION =
+  'app.enqueue_telegram_kemerbet_deposit_media(bigint,bigint,text,text,integer,text,text)';
 
 // Stage 1win protocols before granting them. The existing API must accept both
 // an ungranted migration and the later exact private grants without relaxing the
@@ -134,6 +138,7 @@ function buildPlayerActionCatalogPreflightSql(
     OWNER_PAYMENT_METHOD_FUNCTION,
     ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
     ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
+    OPTIONAL_KEMERBET_MEDIA_ENQUEUE_FUNCTION,
     ...OPTIONAL_ONEWIN_FUNCTIONS,
     ...(routineCandidateEnabled ? [ROUTINE_CANDIDATE_FUNCTION] : []),
     ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
@@ -154,6 +159,7 @@ function buildPlayerActionCatalogPreflightSql(
     OWNER_PAYMENT_METHOD_FUNCTION,
     ...OPTIONAL_REFERRAL_NOTIFICATION_FUNCTIONS,
     ...OPTIONAL_MEDIA_QUEUE_FUNCTIONS,
+    OPTIONAL_KEMERBET_MEDIA_ENQUEUE_FUNCTION,
     ...OPTIONAL_ONEWIN_FUNCTIONS,
     ...(cbeBankCandidateEnabled
       ? [
@@ -365,6 +371,7 @@ function buildPlayerActionCatalogPreflightSql(
               'app.claim_telegram_referral_notification()',
               'app.complete_telegram_referral_notification(uuid,uuid,text,bigint)',
               OWNER_PAYMENT_METHOD_FUNCTION,
+              OPTIONAL_KEMERBET_MEDIA_ENQUEUE_FUNCTION,
               ...OPTIONAL_ONEWIN_TEMP_FUNCTIONS,
               ...(cbeBirrCandidateEnabled ? CBE_BIRR_CANDIDATE_FUNCTIONS : []),
               ...(receiverSmsCandidateEnabled ? [RECEIVER_SMS_CANDIDATE_FUNCTION] : []),
@@ -406,9 +413,9 @@ function buildPlayerActionCatalogPreflightSql(
         )
         and not (
           routine.oid in (
-            ${OPTIONAL_ONEWIN_FUNCTIONS.map(
-              (signature) => `pg_catalog.to_regprocedure('${signature}')`,
-            ).join(',\n            ')}
+            ${[...OPTIONAL_ONEWIN_FUNCTIONS, OPTIONAL_KEMERBET_MEDIA_ENQUEUE_FUNCTION]
+              .map((signature) => `pg_catalog.to_regprocedure('${signature}')`)
+              .join(',\n            ')}
           )
           and privilege.grantee = (
             select oid from pg_catalog.pg_roles where rolname = '${RUNTIME_ROLE}'

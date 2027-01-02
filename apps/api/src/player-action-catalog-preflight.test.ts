@@ -90,6 +90,7 @@ describe('Player-ID action catalog preflight', () => {
     const sql = PLAYER_ACTION_CATALOG_PREFLIGHT_SQL;
     for (const signature of [
       'app.probe_telegram_deposit_platform_mode(bigint,bigint)',
+      'app.probe_telegram_deposit_platform_for_update(bigint,bigint,bigint)',
       'app.select_telegram_onewin_platform_mode(uuid)',
       'app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)',
       'app.get_telegram_onewin_menu(uuid)',
@@ -116,6 +117,9 @@ describe('Player-ID action catalog preflight', () => {
     expect(tempBranch).toContain('app.claim_telegram_onewin_outcome()');
     expect(tempBranch).toContain('app.claim_telegram_onewin_sms_source_unavailable()');
     expect(tempBranch).toContain('app.probe_telegram_deposit_platform_mode(bigint,bigint)');
+    expect(tempBranch).toContain(
+      'app.probe_telegram_deposit_platform_for_update(bigint,bigint,bigint)',
+    );
     expect(tempBranch).toContain('app.select_telegram_onewin_platform_mode(uuid)');
     expect(tempBranch).toContain('app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)');
     expect(sql).toContain('select count(*) = 35');

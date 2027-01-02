@@ -2222,6 +2222,37 @@ describe('Telegram admission, private action, and ingress composition', () => {
     expect(context.replies[0]).toContain('earlier 1win payment request');
   });
 
+  it('keeps generic Deposit on KemerBet after switching away from an unresolved 1win request', async () => {
+    runtime.config = {
+      ...botConfig(false, true, true, false, true),
+      onewinCustomerFlowEnabled: true,
+    };
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'proof_pending',
+      platformCode: 'kemerbet',
+      sessionToken: 'old-session',
+      providerCode: 'telebirr',
+      paymentDeadline: '2027-01-03T00:00:00.000Z',
+    };
+    runtime.actionResultsByKind.kemerbet_platform_select_command = {
+      version: 1,
+      outcome: 'kemerbet_platform_selected',
+      state: 'selected_with_pending_onewin',
+      platformCode: 'kemerbet',
+      alreadyProcessed: false,
+    };
+    runtime.actionResult = { version: 1, outcome: 'player_selection_missing' };
+    await import('./index.js');
+    await runtime.messageHandler!(messageContext('/deposit'));
+    expect(runtime.actionDeliveries.map((value) => (value as { kind: string }).kind)).toEqual([
+      'onewin_payment_session_descriptor_command',
+      'kemerbet_platform_select_command',
+      'saved_combined_destination_command',
+    ]);
+  });
+
   it('keeps the unselected default KemerBet Home when the 1win route is enabled', async () => {
     runtime.config = {
       ...botConfig(false, true),

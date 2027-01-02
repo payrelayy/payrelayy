@@ -87,6 +87,12 @@ const OPTIONAL_ONEWIN_TEMP_FUNCTIONS = [
   'app.claim_telegram_onewin_outcome()',
   'app.claim_telegram_onewin_sms_source_unavailable()',
   'app.complete_telegram_onewin_outcome(uuid,uuid,text,bigint)',
+  'app.admit_telegram_onewin_combined_request(uuid)',
+  'app.describe_active_telegram_onewin_combined_request(bigint,bigint)',
+  'app.reserve_telegram_onewin_combined_proof_event(uuid,uuid,text,text)',
+  'app.enqueue_telegram_onewin_combined_media(uuid,uuid,text,text,integer,text)',
+  'app.get_leased_telegram_onewin_combined_media_binding(bigint,uuid)',
+  'app.capture_leased_telegram_onewin_combined_media_candidate(bigint,uuid,text,text,text,text,smallint,smallint,text,text,text)',
 ] as const;
 const OPTIONAL_ONEWIN_FUNCTIONS = [
   ...OPTIONAL_ONEWIN_CATALOG_FUNCTIONS,

@@ -598,11 +598,12 @@ export function registerOneWinInertUserIdCaptureSqlTests(getClient: () => Client
         });
         const changeIdEvent = await recordInbound(client, telegramUserId);
         await client.query('savepoint change_id_during_payment');
-        await expect(
-          client.query('select * from app.begin_telegram_onewin_user_id_capture($1::uuid)', [
-            changeIdEvent,
-          ]),
-        ).rejects.toThrow('Finish or review the existing 1win payment');
+        const futureSelection = await queryOne<{ readonly purpose: string }>(
+          client,
+          'select * from app.begin_telegram_onewin_user_id_capture($1::uuid)',
+          [changeIdEvent],
+        );
+        expect(futureSelection.purpose).toBe('selection');
         await client.query('rollback to savepoint change_id_during_payment');
         await client.query('release savepoint change_id_during_payment');
         const proofEvent = await recordInbound(client, telegramUserId);
@@ -1106,8 +1107,8 @@ export function registerOneWinInertUserIdCaptureSqlTests(getClient: () => Client
                $1::uuid,'cbe_birr'::text)`,
           [sameMethodEvent],
         );
-        // A proof already moved this immutable session to proof_pending.
-        // Another method click must not reissue payment instructions.
+        // A proof releases the active slot. This fixture has no protected
+        // receiver revision, so another instruction remains unavailable.
         expect(sameMethod).toEqual({ admitted: false, payment_session_id: null });
         const sameMethodReceipt = await queryOne<{
           readonly outcome_code: string;
@@ -1120,7 +1121,7 @@ export function registerOneWinInertUserIdCaptureSqlTests(getClient: () => Client
           [sameMethodEvent],
         );
         expect(sameMethodReceipt).toEqual({
-          outcome_code: 'payment_pending',
+          outcome_code: 'receiver_unavailable',
           payment_session_id: null,
         });
         await client.query(`update app.owner_provider_deposit_controls
@@ -1135,7 +1136,7 @@ export function registerOneWinInertUserIdCaptureSqlTests(getClient: () => Client
             $1::uuid,'cbe_birr'::text)`,
           [offMethodEvent],
         );
-        expect(offMethod).toEqual({ admitted: false, reason_code: 'payment_pending' });
+        expect(offMethod).toEqual({ admitted: false, reason_code: 'method_unavailable' });
         await client.query(`update app.owner_provider_deposit_controls
           set enabled=true where provider_code='cbe_birr'`);
         const oldOffClick = await queryOne<typeof offMethod>(
@@ -1160,19 +1161,28 @@ export function registerOneWinInertUserIdCaptureSqlTests(getClient: () => Client
         );
         expect(stoppedReplay).toEqual({
           admitted: false,
-          reason_code: 'payment_pending',
+          reason_code: 'receiver_unavailable',
           payment_session_id: null,
         });
         await client.query(`update app.onewin_route_control
           set enabled=true,cutover_at=clock_timestamp() where singleton`);
+        await client.query('savepoint next_payment_method');
         const otherMethodEvent = await recordInbound(client, telegramUserId);
-        const otherMethod = await queryOne<{ readonly reason_code: string }>(
+        const otherMethod = await queryOne<{
+          readonly admitted: boolean;
+          readonly reason_code: string | null;
+          readonly payment_session_id: string;
+        }>(
           client,
-          `select reason_code from app.admit_telegram_onewin_payment_method(
+          `select admitted,reason_code,payment_session_id
+             from app.admit_telegram_onewin_payment_method(
             $1::uuid,'telebirr'::text)`,
           [otherMethodEvent],
         );
-        expect(otherMethod.reason_code).toBe('payment_pending');
+        expect(otherMethod.admitted).toBe(true);
+        expect(otherMethod.reason_code).toBeNull();
+        expect(otherMethod.payment_session_id).not.toBe(session.id);
+        await client.query('rollback to savepoint next_payment_method');
         await client.query(
           `with opened as (
             select clock_timestamp()-interval '70 minutes' as at
@@ -1189,7 +1199,7 @@ export function registerOneWinInertUserIdCaptureSqlTests(getClient: () => Client
             $1::uuid,'cbe_birr'::text)`,
           [expiredEvent],
         );
-        expect(expired.reason_code).toBe('session_expired');
+        expect(expired.reason_code).toBe('receiver_unavailable');
         const expiredState = await queryOne<{ readonly status: string }>(
           client,
           'select status from app.onewin_payment_sessions where id=$1::uuid',

@@ -449,18 +449,22 @@ async function replyDepositMediaEnqueueFailure(
   metadata: Parameters<typeof reduceOnewinPaymentSessionDescriptorAction>[0],
   reply: (text: string, options?: { reply_markup: InlineKeyboard }) => Promise<unknown>,
 ): Promise<void> {
-  // The durable media trigger can reject a legacy enqueue after the earlier route probe.
-  // Recheck the binding before describing a financial routing conflict as OCR capacity.
+  // The durable media guard can reject an update whose submission-time route
+  // differs from the latest menu choice. Never describe that as OCR capacity.
   const descriptor = await describeOnewinSession(metadata);
   if (!descriptor) {
     await replyOnewinRouteSupport(reply, depositRouteCheckUnavailableText);
     return;
   }
-  if (descriptor.status !== 'none' || descriptor.platformCode !== 'kemerbet') {
+  if (descriptor.platformCode !== 'kemerbet') {
     await replyOnewinRouteSupport(
       reply,
       descriptor.status !== 'none' ? onewinOpenSessionSupportText : onewinReturnGuidanceText,
     );
+    return;
+  }
+  if (descriptor.status !== 'none') {
+    await replyOnewinRouteSupport(reply, depositRouteCheckUnavailableText);
     return;
   }
   await reply(
@@ -511,7 +515,9 @@ async function selectKemerbetForExplicitChoice(
   }
   await replyOnewinRouteSupport(
     reply,
-    descriptor?.status !== 'none' ? onewinOpenSessionSupportText : onewinProofIntakeUnavailableText,
+    descriptor && descriptor.status !== 'none'
+      ? onewinOpenSessionSupportText
+      : depositRouteCheckUnavailableText,
   );
   return false;
 }
@@ -1106,7 +1112,11 @@ bot.on('message', async (context) => {
             return;
           }
         }
-        if ((result.status === 'active' || result.status === 'proof_pending') && hasMedia) {
+        if (
+          result.platformCode === 'onewin' &&
+          (result.status === 'active' || result.status === 'proof_pending') &&
+          hasMedia
+        ) {
           if (!config.depositMediaQueueEnabled || !config.depositMediaWorkerEnabled) {
             const keyboard = await supportKeyboard();
             await context.reply(
@@ -1168,7 +1178,10 @@ bot.on('message', async (context) => {
           }
           return;
         }
-        if (result.status === 'active' || result.status === 'proof_pending') {
+        if (
+          result.platformCode === 'onewin' &&
+          (result.status === 'active' || result.status === 'proof_pending')
+        ) {
           const candidate = reduceOnewinSessionProofCandidate({
             session: { sessionToken: result.sessionToken, providerCode: result.providerCode },
             text: text ?? '',
@@ -1191,7 +1204,7 @@ bot.on('message', async (context) => {
           }
           return;
         }
-        if (result.status !== 'none') {
+        if (result.platformCode === 'onewin' && result.status !== 'none') {
           const keyboard = await supportKeyboard();
           await context.reply(
             onewinProofIntakeUnavailableText,
@@ -1280,7 +1293,7 @@ bot.on('message', async (context) => {
         );
         return;
       }
-      if (descriptor.status !== 'none' || descriptor.platformCode !== 'kemerbet') {
+      if (descriptor.platformCode !== 'kemerbet') {
         await replyOnewinRouteSupport(
           (replyText, options) => context.reply(replyText, options),
           descriptor.status !== 'none' ? onewinOpenSessionSupportText : onewinReturnGuidanceText,
@@ -1796,35 +1809,8 @@ if (playerActions.enabled) {
       return;
     }
     if (guidedDepositStart) {
-      // A stale KemerBet Deposit button must not show a second receiver while this
-      // Telegram identity has an unresolved, session-bound 1win payment.
-      if (config.onewinCustomerFlowEnabled) {
-        const descriptorAction = reduceOnewinPaymentSessionDescriptorAction(callbackMetadata);
-        let descriptor: TelegramPrivateActionResult | undefined;
-        try {
-          if (descriptorAction)
-            descriptor = await deliverTelegramPrivateAction(descriptorAction, playerActions);
-        } catch {
-          // Fail closed if the platform binding cannot be checked.
-        }
-        if (
-          descriptor?.outcome !== 'onewin_payment_session_descriptor' ||
-          descriptor.status !== 'none'
-        ) {
-          const keyboard = await supportKeyboard();
-          await context.reply(
-            descriptor?.outcome === 'onewin_payment_session_descriptor' &&
-              descriptor.status === 'proof_pending'
-              ? '⏳ Your 1win payment details are already being checked. We’ll update you here.'
-              : descriptor?.outcome === 'onewin_payment_session_descriptor' &&
-                  descriptor.status === 'active'
-                ? 'Your 1win payment request is still open. Send its receipt here or contact /support.'
-                : onewinProofIntakeUnavailableText,
-            keyboard ? { reply_markup: keyboard } : undefined,
-          );
-          return;
-        }
-      }
+      // The old KemerBet Deposit button is an explicit choice of KemerBet.
+      // The signed selector preserves any earlier 1win payment independently.
       if (
         !(await selectKemerbetForExplicitChoice(callbackMetadata, (replyText, options) =>
           context.reply(replyText, options),

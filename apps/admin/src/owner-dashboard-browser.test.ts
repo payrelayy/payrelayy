@@ -555,6 +555,36 @@ describe('Owner full payment identifiers', () => {
     });
     expect(await browser.call('loadPublicDepositCatalog')).toEqual(catalog);
     expect(await browser.call('validPublicDepositCatalog', catalog)).toEqual(catalog);
+    const onewinOnlyCatalog = {
+      ...catalog,
+      platforms: [
+        { code: 'kemerbet', displayName: 'KemerBet', available: false },
+        { code: 'onewin', displayName: '1win', available: true },
+      ],
+    };
+    expect(await browser.call('validPublicDepositCatalog', onewinOnlyCatalog)).toEqual(
+      onewinOnlyCatalog,
+    );
+    expect(await browser.call('catalogMethodReady', onewinOnlyCatalog, 'cbe_birr')).toBe(true);
+    expect(await browser.call('catalogMethodReady', catalog, 'cbe_birr')).toBe(true);
+    expect(
+      await browser.call('validPublicDepositCatalog', {
+        ...onewinOnlyCatalog,
+        platforms: onewinOnlyCatalog.platforms.map((platform) => ({
+          ...platform,
+          available: false,
+        })),
+      }),
+    ).toBeUndefined();
+    expect(
+      await browser.call('validPublicDepositCatalog', {
+        ...catalog,
+        platforms: [
+          ...catalog.platforms,
+          { code: 'future', displayName: 'Future', available: true },
+        ],
+      }),
+    ).toBeUndefined();
     expect(
       await browser.call('validPublicDepositCatalog', {
         ...catalog,
@@ -602,6 +632,17 @@ describe('Owner full payment identifiers', () => {
         child instanceof FakeElement && child.className === 'request-actions',
     );
     expect((offlineActions?.children[0] as FakeElement).disabled).toBe(true);
+    await browser.call(
+      'renderPaymentMethods',
+      [{ ...method, ownerEnabled: false, readiness: 'ready' }],
+      onewinOnlyCatalog,
+    );
+    const onewinCard = browser.element('#payment-methods-list').children[0] as FakeElement;
+    const onewinActions = onewinCard.children.find(
+      (child): child is FakeElement =>
+        child instanceof FakeElement && child.className === 'request-actions',
+    );
+    expect((onewinActions?.children[0] as FakeElement).disabled).toBe(false);
 
     const retired = {
       accountHolderName: 'Former Receiver',
@@ -763,7 +804,15 @@ describe('Owner platform Play destination', () => {
           : undefined,
     });
     await browser.signIn();
-    expect(await browser.call('validPublicDepositCatalog', platformCatalog)).toBeUndefined();
+    expect(await browser.call('validPublicDepositCatalog', platformCatalog)).toEqual(
+      platformCatalog,
+    );
+    expect(
+      await browser.call('validPublicDepositCatalog', {
+        ...platformCatalog,
+        platforms: [...platformCatalog.platforms, platformCatalog.platforms[1]],
+      }),
+    ).toBeUndefined();
     expect(browser.element('#platform-play-saved').textContent).toContain('https://kemer.co/');
     expect(browser.element('#platform-play-link').href).toBe('https://kemer.co/');
     browser.element('#platform-play-url').value = 'https://owner.fetanagent.com/owner';
@@ -6683,6 +6732,36 @@ describe('separate 1win platform control', () => {
         ({ url, init }) => url === '/v1/owner/payment-methods' && init.method === 'POST',
       ),
     ).toBe(false);
+  });
+
+  it('shows the two post-deploy readiness blockers without permitting activation', async () => {
+    for (const [readinessCode, explanation] of [
+      ['catalog_unavailable', '1win deposit catalog unavailable'],
+      ['owner_unavailable', '1win Owner review unavailable'],
+    ]) {
+      const browser = ownerBrowserHarness(503, {
+        fetchOverride: (url) =>
+          url === '/v1/owner/onewin-route-control'
+            ? response(200, {
+                control: {
+                  enabled: false,
+                  changedAt: '2027-01-01T12:00:00.000Z',
+                  readinessCode,
+                },
+              })
+            : undefined,
+      });
+      await browser.signIn();
+      await browser.call('loadOnewinRouteControl');
+      expect(browser.element('#onewin-route-card').hidden).toBe(false);
+      expect(browser.element('#onewin-route-status').textContent).toContain(explanation);
+      expect(browser.element('#onewin-route-toggle').disabled).toBe(true);
+      expect(
+        browser.fetchCalls.some(
+          ({ url, init }) => url === '/v1/owner/onewin-route-control' && init.method === 'POST',
+        ),
+      ).toBe(false);
+    }
   });
 
   it('uses the fresh 1win revision for On and Off without editing payment methods', async () => {

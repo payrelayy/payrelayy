@@ -315,9 +315,27 @@ export class PostgresOwnerPaymentMethods {
 
   async publicCatalog(): Promise<PublicDepositCatalog> {
     try {
+      // The versioned projection is installed before the successor Owner app,
+      // then granted only after its exact function allowlist is deployed.
+      const versionGrant = await this.database.query(
+        `select coalesce(pg_catalog.has_function_privilege(current_user,
+          pg_catalog.to_regprocedure('app.public_deposit_registry_onewin_v2()'),
+          'EXECUTE'), false) as allowed`,
+        [],
+      );
+      if (
+        versionGrant.rows.length !== 1 ||
+        !versionGrant.rows[0] ||
+        typeof versionGrant.rows[0] !== 'object' ||
+        Array.isArray(versionGrant.rows[0]) ||
+        Object.keys(versionGrant.rows[0]).join(',') !== 'allowed' ||
+        typeof (versionGrant.rows[0] as { allowed?: unknown }).allowed !== 'boolean'
+      )
+        throw new OwnerPaymentMethodsUnavailableError();
+      const versionReady = (versionGrant.rows[0] as { allowed: boolean }).allowed;
       const result = await this.database.query(
         `select entry_kind, code, display_name, adapter_key, record_status, accepting
-           from app.public_deposit_registry()`,
+           from app.${versionReady ? 'public_deposit_registry_onewin_v2' : 'public_deposit_registry'}()`,
         [],
       );
       if (result.rows.length < 3 || result.rows.length > 64)

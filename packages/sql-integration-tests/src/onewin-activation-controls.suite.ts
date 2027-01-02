@@ -120,7 +120,7 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
         (select count(*)::text from app.onewin_deposit_amount_policies
           where status='active' and minimum_amount_minor=10000
             and maximum_amount_minor=2500000) as active_policy,
-        (select accepting from app.public_deposit_registry()
+        (select accepting from app.public_deposit_registry_onewin_v2()
           where entry_kind='platform' and code='onewin') as catalog_available`,
       );
       expect(row).toEqual({
@@ -193,7 +193,7 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
         expect(initial).toMatchObject({ enabled: false, readiness_code: 'ready' });
         const catalogBefore = await one<{ accepting: boolean }>(
           client,
-          `select accepting from app.public_deposit_registry()
+          `select accepting from app.public_deposit_registry_onewin_v2()
             where entry_kind='platform' and code='onewin'`,
         );
         expect(catalogBefore.accepting).toBe(false);
@@ -211,7 +211,7 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
         ).toBe(true);
         const catalogOn = await one<{ accepting: boolean }>(
           client,
-          `select accepting from app.public_deposit_registry()
+          `select accepting from app.public_deposit_registry_onewin_v2()
             where entry_kind='platform' and code='onewin'`,
         );
         expect(catalogOn.accepting).toBe(true);
@@ -289,7 +289,7 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
         expect(stopped.available_provider_codes).toEqual([]);
         const catalogAfter = await one<{ accepting: boolean }>(
           client,
-          `select accepting from app.public_deposit_registry()
+          `select accepting from app.public_deposit_registry_onewin_v2()
             where entry_kind='platform' and code='onewin'`,
         );
         expect(catalogAfter.accepting).toBe(false);

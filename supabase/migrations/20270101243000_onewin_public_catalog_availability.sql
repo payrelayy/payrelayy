@@ -1,13 +1,13 @@
--- Publish the 1win platform only while its separately guarded admission route
--- and runtime are ready. Keep the existing KemerBet and method projection
--- unchanged; a registry row alone cannot expose the new customer route.
+-- Stage a versioned catalog projection alongside the predecessor function.
+-- Do not grant the new function to the live Owner runtime yet: its exact grant
+-- allowlist accepts only the predecessor contract until the successor deploy.
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='3s';
 set local statement_timeout='30s';
 alter default privileges for role postgres in schema app revoke execute on functions from public;
 
-create or replace function app.public_deposit_registry()
+create function app.public_deposit_registry_onewin_v2()
 returns table (
   entry_kind text,
   code text,
@@ -38,13 +38,12 @@ as $$
     on control.provider_code=provider.code
   order by entry_kind,code
 $$;
-alter function app.public_deposit_registry() owner to postgres;
-revoke all on function app.public_deposit_registry()
-  from public,anon,authenticated,service_role,fetanagent_owner_control_runtime;
-grant execute on function app.public_deposit_registry()
-  to fetanagent_owner_control;
+alter function app.public_deposit_registry_onewin_v2() owner to postgres;
+revoke all on function app.public_deposit_registry_onewin_v2()
+  from public,anon,authenticated,service_role,
+    fetanagent_owner_control,fetanagent_owner_control_runtime;
 
-comment on function app.public_deposit_registry() is
-  'Read-only platform and provider facts. 1win availability requires its guarded route and ready runtime; no receiver or customer data is returned.';
+comment on function app.public_deposit_registry_onewin_v2() is
+  'Staged read-only 1win route and provider projection. Owner EXECUTE is granted only after its successor runtime is deployed.';
 
 commit;

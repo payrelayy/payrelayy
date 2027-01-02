@@ -623,6 +623,9 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
         + (to_regprocedure('app.get_owner_receiver_sms_device_status(uuid)') is not null)::integer
         + (to_regprocedure('app.public_deposit_registry()') is not null)::integer
         + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.public_deposit_registry_onewin_v2()')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
             to_regprocedure('app.list_owner_cbe_bank_submitted_payments(uuid,text,integer,integer)')::oid,
             'execute'), false)::integer
         + (to_regprocedure('app.owner_candidate_requires_pause_review(uuid,text,uuid)') is not null)::integer
@@ -777,6 +780,7 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
           ,'app.set_owner_provider_deposit_control(uuid,uuid,text,boolean)'::regprocedure
           ,'app.public_provider_deposit_controls()'::regprocedure
           ,coalesce(to_regprocedure('app.public_deposit_registry()')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.public_deposit_registry_onewin_v2()')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.get_owner_deposit_availability(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.set_owner_deposit_availability(uuid,uuid,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.get_owner_onewin_route_control(uuid)')::oid, 0::oid)

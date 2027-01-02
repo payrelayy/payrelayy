@@ -11551,16 +11551,37 @@ describe('production deposit policy cutovers', () => {
         { entry_kind: 'platform', code: 'kemerbet', display_name: 'KemerBet' },
         { entry_kind: 'platform', code: 'onewin', display_name: '1win' },
       ]);
+      expect(
+        result.rows.find((row) => row.entry_kind === 'platform' && row.code === 'onewin')
+          ?.accepting,
+      ).toBeNull();
+      const versioned = await postCutoverClient.query<{
+        entry_kind: string;
+        code: string;
+        accepting: boolean | null;
+      }>('select entry_kind,code,accepting from app.public_deposit_registry_onewin_v2()');
+      expect(
+        versioned.rows.find((row) => row.entry_kind === 'platform' && row.code === 'onewin')
+          ?.accepting,
+      ).toBe(false);
       const grants = await postCutoverClient.query<{
         owner_allowed: boolean;
         anon_denied: boolean;
+        owner_v2_denied: boolean;
+        anon_v2_denied: boolean;
       }>(
         `select pg_catalog.has_function_privilege('fetanagent_owner_control',
           'app.public_deposit_registry()', 'execute') as owner_allowed,
           not pg_catalog.has_function_privilege('anon',
-          'app.public_deposit_registry()', 'execute') as anon_denied`,
+          'app.public_deposit_registry()', 'execute') as anon_denied,
+          not pg_catalog.has_function_privilege('fetanagent_owner_control_runtime',
+          'app.public_deposit_registry_onewin_v2()', 'execute') as owner_v2_denied,
+          not pg_catalog.has_function_privilege('anon',
+          'app.public_deposit_registry_onewin_v2()', 'execute') as anon_v2_denied`,
       );
-      expect(grants.rows).toEqual([{ owner_allowed: true, anon_denied: true }]);
+      expect(grants.rows).toEqual([
+        { owner_allowed: true, anon_denied: true, owner_v2_denied: true, anon_v2_denied: true },
+      ]);
       expect(JSON.stringify(result.rows)).not.toContain('receiver_account');
     } finally {
       await postCutoverClient.query('rollback');

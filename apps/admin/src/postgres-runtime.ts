@@ -23,6 +23,7 @@ import { PostgresOwnerReceiverSmsOldPayments } from './owner-receiver-sms-old-pa
 import { PostgresOwnerManualPayments } from './owner-manual-payments.js';
 import { PostgresOwnerOnewinPaymentReviews } from './owner-onewin-payment-reviews.js';
 import { PostgresOwnerOnewinRouteControl } from './owner-onewin-route-control.js';
+import { PostgresOwnerKemerbetRouteControl } from './owner-kemerbet-route-control.js';
 import { PostgresOwnerTelebirrTransactions } from './owner-telebirr-transactions.js';
 import { PostgresOwnerSupportContact } from './owner-support-contact.js';
 import { PostgresOwnerKemerbetSignin } from './owner-kemerbet-signin.js';
@@ -92,6 +93,8 @@ export interface OwnerControlPostgresRuntime {
         >)
     | undefined;
   readonly onewinRouteControl?: Pick<PostgresOwnerOnewinRouteControl, 'get' | 'set'> | undefined;
+  readonly kemerbetRouteControl?:
+    Pick<PostgresOwnerKemerbetRouteControl, 'get' | 'set'> | undefined;
   readonly telebirrTransactions?: Pick<PostgresOwnerTelebirrTransactions, 'list'> | undefined;
   readonly supportContact?:
     Pick<PostgresOwnerSupportContact, 'get' | 'set' | 'publicContact'> | undefined;
@@ -626,6 +629,9 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
             to_regprocedure('app.public_deposit_registry_onewin_v2()')::oid,
             'execute'), false)::integer
         + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.public_deposit_registry_platform_v3()')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
             to_regprocedure('app.list_owner_cbe_bank_submitted_payments(uuid,text,integer,integer)')::oid,
             'execute'), false)::integer
         + (to_regprocedure('app.owner_candidate_requires_pause_review(uuid,text,uuid)') is not null)::integer
@@ -639,6 +645,12 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
             'execute'), false)::integer
         + coalesce(has_function_privilege(current_user,
             to_regprocedure('app.set_owner_onewin_route_control(uuid,uuid,boolean,timestamptz)')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.get_owner_kemerbet_route_control(uuid)')::oid,
+            'execute'), false)::integer
+        + coalesce(has_function_privilege(current_user,
+            to_regprocedure('app.set_owner_kemerbet_route_control(uuid,uuid,boolean,timestamptz)')::oid,
             'execute'), false)::integer
         + coalesce(has_function_privilege(current_user,
             to_regprocedure('app.list_owner_onewin_review_cases(integer,integer)')::oid,
@@ -781,10 +793,13 @@ export const OWNER_CONTROL_PREFLIGHT_SQL = `
           ,'app.public_provider_deposit_controls()'::regprocedure
           ,coalesce(to_regprocedure('app.public_deposit_registry()')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.public_deposit_registry_onewin_v2()')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.public_deposit_registry_platform_v3()')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.get_owner_deposit_availability(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.set_owner_deposit_availability(uuid,uuid,boolean)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.get_owner_onewin_route_control(uuid)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.set_owner_onewin_route_control(uuid,uuid,boolean,timestamptz)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.get_owner_kemerbet_route_control(uuid)')::oid, 0::oid)
+          ,coalesce(to_regprocedure('app.set_owner_kemerbet_route_control(uuid,uuid,boolean,timestamptz)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.list_owner_onewin_review_cases(integer,integer)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.decide_owner_onewin_review_case(uuid,uuid,text,text)')::oid, 0::oid)
           ,coalesce(to_regprocedure('app.complete_owner_onewin_manual_credit(uuid,uuid,boolean)')::oid, 0::oid)
@@ -950,6 +965,9 @@ export async function createOwnerControlPostgresRuntime(
       query: async (sql, values) => pool.query(sql, [...values]),
     }),
     onewinRouteControl: new PostgresOwnerOnewinRouteControl({
+      query: async (sql, values) => pool.query(sql, [...values]),
+    }),
+    kemerbetRouteControl: new PostgresOwnerKemerbetRouteControl({
       query: async (sql, values) => pool.query(sql, [...values]),
     }),
     telebirrTransactions: new PostgresOwnerTelebirrTransactions({

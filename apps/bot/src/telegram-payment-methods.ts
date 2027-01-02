@@ -10,6 +10,7 @@ export interface TelegramPaymentMethods {
 
 interface TelegramCatalogFlags {
   readonly methods: TelegramPaymentMethods;
+  readonly kemerbetAvailable: boolean;
   readonly onewinAvailable: boolean;
 }
 
@@ -119,7 +120,7 @@ function catalogFlags(value: unknown): TelegramCatalogFlags | undefined {
       methodCodes.has(method.code) ||
       (!isImplementedDepositRoute('kemerbet', method.code) &&
         (method.implemented || method.accepting)) ||
-      (method.accepting && (!method.implemented || !kemerbetAvailable))
+      (method.accepting && !method.implemented)
     )
       return undefined;
     methodCodes.add(method.code);
@@ -132,8 +133,56 @@ function catalogFlags(value: unknown): TelegramCatalogFlags | undefined {
       cbe_birr: flags.get('cbe_birr')!,
       ...(flags.get('cbe_bank') === true ? { cbe_bank: true } : {}),
     },
+    kemerbetAvailable,
     onewinAvailable,
   };
+}
+
+/** Platform discovery is separate from provider switches. The legacy endpoint
+ * remains a safe fallback while the new catalog is being rolled out. */
+export async function loadTelegramKemerbetAvailability(
+  supportContactUrl: string | undefined,
+  fetchCatalog: typeof fetch = fetch,
+): Promise<boolean> {
+  if (supportContactUrl === undefined) return true;
+  if (supportContactUrl !== BOT_PUBLIC_SUPPORT_CONTACT_URL) return false;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1200);
+  try {
+    try {
+      const response = await fetchCatalog(CATALOG_URL, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      const flags = catalogFlags(await boundedJson(response, 4096));
+      if (flags) return flags.kemerbetAvailable;
+    } catch {
+      // The old public method endpoint remains safe during staged rollout.
+    }
+    const response = await fetchCatalog(PAYMENT_METHODS_URL, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const methods = legacyFlags(await boundedJson(response, 512));
+    // The legacy response has no platform field. Two Off payment methods do
+    // not imply that KemerBet's Play, Withdraw, or ID actions are Off.
+    return methods !== undefined;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
 }
 
 /** Discovery fails closed; the legacy method endpoint cannot advertise a credit platform. */
@@ -195,9 +244,12 @@ export async function loadTelegramPaymentMethods(
       const catalog = catalogFlags(await boundedJson(await request(CATALOG_URL), 4096));
       if (catalog)
         return Object.freeze({
-          telebirr: catalog.methods.telebirr,
-          cbe_birr: receiverSmsCandidateEnabled && catalog.methods.cbe_birr,
-          ...(cbeBankCandidateEnabled && catalog.methods.cbe_bank ? { cbe_bank: true } : {}),
+          telebirr: catalog.kemerbetAvailable && catalog.methods.telebirr,
+          cbe_birr:
+            catalog.kemerbetAvailable && receiverSmsCandidateEnabled && catalog.methods.cbe_birr,
+          ...(catalog.kemerbetAvailable && cbeBankCandidateEnabled && catalog.methods.cbe_bank
+            ? { cbe_bank: true }
+            : {}),
         });
     } catch {
       // The old endpoint stays authoritative while the catalog is rolled out.

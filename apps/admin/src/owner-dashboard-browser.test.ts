@@ -6716,7 +6716,7 @@ describe('read-only 1win Owner reviews', () => {
 });
 
 describe('separate 1win platform control', () => {
-  it('stays hidden without a grant and never changes shared payment switches', async () => {
+  it('stays disabled without a grant and never changes shared payment switches', async () => {
     const browser = ownerBrowserHarness(503, {
       fetchOverride: (url) =>
         url === '/v1/owner/onewin-route-control'
@@ -6725,7 +6725,8 @@ describe('separate 1win platform control', () => {
     });
     await browser.signIn();
     await browser.call('loadOnewinRouteControl');
-    expect(browser.element('#onewin-route-card').hidden).toBe(true);
+    expect(browser.element('#onewin-route-card').hidden).toBe(false);
+    expect(browser.element('#onewin-route-status').textContent).toContain('unavailable');
     expect(browser.element('#onewin-route-toggle').disabled).toBe(true);
     expect(
       browser.fetchCalls.some(
@@ -6801,6 +6802,61 @@ describe('separate 1win platform control', () => {
     expect(
       browser.fetchCalls.filter(
         ({ url, init }) => url === '/v1/owner/onewin-route-control' && init.method === 'POST',
+      ),
+    ).toHaveLength(2);
+    expect(
+      browser.fetchCalls.some(
+        ({ url, init }) => url === '/v1/owner/payment-methods' && init.method === 'POST',
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('separate KemerBet platform control', () => {
+  it('shows a disabled card when the database grant is unavailable', async () => {
+    const browser = ownerBrowserHarness(503, {
+      fetchOverride: (url) =>
+        url === '/v1/owner/kemerbet-route-control'
+          ? response(503, { error: 'owner_control_unavailable' })
+          : undefined,
+    });
+    await browser.signIn();
+    await browser.call('loadKemerbetRouteControl');
+    expect(browser.element('#kemerbet-route-card').hidden).toBe(false);
+    expect(browser.element('#kemerbet-route-status').textContent).toContain('unavailable');
+    expect(browser.element('#kemerbet-route-toggle').disabled).toBe(true);
+  });
+
+  it('uses a fresh revision to turn KemerBet Off and On without changing payment switches', async () => {
+    let enabled = true;
+    let changedAt = '2027-01-01T12:00:00.000Z';
+    const browser = ownerBrowserHarness(503, {
+      confirm: true,
+      fetchOverride: (url, init) => {
+        if (url !== '/v1/owner/kemerbet-route-control') return undefined;
+        if (init.method === 'GET')
+          return response(200, { control: { enabled, changedAt, readinessCode: 'ready' } });
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        expect(body).toMatchObject({
+          confirmation: 'owner_confirmed_kemerbet_route_control',
+          enabled: !enabled,
+          expectedChangedAt: changedAt,
+        });
+        enabled = !enabled;
+        changedAt = enabled ? '2027-01-01T12:02:00.000Z' : '2027-01-01T12:01:00.000Z';
+        return response(200, { enabled });
+      },
+    });
+    await browser.signIn();
+    await browser.call('loadKemerbetRouteControl');
+    expect(browser.element('#kemerbet-route-toggle').textContent).toBe('Turn off KemerBet');
+    await browser.call('setKemerbetRouteControl');
+    expect(browser.element('#kemerbet-route-toggle').textContent).toBe('Turn on KemerBet');
+    await browser.call('setKemerbetRouteControl');
+    expect(browser.element('#kemerbet-route-toggle').textContent).toBe('Turn off KemerBet');
+    expect(
+      browser.fetchCalls.filter(
+        ({ url, init }) => url === '/v1/owner/kemerbet-route-control' && init.method === 'POST',
       ),
     ).toHaveLength(2);
     expect(

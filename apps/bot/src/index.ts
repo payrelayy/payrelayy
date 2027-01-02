@@ -50,6 +50,7 @@ import {
   TELEGRAM_PAYMENT_SUBMISSION_UNCONFIRMED_TEXT,
 } from './telegram-customer-copy.js';
 import {
+  loadTelegramKemerbetAvailability,
   loadTelegramOnewinAvailability,
   loadTelegramPaymentMethods,
 } from './telegram-payment-methods.js';
@@ -249,7 +250,8 @@ async function availableButtonsWithPlayAndWithdrawal(
   hasSavedPlayer: boolean,
   playEligible: boolean,
 ): Promise<PrivateTelegramMenuButton[]> {
-  const [availableButtons, playUrl, withdrawalUrl] = await Promise.all([
+  const [platformAvailable, availableButtons, playUrl, withdrawalUrl] = await Promise.all([
+    platformCode === 'kemerbet' ? kemerbetDiscoveryEnabled() : Promise.resolve(true),
     availableMenuButtons(buttons),
     playEligible
       ? loadTelegramPlatformPlayLink(platformCode, config.supportContactUrl)
@@ -258,6 +260,7 @@ async function availableButtonsWithPlayAndWithdrawal(
       ? loadTelegramWithdrawalContact(config.supportContactUrl)
       : Promise.resolve(null),
   ]);
+  if (!platformAvailable) return [];
   return [
     ...availableButtons,
     ...(playUrl ? [{ text: PLAY_BUTTON_TEXT, url: playUrl }] : []),
@@ -408,10 +411,15 @@ async function onewinDiscoveryEnabled(): Promise<boolean> {
     (await loadTelegramOnewinAvailability(config.supportContactUrl, fetch))
   );
 }
+async function kemerbetDiscoveryEnabled(): Promise<boolean> {
+  return loadTelegramKemerbetAvailability(config.supportContactUrl, fetch);
+}
+const kemerbetHiddenText =
+  'KemerBet is unavailable right now. If you already paid, keep your receipt and contact /support.';
 const onewinHiddenText =
-  '1win deposits are unavailable right now. Tap Switch to KemerBet. If you already paid, contact /support.';
+  '1win is unavailable right now. If you already paid, keep your receipt and contact /support.';
 const onewinReturnGuidanceText =
-  '1win deposits are unavailable right now. Tap Switch to KemerBet. If you already paid, contact /support.';
+  '1win is unavailable right now. If you already paid, keep your receipt and contact /support.';
 const onewinOpenSessionSupportText =
   '⚠️ This chat has an earlier 1win request. Keep its receipt and contact /support if you already paid.';
 const KEMERBET_OPEN_MENU_CALLBACK_DATA = 'platform.kemerbet.open.v1';
@@ -443,13 +451,34 @@ async function replyOnewinRouteSupport(
 }
 
 async function hiddenOnewinKeyboard(): Promise<InlineKeyboard> {
-  const keyboard = new InlineKeyboard().text(
-    '🔄 Switch to KemerBet',
-    TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
-  );
+  const keyboard = new InlineKeyboard();
+  const showKemerbet = await kemerbetDiscoveryEnabled();
+  if (showKemerbet) keyboard.text('🔄 Switch to KemerBet', TELEGRAM_KEMERBET_MENU_CALLBACK_DATA);
   const contact = await supportContact.resolve();
-  if (contact) keyboard.row().url('💬 Support', contact);
+  if (contact) {
+    if (showKemerbet) keyboard.row();
+    keyboard.url('💬 Support', contact);
+  }
   return keyboard;
+}
+
+async function hiddenKemerbetKeyboard(): Promise<InlineKeyboard | undefined> {
+  const keyboard = new InlineKeyboard();
+  const showOnewin = await onewinDiscoveryEnabled();
+  if (showOnewin) keyboard.text('🔄 Switch to 1win', TELEGRAM_ONEWIN_MENU_CALLBACK_DATA);
+  const contact = await supportContact.resolve();
+  if (contact) {
+    if (showOnewin) keyboard.row();
+    keyboard.url('💬 Support', contact);
+  }
+  return showOnewin || contact ? keyboard : undefined;
+}
+
+async function replyKemerbetUnavailable(
+  reply: (text: string, options?: { reply_markup: InlineKeyboard }) => Promise<unknown>,
+): Promise<void> {
+  const keyboard = await hiddenKemerbetKeyboard();
+  await reply(kemerbetHiddenText, keyboard ? { reply_markup: keyboard } : undefined);
 }
 
 async function replyDepositMediaEnqueueFailure(
@@ -487,6 +516,10 @@ async function selectKemerbetForExplicitChoice(
     >,
   ) => void,
 ): Promise<boolean> {
+  if (!(await kemerbetDiscoveryEnabled())) {
+    await replyKemerbetUnavailable(reply);
+    return false;
+  }
   let descriptor = checkedDescriptor;
   if (config.onewinCustomerFlowEnabled) {
     const modeAction = reduceDepositPlatformModeProbeAction(metadata);
@@ -930,9 +963,20 @@ bot.on('message', async (context) => {
       context.chat?.type === 'private' &&
       context.from?.id === context.chat.id
     ) {
-      const keyboard = new InlineKeyboard().text('KemerBet', TELEGRAM_KEMERBET_MENU_CALLBACK_DATA);
-      if (await onewinDiscoveryEnabled())
-        keyboard.row().text('1win', TELEGRAM_ONEWIN_MENU_CALLBACK_DATA);
+      const [showKemerbet, showOnewin] = await Promise.all([
+        kemerbetDiscoveryEnabled(),
+        onewinDiscoveryEnabled(),
+      ]);
+      if (!showKemerbet && !showOnewin) {
+        await replyKemerbetUnavailable((replyText, options) => context.reply(replyText, options));
+        return;
+      }
+      const keyboard = new InlineKeyboard();
+      if (showKemerbet) keyboard.text('KemerBet', TELEGRAM_KEMERBET_MENU_CALLBACK_DATA);
+      if (showOnewin) {
+        if (showKemerbet) keyboard.row();
+        keyboard.text('1win', TELEGRAM_ONEWIN_MENU_CALLBACK_DATA);
+      }
       await context.reply('Choose your platform:', { reply_markup: keyboard });
       return;
     }
@@ -1046,6 +1090,10 @@ bot.on('message', async (context) => {
           );
           return;
         }
+      }
+      if (!(await kemerbetDiscoveryEnabled())) {
+        await replyKemerbetUnavailable((replyText, options) => context.reply(replyText, options));
+        return;
       }
       await deliverPlayerAction(rootAction, (replyText, keyboard) =>
         context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
@@ -1441,6 +1489,10 @@ bot.on('message', async (context) => {
       playerValidationEnabled: config.playerValidationIntakeEnabled,
     });
     if (standalonePlayerId) {
+      if (!(await kemerbetDiscoveryEnabled())) {
+        await replyKemerbetUnavailable((replyText, options) => context.reply(replyText, options));
+        return;
+      }
       await deliverPlayerAction(standalonePlayerId, (replyText, keyboard) =>
         context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
       );
@@ -1453,6 +1505,10 @@ bot.on('message', async (context) => {
       playerValidationEnabled: config.playerValidationIntakeEnabled,
     });
     if (destinationSubmission) {
+      if (!(await kemerbetDiscoveryEnabled())) {
+        await replyKemerbetUnavailable((replyText, options) => context.reply(replyText, options));
+        return;
+      }
       if (destinationSubmission.kind === 'action') {
         await deliverPlayerAction(destinationSubmission.action, (replyText, keyboard) =>
           context.reply(replyText, replyOptions(keyboard, replyText)),
@@ -1468,6 +1524,10 @@ bot.on('message', async (context) => {
       context.from?.id === context.chat.id &&
       !context.from.is_bot
     ) {
+      if (!(await kemerbetDiscoveryEnabled())) {
+        await replyKemerbetUnavailable((replyText, options) => context.reply(replyText, options));
+        return;
+      }
       const selection = selectTelegramProofMedia(context.message);
       if (selection.kind !== 'selected') {
         await context.reply(
@@ -1753,6 +1813,10 @@ bot.on('message', async (context) => {
     ) {
       const playerIdAction = reduceTelegramPlayerIdTextAction({ ...metadata, text });
       if (playerIdAction) {
+        if (!(await kemerbetDiscoveryEnabled())) {
+          await replyKemerbetUnavailable((replyText, options) => context.reply(replyText, options));
+          return;
+        }
         await deliverPlayerAction(playerIdAction, (replyText, keyboard) =>
           context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
         );
@@ -1846,6 +1910,10 @@ if (playerActions.enabled) {
       reduceTelegramPlayerRegistrationCallbackAction(callbackMetadata);
     await context.answerCallbackQuery();
     if (kemerbetOpenMenuAction) {
+      if (!(await kemerbetDiscoveryEnabled())) {
+        await replyKemerbetUnavailable((replyText, options) => context.reply(replyText, options));
+        return;
+      }
       const modeAction = reduceDepositPlatformModeProbeAction(callbackMetadata);
       let mode: TelegramPrivateActionResult | undefined;
       try {

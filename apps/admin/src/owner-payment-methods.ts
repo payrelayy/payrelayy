@@ -105,7 +105,7 @@ function registryRow(value: unknown): Record<string, unknown> {
     // database revisions may still return null, which must remain Off.
     if (
       row.adapter_key !== null ||
-      (row.code === 'onewin'
+      (row.code === 'onewin' || row.code === 'kemerbet'
         ? row.accepting !== null && typeof row.accepting !== 'boolean'
         : row.accepting !== null)
     )
@@ -283,31 +283,17 @@ export class PostgresOwnerPaymentMethods {
 
   async publicStatus(): Promise<Readonly<Record<'telebirr' | 'cbe_birr', boolean>>> {
     try {
-      const result = await this.database.query(
-        'select provider_code, accepting from app.public_provider_deposit_controls()',
-        [],
+      const catalog = await this.publicCatalog();
+      const flags = new Map(catalog.methods.map((method) => [method.code, method.accepting]));
+      if (!flags.has('telebirr') || !flags.has('cbe_birr'))
+        throw new OwnerPaymentMethodsUnavailableError();
+      const kemerbetAvailable = catalog.platforms.some(
+        (platform) => platform.code === 'kemerbet' && platform.available,
       );
-      if (
-        result.rows.length < 2 ||
-        result.rows.length > Object.keys(IMPLEMENTED_PAYMENT_METHOD_CAPABILITIES).length
-      )
-        throw new OwnerPaymentMethodsUnavailableError();
-      const values: Partial<Record<PaymentMethodCode, boolean>> = {};
-      for (const row of result.rows) {
-        if (!row || typeof row !== 'object' || Array.isArray(row))
-          throw new OwnerPaymentMethodsUnavailableError();
-        const item = row as Record<string, unknown>;
-        if (
-          !isImplementedPaymentMethodCode(item.provider_code) ||
-          typeof item.accepting !== 'boolean' ||
-          item.provider_code in values
-        )
-          throw new OwnerPaymentMethodsUnavailableError();
-        values[item.provider_code] = item.accepting;
-      }
-      if (values.telebirr === undefined || values.cbe_birr === undefined)
-        throw new OwnerPaymentMethodsUnavailableError();
-      return Object.freeze({ telebirr: values.telebirr, cbe_birr: values.cbe_birr });
+      return Object.freeze({
+        telebirr: kemerbetAvailable && flags.get('telebirr')!,
+        cbe_birr: kemerbetAvailable && flags.get('cbe_birr')!,
+      });
     } catch {
       throw new OwnerPaymentMethodsUnavailableError();
     }
@@ -315,6 +301,22 @@ export class PostgresOwnerPaymentMethods {
 
   async publicCatalog(): Promise<PublicDepositCatalog> {
     try {
+      const platformGrant = await this.database.query(
+        `select coalesce(pg_catalog.has_function_privilege(current_user,
+          pg_catalog.to_regprocedure('app.public_deposit_registry_platform_v3()'),
+          'EXECUTE'), false) as allowed`,
+        [],
+      );
+      if (
+        platformGrant.rows.length !== 1 ||
+        !platformGrant.rows[0] ||
+        typeof platformGrant.rows[0] !== 'object' ||
+        Array.isArray(platformGrant.rows[0]) ||
+        Object.keys(platformGrant.rows[0]).join(',') !== 'allowed' ||
+        typeof (platformGrant.rows[0] as { allowed?: unknown }).allowed !== 'boolean'
+      )
+        throw new OwnerPaymentMethodsUnavailableError();
+      const platformReady = (platformGrant.rows[0] as { allowed: boolean }).allowed;
       // The versioned projection is installed before the successor Owner app,
       // then granted only after its exact function allowlist is deployed.
       const versionGrant = await this.database.query(
@@ -335,7 +337,7 @@ export class PostgresOwnerPaymentMethods {
       const versionReady = (versionGrant.rows[0] as { allowed: boolean }).allowed;
       const result = await this.database.query(
         `select entry_kind, code, display_name, adapter_key, record_status, accepting
-           from app.${versionReady ? 'public_deposit_registry_onewin_v2' : 'public_deposit_registry'}()`,
+           from app.${platformReady ? 'public_deposit_registry_platform_v3' : versionReady ? 'public_deposit_registry_onewin_v2' : 'public_deposit_registry'}()`,
         [],
       );
       if (result.rows.length < 3 || result.rows.length > 64)
@@ -353,12 +355,6 @@ export class PostgresOwnerPaymentMethods {
         new Set(methods.map((row) => row.code)).size !== methods.length
       )
         throw new OwnerPaymentMethodsUnavailableError();
-      const kemerbetReady = platforms.some(
-        (row) =>
-          row.code === 'kemerbet' &&
-          isCreditPlatformCatalogReady(row.code) &&
-          row.record_status === 'active',
-      );
       return Object.freeze({
         version: 1,
         platforms: Object.freeze(
@@ -369,7 +365,9 @@ export class PostgresOwnerPaymentMethods {
               available:
                 isCreditPlatformCatalogReady(row.code) &&
                 row.record_status === 'active' &&
-                (row.code !== 'onewin' || row.accepting === true),
+                (row.code === 'onewin'
+                  ? row.accepting === true
+                  : row.code !== 'kemerbet' || !platformReady || row.accepting === true),
             }),
           ),
         ),
@@ -381,11 +379,7 @@ export class PostgresOwnerPaymentMethods {
             return Object.freeze({
               code: row.code as string,
               displayName: row.display_name as string,
-              accepting:
-                implemented &&
-                kemerbetReady &&
-                row.record_status === 'active' &&
-                row.accepting === true,
+              accepting: implemented && row.record_status === 'active' && row.accepting === true,
               implemented,
             });
           }),

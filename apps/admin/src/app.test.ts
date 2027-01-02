@@ -24,6 +24,7 @@ import {
 import { OWNER_DASHBOARD_JAVASCRIPT } from './owner-dashboard.js';
 import { OwnerManualPaymentConflictError } from './owner-manual-payments.js';
 import { OwnerOnewinRouteConflictError } from './owner-onewin-route-control.js';
+import { OwnerKemerbetRouteConflictError } from './owner-kemerbet-route-control.js';
 import {
   OwnerCompanionDevicePairingNotReadyError,
   type OwnerCompanionDevicePairingReceipt,
@@ -314,6 +315,58 @@ describe('separate read-only 1win Owner reviews', () => {
       expect(updated.json()).toEqual({ enabled: true });
       expect(set).toHaveBeenCalledWith(authUserId, requestId, true, changedAt);
       set.mockRejectedValueOnce(new OwnerOnewinRouteConflictError());
+      expect((await app.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(409);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('guards the KemerBet platform switch separately from payment methods', async () => {
+    const requestId = '77777777-7777-4777-8777-777777777777';
+    const changedAt = '2027-01-01T12:00:00.000Z';
+    const get = vi.fn(async () => ({ enabled: true, changedAt, readinessCode: 'ready' as const }));
+    const set = vi.fn(async () => false);
+    const app = buildOwnerControlApp(config(false, false, 'production'), {
+      fetch: verifiedAuthFetch(),
+      runtime: runtime({ kemerbetRouteControl: { get, set } }),
+    });
+    const url = '/v1/owner/kemerbet-route-control';
+    const headers = {
+      authorization: `Bearer ${bearer}`,
+      'content-type': 'application/json',
+      origin: 'http://127.0.0.1:3002',
+      'x-fetanagent-owner-csrf': 'owner-kemerbet-route-v1',
+      'x-idempotency-key': requestId,
+    };
+    const payload = {
+      confirmation: 'owner_confirmed_kemerbet_route_control',
+      enabled: false,
+      expectedChangedAt: changedAt,
+      requestId,
+    };
+    try {
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(403);
+      expect(
+        (
+          await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${bearer}` } })
+        ).json(),
+      ).toEqual({ control: { enabled: true, changedAt, readinessCode: 'ready' } });
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url,
+            headers: { ...headers, 'x-fetanagent-owner-csrf': 'owner-payment-methods-v1' },
+            payload,
+          })
+        ).statusCode,
+      ).toBe(400);
+      expect(set).not.toHaveBeenCalled();
+      const updated = await app.inject({ method: 'POST', url, headers, payload });
+      expect(updated.statusCode).toBe(200);
+      expect(updated.json()).toEqual({ enabled: false });
+      expect(set).toHaveBeenCalledWith(authUserId, requestId, false, changedAt);
+      set.mockRejectedValueOnce(new OwnerKemerbetRouteConflictError());
       expect((await app.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(409);
     } finally {
       await app.close();

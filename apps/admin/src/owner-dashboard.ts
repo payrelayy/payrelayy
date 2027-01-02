@@ -728,6 +728,31 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
           </form>
         </section>
 
+        <section class="review-section" aria-labelledby="platform-controls-title">
+          <div class="panel-heading">
+            <div>
+              <p class="status-ok">Your platforms</p>
+              <h2 id="platform-controls-title">Platforms</h2>
+            </div>
+          </div>
+          <p class="receipt-label">Turn a platform Off to hide its customer actions and pause new deposits. Existing paid cases, Owner reviews, and credit reconciliation remain available. Payment methods have separate switches below.</p>
+          <div class="request-card payment-method-card" id="kemerbet-route-card" hidden>
+            <h3>KemerBet</h3>
+            <p id="kemerbet-route-status" role="status" aria-live="polite"></p>
+            <div class="request-actions">
+              <button id="kemerbet-route-toggle" type="button" disabled>Checking…</button>
+              <button class="secondary" id="kemerbet-route-refresh" type="button">Refresh KemerBet</button>
+            </div>
+          </div>
+          <div class="request-card payment-method-card" id="onewin-route-card" hidden>
+            <h3>1win</h3>
+            <p id="onewin-route-status" role="status" aria-live="polite"></p>
+            <div class="request-actions">
+              <button id="onewin-route-toggle" type="button" disabled>Checking…</button>
+              <button class="secondary" id="onewin-route-refresh" type="button">Refresh 1win</button>
+            </div>
+          </div>
+        </section>
         <section class="review-section" aria-labelledby="payment-methods-title">
           <div class="panel-heading">
             <div>
@@ -744,15 +769,6 @@ export function ownerDashboardHtml(runtime: Extract<OwnerControlRuntimeConfig, {
           </div>
           <div class="request-list" id="payment-methods-list"></div>
           <p class="request-meta" id="payment-methods-feedback" role="status" aria-live="polite">Sign in to load payment methods.</p>
-          <div class="request-card payment-method-card" id="onewin-route-card" hidden>
-            <h3>1win platform</h3>
-            <p class="request-meta">This controls new 1win deposits. The TeleBirr, CBE Birr, and CBE Bank switches above still apply to each payment method.</p>
-            <p id="onewin-route-status" role="status" aria-live="polite"></p>
-            <div class="request-actions">
-              <button id="onewin-route-toggle" type="button" disabled>Checking…</button>
-              <button class="secondary" id="onewin-route-refresh" type="button">Refresh 1win</button>
-            </div>
-          </div>
         </section>
         <section class="review-section" aria-labelledby="receiver-title">
           <div class="panel-heading">
@@ -1777,6 +1793,12 @@ const onewinRouteToggle = document.querySelector('#onewin-route-toggle');
 const onewinRouteRefresh = document.querySelector('#onewin-route-refresh');
 let onewinRouteControl = null;
 let onewinRouteBusy = false;
+const kemerbetRouteCard = document.querySelector('#kemerbet-route-card');
+const kemerbetRouteStatus = document.querySelector('#kemerbet-route-status');
+const kemerbetRouteToggle = document.querySelector('#kemerbet-route-toggle');
+const kemerbetRouteRefresh = document.querySelector('#kemerbet-route-refresh');
+let kemerbetRouteControl = null;
+let kemerbetRouteBusy = false;
 const receiverForm = document.querySelector('#receiver-form');
 const receiverDisplayNameForm = document.querySelector('#receiver-display-name-form');
 const receiverDisplayNameStatus = document.querySelector('#receiver-display-name-status');
@@ -3257,6 +3279,11 @@ function clearPaymentMethods() {
   onewinRouteCard.hidden = true;
   onewinRouteToggle.disabled = true;
   onewinRouteStatus.textContent = '';
+  kemerbetRouteControl = null;
+  kemerbetRouteBusy = false;
+  kemerbetRouteCard.hidden = true;
+  kemerbetRouteToggle.disabled = true;
+  kemerbetRouteStatus.textContent = '';
 }
 
 function updateKemerbetAgentProfileStatus() {
@@ -5252,6 +5279,107 @@ function validDepositAvailability(value) {
     typeof value.changedAt === 'string' && Number.isFinite(Date.parse(value.changedAt));
 }
 
+const kemerbetRouteReadiness = {
+  ready: 'Ready',
+  catalog_unavailable: 'KemerBet deposit catalog unavailable',
+};
+
+function validKemerbetRouteControl(value) {
+  return value && typeof value === 'object' &&
+    Object.keys(value).sort().join(',') === 'changedAt,enabled,readinessCode' &&
+    typeof value.enabled === 'boolean' &&
+    typeof value.changedAt === 'string' &&
+    /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value.changedAt) &&
+    Number.isFinite(Date.parse(value.changedAt)) &&
+    Object.hasOwn(kemerbetRouteReadiness,value.readinessCode);
+}
+
+function renderKemerbetRouteControl(value) {
+  kemerbetRouteControl = value;
+  kemerbetRouteCard.hidden = false;
+  kemerbetRouteStatus.className = value.enabled && value.readinessCode === 'ready'
+    ? 'status-ok' : 'request-meta';
+  kemerbetRouteStatus.textContent = value.enabled
+    ? value.readinessCode === 'ready'
+      ? 'On — KemerBet is available. Each payment method also needs to be On and ready.'
+      : 'On, but unavailable — ' + kemerbetRouteReadiness[value.readinessCode] + '.'
+    : 'Off — KemerBet customer actions and new deposits are paused. Existing claims, reviews, and notices remain available.' +
+      (value.readinessCode === 'ready' ? '' :
+        ' Cannot turn on: ' + kemerbetRouteReadiness[value.readinessCode] + '.');
+  kemerbetRouteToggle.textContent = value.enabled ? 'Turn off KemerBet' : 'Turn on KemerBet';
+  kemerbetRouteToggle.disabled = kemerbetRouteBusy ||
+    (!value.enabled && value.readinessCode !== 'ready');
+}
+
+async function loadKemerbetRouteControl() {
+  if (!accessToken) return;
+  const generation = ownerAuthGeneration;
+  kemerbetRouteRefresh.disabled = true;
+  kemerbetRouteToggle.disabled = true;
+  try {
+    const response = await ownerRequest('/v1/owner/kemerbet-route-control', {
+      method: 'GET', headers: {},
+    });
+    if (!response.ok) throw new Error('kemerbet_route');
+    const payload = await response.json();
+    if (!payload || Object.keys(payload).join(',') !== 'control' ||
+        !validKemerbetRouteControl(payload.control)) throw new Error('kemerbet_route');
+    if (generation !== ownerAuthGeneration || !accessToken) return;
+    renderKemerbetRouteControl(payload.control);
+  } catch (error) {
+    if (generation === ownerAuthGeneration && !isSignedOutError(error)) {
+      kemerbetRouteControl = null;
+      kemerbetRouteCard.hidden = false;
+      kemerbetRouteStatus.textContent = 'KemerBet status is unavailable. Refresh before making a change.';
+      kemerbetRouteToggle.disabled = true;
+    }
+  } finally {
+    if (generation === ownerAuthGeneration) kemerbetRouteRefresh.disabled = false;
+  }
+}
+
+async function setKemerbetRouteControl() {
+  const previous = kemerbetRouteControl;
+  if (!accessToken || !previous || kemerbetRouteBusy || kemerbetRouteToggle.disabled ||
+      (!previous.enabled && previous.readinessCode !== 'ready')) return;
+  const enabled = !previous.enabled;
+  if (!window.confirm(enabled
+      ? 'Turn on KemerBet customer actions and new deposits? Payment methods keep their own On/Off settings.'
+      : 'Turn off KemerBet customer actions and new deposits? Paid cases remain in Owner review. Already fenced credits finish or need reconciliation. Payment methods keep their own settings.')) return;
+  kemerbetRouteBusy = true;
+  kemerbetRouteToggle.disabled = true;
+  kemerbetRouteStatus.textContent = enabled ? 'Checking KemerBet readiness…' : 'Pausing new KemerBet deposits…';
+  const requestId = crypto.randomUUID();
+  try {
+    const response = await ownerRequest('/v1/owner/kemerbet-route-control', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-fetanagent-owner-csrf': 'owner-kemerbet-route-v1',
+        'x-idempotency-key': requestId,
+      },
+      body: JSON.stringify({ confirmation: 'owner_confirmed_kemerbet_route_control',
+        enabled, expectedChangedAt: previous.changedAt, requestId }),
+    });
+    const payload = await response.json();
+    if (!response.ok || !payload || payload.enabled !== enabled)
+      throw new Error(response.status === 409 ? 'kemerbet_route_conflict' : 'kemerbet_route');
+    await loadKemerbetRouteControl();
+    setNotice(enabled ? 'KemerBet platform is on.' :
+      'KemerBet platform is off. Existing paid cases and Owner reviews remain open.');
+  } catch (error) {
+    if (!isSignedOutError(error)) {
+      await loadKemerbetRouteControl();
+      setNotice(error?.message === 'kemerbet_route_conflict'
+        ? 'KemerBet readiness or status changed. Review the refreshed state before trying again.'
+        : 'The KemerBet platform change could not be confirmed. Check its current state before trying again.');
+    }
+  } finally {
+    kemerbetRouteBusy = false;
+    if (kemerbetRouteControl) renderKemerbetRouteControl(kemerbetRouteControl);
+  }
+}
+
 const onewinRouteReadiness = {
   ready: 'Ready',
   catalog_unavailable: '1win deposit catalog unavailable',
@@ -5280,9 +5408,9 @@ function renderOnewinRouteControl(value) {
     ? 'status-ok' : 'request-meta';
   onewinRouteStatus.textContent = value.enabled
     ? value.readinessCode === 'ready'
-      ? 'On — the 1win platform accepts new deposits when each payment method is On.'
+      ? 'On — 1win is available. Each payment method also needs to be On and ready.'
       : 'On, but unavailable — ' + onewinRouteReadiness[value.readinessCode] + '.'
-    : 'Off — new 1win deposits are paused. Existing claims, reviews, and outcome notices remain visible.' +
+    : 'Off — 1win customer actions and new deposits are paused. Existing claims, reviews, and notices remain available.' +
       (value.readinessCode === 'ready' ? '' :
         ' Cannot turn on: ' + onewinRouteReadiness[value.readinessCode] + '.');
   onewinRouteToggle.textContent = value.enabled ? 'Turn off 1win' : 'Turn on 1win';
@@ -5308,7 +5436,8 @@ async function loadOnewinRouteControl() {
   } catch (error) {
     if (generation === ownerAuthGeneration && !isSignedOutError(error)) {
       onewinRouteControl = null;
-      onewinRouteCard.hidden = true;
+      onewinRouteCard.hidden = false;
+      onewinRouteStatus.textContent = '1win status is unavailable. Refresh before making a change.';
       onewinRouteToggle.disabled = true;
     }
   } finally {
@@ -5322,8 +5451,8 @@ async function setOnewinRouteControl() {
       (!previous.enabled && previous.readinessCode !== 'ready')) return;
   const enabled = !previous.enabled;
   if (!window.confirm(enabled
-      ? 'Turn on new 1win deposits? The three payment methods keep their individual On/Off settings.'
-      : 'Turn off new 1win deposits? Already fenced 1win credit actions may still need review. The three payment methods keep their individual On/Off settings.')) return;
+      ? 'Turn on 1win customer actions and new deposits? Payment methods keep their own On/Off settings.'
+      : 'Turn off 1win customer actions and new deposits? Paid cases remain in Owner review. Already fenced credits finish or need reconciliation. Payment methods keep their own settings.')) return;
   onewinRouteBusy = true;
   onewinRouteToggle.disabled = true;
   onewinRouteStatus.textContent = enabled ? 'Checking 1win readiness…' : 'Pausing new 1win deposits…';
@@ -5524,6 +5653,7 @@ async function setDepositAvailability() {
       return;
     }
     await loadPaymentMethods();
+    await loadKemerbetRouteControl();
     await loadSystemOverview();
   } catch (error) {
     if (!isSignedOutError(error)) {
@@ -10803,6 +10933,7 @@ async function loadOwnerPlayerQueues() {
     // Payment methods before the larger dashboard read burst can exhaust its queue.
     await loadReceivers();
     await loadPaymentMethods();
+    await loadKemerbetRouteControl();
     await Promise.all([
       loadOnewinRouteControl(),
       loadBusinessMetrics(),
@@ -11057,6 +11188,8 @@ kemerbetReadinessCohortForm.addEventListener('submit', async (event) => {
 });
 receiverRefreshButton.addEventListener('click', loadReceivers);
 paymentMethodsRefresh.addEventListener('click', loadPaymentMethods);
+kemerbetRouteRefresh.addEventListener('click', () => void loadKemerbetRouteControl());
+kemerbetRouteToggle.addEventListener('click', () => void setKemerbetRouteControl());
 depositAvailabilityToggle.addEventListener('click', () => void setDepositAvailability());
 onewinRouteRefresh.addEventListener('click', () => void loadOnewinRouteControl());
 onewinRouteToggle.addEventListener('click', () => void setOnewinRouteControl());

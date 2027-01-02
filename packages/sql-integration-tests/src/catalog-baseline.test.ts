@@ -1007,6 +1007,8 @@ describe('disposable SQL migration baseline', () => {
         name !== '20270102221000_onewin_new_request_after_submitted_proof.sql' &&
         name !== '20270102222000_onewin_prior_media_settlement_guard.sql' &&
         name !== '20270102223000_restore_media_claim_catalog_search_paths.sql' &&
+        name !== '20270102224000_owner_platform_switches.sql' &&
+        name !== '20270102224100_grant_owner_platform_switches_after_runtime.sql' &&
         name !== '20270101225000_onewin_receiver_sms_settlement.sql' &&
         name !== '20270101225100_onewin_receiver_sms_source_notice.sql' &&
         name !== '20270101226000_onewin_cbe_bank_settlement.sql' &&
@@ -12114,7 +12116,9 @@ describe('production deposit policy cutovers', () => {
         name !== replayRetentionCapacityCheckpointMigrationName &&
         name !== retiredFullReplayKeyMirrorsMigrationName &&
         name !== '20261230130000_bound_cron_run_history.sql' &&
-        name !== '20261230140000_schedule_bounded_cron_run_history.sql',
+        name !== '20261230140000_schedule_bounded_cron_run_history.sql' &&
+        name !== '20270102224000_owner_platform_switches.sql' &&
+        name !== '20270102224100_grant_owner_platform_switches_after_runtime.sql',
     );
     const applied = await postCutoverClient.query<{ filename: string }>(
       'select filename from sql_integration.applied_migrations order by filename',

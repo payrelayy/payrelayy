@@ -54,7 +54,10 @@ import { registerLiveCustomerDepositIntakeSqlTests } from './live-customer-depos
 import { registerLiveDepositExecutionLineageSqlTests } from './live-deposit-execution-lineage.suite.js';
 import { applyMigrationsLexically, listMigrationsLexically } from './migration-runner.js';
 import { registerOwnerKemerbetAgentProfileControlSqlTests } from './owner-kemerbet-agent-profile-control.suite.js';
-import { registerOwnerKemerbetReadinessCohortSqlTests } from './owner-kemerbet-readiness-cohort.suite.js';
+import {
+  prepareActiveReadinessClaimForTest,
+  registerOwnerKemerbetReadinessCohortSqlTests,
+} from './owner-kemerbet-readiness-cohort.suite.js';
 import { registerOwnerReceiverAccountControlSqlTests } from './owner-receiver-account-control.suite.js';
 import { registerOwnerSupportContactSqlTests } from './owner-support-contact.suite.js';
 import { registerPrivateLivePilotOwnerControlSqlTests } from './private-live-pilot-owner-control.suite.js';
@@ -11122,6 +11125,59 @@ describe('production deposit policy cutovers', () => {
 
   afterAll(async () => {
     await postCutoverClient?.end();
+  });
+
+  it('registers 1win with the KemerBet readiness cohort frozen and restores its trigger', async () => {
+    await postCutoverClient.query('begin');
+    try {
+      await postCutoverClient.query("delete from app.platforms where code = 'onewin'");
+      await prepareActiveReadinessClaimForTest(postCutoverClient, postCutoverOwnerAdminId);
+
+      await postCutoverClient.query('savepoint direct_platform_insert');
+      try {
+        await expect(
+          postCutoverClient.query(
+            "insert into app.platforms(code, display_name, status) values ('onewin', '1win', 'active')",
+          ),
+        ).rejects.toThrow(/fixed KemerBet readiness cohort is frozen/iu);
+      } finally {
+        await postCutoverClient.query('rollback to savepoint direct_platform_insert');
+        await postCutoverClient.query('release savepoint direct_platform_insert');
+      }
+
+      const migration = await readFile(
+        join(
+          environment.migrationsDirectory,
+          '20270101214000_register_onewin_platform_for_play.sql',
+        ),
+        'utf8',
+      );
+      expect(migration).toMatch(/^begin;$/mu);
+      expect(migration).toMatch(/\scommit;\s*$/u);
+      await postCutoverClient.query(
+        migration.replace(/^begin;$/mu, '').replace(/\scommit;\s*$/u, ''),
+      );
+      const result = await postCutoverClient.query<{
+        readonly kemerbet_rows: number;
+        readonly onewin_rows: number;
+        readonly readiness_guard_enabled: boolean;
+      }>(`select
+        (select count(*)::integer from app.platforms
+          where code = 'kemerbet' and display_name = 'KemerBet' and status = 'active')
+          as kemerbet_rows,
+        (select count(*)::integer from app.platforms
+          where code = 'onewin' and display_name = '1win' and status = 'active')
+          as onewin_rows,
+        (select tgenabled = 'O' from pg_catalog.pg_trigger
+          where tgrelid = 'app.platforms'::regclass
+            and tgname = 'platforms_serialize_kemerbet_readiness')
+          as readiness_guard_enabled`);
+      expect(result.rows).toEqual([
+        { kemerbet_rows: 1, onewin_rows: 1, readiness_guard_enabled: true },
+      ]);
+    } finally {
+      await postCutoverClient.query('rollback');
+    }
   });
 
   registerRoutineBrokerIdleProbeDraftSqlTests(

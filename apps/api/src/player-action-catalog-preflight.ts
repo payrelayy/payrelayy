@@ -89,6 +89,7 @@ const OPTIONAL_ONEWIN_TEMP_FUNCTIONS = [
   'app.complete_telegram_onewin_outcome(uuid,uuid,text,bigint)',
   'app.begin_telegram_onewin_saved_user_id_change(uuid)',
   'app.reserve_telegram_onewin_combined_v2_followup(uuid,text)',
+  'app.reserve_telegram_onewin_combined_reference_followup(uuid,text,text)',
   'app.admit_telegram_onewin_combined_request(uuid)',
   'app.describe_active_telegram_onewin_combined_request(bigint,bigint)',
   'app.reserve_telegram_onewin_combined_proof_event(uuid,uuid,text,text)',

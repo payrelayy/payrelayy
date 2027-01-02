@@ -83,9 +83,14 @@ export interface OwnerControlPostgresRuntime {
         >)
     | undefined;
   readonly onewinPaymentReviews?:
-    (Pick<PostgresOwnerOnewinPaymentReviews, 'list'> &
-      Partial<Pick<PostgresOwnerOnewinPaymentReviews,
-        'decide' | 'complete' | 'recordFencedOutsideCredit'>>) | undefined;
+    | (Pick<PostgresOwnerOnewinPaymentReviews, 'list'> &
+        Partial<
+          Pick<
+            PostgresOwnerOnewinPaymentReviews,
+            'decide' | 'complete' | 'recordFencedOutsideCredit'
+          >
+        >)
+    | undefined;
   readonly onewinRouteControl?: Pick<PostgresOwnerOnewinRouteControl, 'get' | 'set'> | undefined;
   readonly telebirrTransactions?: Pick<PostgresOwnerTelebirrTransactions, 'list'> | undefined;
   readonly supportContact?:

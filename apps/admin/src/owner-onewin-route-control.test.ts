@@ -11,13 +11,16 @@ const changedAt = '2027-01-01T12:00:00.000Z';
 
 describe('Owner 1win platform route control', () => {
   it('reads only the separate granted 1win status and keeps shared methods out', async () => {
-    const query = vi.fn(async (sql: string) => ({ rows: sql.includes('has_function_privilege')
-      ? [{ allowed: true }]
-      : [{ enabled: false, changed_at: new Date(changedAt), readiness_code: 'ready' }] }));
+    const query = vi.fn(async (sql: string) => ({
+      rows: sql.includes('has_function_privilege')
+        ? [{ allowed: true }]
+        : [{ enabled: false, changed_at: new Date(changedAt), readiness_code: 'ready' }],
+    }));
     const control = new PostgresOwnerOnewinRouteControl({ query });
     expect(await control.get(actor)).toEqual({ enabled: false, changedAt, readinessCode: 'ready' });
     expect(query).toHaveBeenLastCalledWith(
-      'select * from app.get_owner_onewin_route_control($1::uuid)', [actor],
+      'select * from app.get_owner_onewin_route_control($1::uuid)',
+      [actor],
     );
     expect(query.mock.calls.some(([sql]) => sql.includes('provider_deposit_controls'))).toBe(false);
   });
@@ -32,8 +35,9 @@ describe('Owner 1win platform route control', () => {
 
   it('checks the previous timestamp and validates the resulting On or Off value', async () => {
     for (const enabled of [true, false]) {
-      const query = vi.fn(async (sql: string) => ({ rows: sql.includes('has_function_privilege')
-        ? [{ allowed: true }] : [{ enabled }] }));
+      const query = vi.fn(async (sql: string) => ({
+        rows: sql.includes('has_function_privilege') ? [{ allowed: true }] : [{ enabled }],
+      }));
       const control = new PostgresOwnerOnewinRouteControl({ query });
       expect(await control.set(actor, requestId, enabled, changedAt)).toBe(enabled);
       expect(query).toHaveBeenLastCalledWith(
@@ -50,11 +54,13 @@ describe('Owner 1win platform route control', () => {
         throw Object.assign(new Error('stale'), { code: '40001' });
       },
     });
-    await expect(conflict.set(actor, requestId, true, changedAt))
-      .rejects.toBeInstanceOf(OwnerOnewinRouteConflictError);
+    await expect(conflict.set(actor, requestId, true, changedAt)).rejects.toBeInstanceOf(
+      OwnerOnewinRouteConflictError,
+    );
     const mismatch = new PostgresOwnerOnewinRouteControl({
-      query: async (sql) => ({ rows: sql.includes('has_function_privilege')
-        ? [{ allowed: true }] : [{ enabled: false }] }),
+      query: async (sql) => ({
+        rows: sql.includes('has_function_privilege') ? [{ allowed: true }] : [{ enabled: false }],
+      }),
     });
     await expect(mismatch.set(actor, requestId, true, changedAt)).rejects.toThrow('');
   });

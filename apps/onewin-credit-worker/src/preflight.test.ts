@@ -18,7 +18,9 @@ describe('1win credit database boundary', () => {
     expect(sql).toContain('pg_catalog.has_any_column_privilege');
     expect(sql).toContain('not routine.prosecdef');
     expect(sql).toContain("routine.prokind <> 'f'");
-    expect(sql).toContain("routine.proconfig is distinct from array['search_path=pg_catalog, pg_temp']::text[]");
+    expect(sql).toContain(
+      "routine.proconfig is distinct from array['search_path=pg_catalog, pg_temp']::text[]",
+    );
     expect(sql).toContain("owner.rolname is distinct from 'postgres'");
     expect(values).toEqual([ONE_WIN_CREDIT_DATABASE_ROLE, [...ONE_WIN_SQL_SIGNATURES]]);
   });

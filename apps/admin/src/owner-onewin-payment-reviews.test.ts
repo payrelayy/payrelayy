@@ -37,32 +37,34 @@ describe('Owner 1win payment review projection', () => {
       rows: sql.includes('has_function_privilege') ? [{ allowed: true }] : [row],
     }));
     const reviews = new PostgresOwnerOnewinPaymentReviews({ query });
-    expect(await reviews.list(25, 0)).toEqual([{
-      caseId: id,
-      candidateId: id,
-      paymentSessionId: id,
-      userId: '123456789',
-      providerCode: 'cbe_bank',
-      referenceMasked: '***V39R',
-      submittedAt: at.toISOString(),
-      paymentOccurredAt: at.toISOString(),
-      paymentAmountMinor: '10000',
-      receiverAccountId: null,
-      receiverAccountVersion: null,
-      paymentClaimId: null,
-      depositIntentId: null,
-      creditAttemptId: null,
-      attemptStatus: null,
-      finalActionFencedAt: null,
-      reasonCode: 'payment_too_old',
-      status: 'open',
-      createdAt: at.toISOString(),
-      canApprove: false,
-      canReject: false,
-      canComplete: false,
-      canRecordFencedOutsideCredit: false,
-      reviewNoticeStatus: null,
-    }]);
+    expect(await reviews.list(25, 0)).toEqual([
+      {
+        caseId: id,
+        candidateId: id,
+        paymentSessionId: id,
+        userId: '123456789',
+        providerCode: 'cbe_bank',
+        referenceMasked: '***V39R',
+        submittedAt: at.toISOString(),
+        paymentOccurredAt: at.toISOString(),
+        paymentAmountMinor: '10000',
+        receiverAccountId: null,
+        receiverAccountVersion: null,
+        paymentClaimId: null,
+        depositIntentId: null,
+        creditAttemptId: null,
+        attemptStatus: null,
+        finalActionFencedAt: null,
+        reasonCode: 'payment_too_old',
+        status: 'open',
+        createdAt: at.toISOString(),
+        canApprove: false,
+        canReject: false,
+        canComplete: false,
+        canRecordFencedOutsideCredit: false,
+        reviewNoticeStatus: null,
+      },
+    ]);
     expect(query).toHaveBeenLastCalledWith(
       'select * from app.list_owner_onewin_review_cases($1::integer,$2::integer)',
       [25, 0],
@@ -99,7 +101,8 @@ describe('Owner 1win payment review projection', () => {
       const reviews = new PostgresOwnerOnewinPaymentReviews({
         query: async (sql) => ({
           rows: sql.includes('has_function_privilege')
-            ? [{ allowed: true }] : [{ ...row, user_id: userId }],
+            ? [{ allowed: true }]
+            : [{ ...row, user_id: userId }],
         }),
       });
       expect((await reviews.list(25, 0))[0]?.userId).toBe(userId);
@@ -108,14 +111,18 @@ describe('Owner 1win payment review projection', () => {
 
   it('shows paid reviews held after a platform pause or late source', async () => {
     for (const reason of [
-      'platform_off_at_payment', 'platform_off_at_submission',
-      'platform_paused_before_credit', 'method_paused_before_credit',
-      'global_paused_before_credit', 'source_late_after_hold',
+      'platform_off_at_payment',
+      'platform_off_at_submission',
+      'platform_paused_before_credit',
+      'method_paused_before_credit',
+      'global_paused_before_credit',
+      'source_late_after_hold',
     ]) {
       const reviews = new PostgresOwnerOnewinPaymentReviews({
         query: async (sql) => ({
           rows: sql.includes('has_function_privilege')
-            ? [{ allowed: true }] : [{ ...row, reason_code: reason }],
+            ? [{ allowed: true }]
+            : [{ ...row, reason_code: reason }],
         }),
       });
       expect((await reviews.list(25, 0))[0]?.reasonCode).toBe(reason);
@@ -131,16 +138,23 @@ describe('Owner 1win payment review projection', () => {
     });
     const result = await reviews.list(25, 0);
     expect(result[0]).toMatchObject({
-      status: 'awaiting_manual_credit', canApprove: false,
-      canReject: false, canComplete: false, canRecordFencedOutsideCredit: false,
+      status: 'awaiting_manual_credit',
+      canApprove: false,
+      canReject: false,
+      canComplete: false,
+      canRecordFencedOutsideCredit: false,
       reviewNoticeStatus: null,
     });
   });
 
   it('exposes fenced outside credit only for an isolated reviewed 1win attempt', async () => {
     const fenced = {
-      ...row, payment_claim_id: id, deposit_intent_id: id, credit_attempt_id: id,
-      attempt_status: 'review_required', final_action_fenced_at: at,
+      ...row,
+      payment_claim_id: id,
+      deposit_intent_id: id,
+      credit_attempt_id: id,
+      attempt_status: 'review_required',
+      final_action_fenced_at: at,
       can_record_fenced_outside_credit: true,
     };
     const reviews = new PostgresOwnerOnewinPaymentReviews({
@@ -149,8 +163,11 @@ describe('Owner 1win payment review projection', () => {
       }),
     });
     expect((await reviews.list(25, 0))[0]).toMatchObject({
-      canRecordFencedOutsideCredit: true, canApprove: false, canReject: false,
-      attemptStatus: 'review_required', finalActionFencedAt: at.toISOString(),
+      canRecordFencedOutsideCredit: true,
+      canApprove: false,
+      canReject: false,
+      attemptStatus: 'review_required',
+      finalActionFencedAt: at.toISOString(),
     });
   });
 
@@ -160,13 +177,16 @@ describe('Owner 1win payment review projection', () => {
       query: async (sql, values) => {
         calls.push({ sql, values });
         if (sql.includes('has_function_privilege')) return { rows: [{ allowed: true }] };
-        return { rows: sql.includes('decide_owner_onewin')
-          ? [{ decision: { caseId: id, status: 'awaiting_manual_credit' } }]
-          : [{ completed: { caseId: id, status: 'resolved' } }] };
+        return {
+          rows: sql.includes('decide_owner_onewin')
+            ? [{ decision: { caseId: id, status: 'awaiting_manual_credit' } }]
+            : [{ completed: { caseId: id, status: 'resolved' } }],
+        };
       },
     });
     expect(await reviews.decide(id, id, 'approve', null)).toEqual({
-      caseId: id, status: 'awaiting_manual_credit',
+      caseId: id,
+      status: 'awaiting_manual_credit',
     });
     expect(await reviews.complete(id, id, true)).toEqual({ caseId: id, status: 'resolved' });
     expect(calls.map((call) => call.values)).toEqual([
@@ -187,8 +207,9 @@ describe('Owner 1win payment review projection', () => {
     expect(query).toHaveBeenCalledTimes(3);
     await expect(reviews.decide(id, id, 'reject', 'short')).rejects.toThrow('');
     await expect(reviews.complete(id, 'bad-id', true)).rejects.toThrow('');
-    await expect(reviews.recordFencedOutsideCredit(id, id, true, false as true))
-      .rejects.toThrow('');
+    await expect(reviews.recordFencedOutsideCredit(id, id, true, false as true)).rejects.toThrow(
+      '',
+    );
     expect(query).toHaveBeenCalledTimes(3);
   });
 
@@ -197,12 +218,16 @@ describe('Owner 1win payment review projection', () => {
     const reviews = new PostgresOwnerOnewinPaymentReviews({
       query: async (sql, values) => {
         calls.push({ sql, values });
-        return { rows: sql.includes('has_function_privilege')
-          ? [{ allowed: true }] : [{ recorded: { caseId: id, status: 'resolved' } }] };
+        return {
+          rows: sql.includes('has_function_privilege')
+            ? [{ allowed: true }]
+            : [{ recorded: { caseId: id, status: 'resolved' } }],
+        };
       },
     });
     expect(await reviews.recordFencedOutsideCredit(id, id, true, true)).toEqual({
-      caseId: id, status: 'resolved',
+      caseId: id,
+      status: 'resolved',
     });
     expect(calls.map((call) => call.values)).toEqual([
       ['app.record_owner_onewin_fenced_outside_credit(uuid,uuid,boolean,boolean)'],

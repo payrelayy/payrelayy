@@ -285,10 +285,14 @@ describe('Telegram private-action bot client', () => {
         fetch: async () => ({ status: 200, json: async () => result }),
       });
     await expect(deliver(referenceAction, received)).resolves.toEqual(received);
-    await expect(deliver(referenceAction, {
-      ...received, status: 'duplicate_review', duplicateState: 'candidate_conflict',
-      requestReplayed: false,
-    })).resolves.toMatchObject({ status: 'duplicate_review', requestReplayed: false });
+    await expect(
+      deliver(referenceAction, {
+        ...received,
+        status: 'duplicate_review',
+        duplicateState: 'candidate_conflict',
+        requestReplayed: false,
+      }),
+    ).resolves.toMatchObject({ status: 'duplicate_review', requestReplayed: false });
     await expect(deliver(mediaReferenceAction, received)).resolves.toEqual(received);
     await expect(
       deliver(referenceAction, { ...received, status: 'review_pending' }),

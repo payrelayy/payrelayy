@@ -3413,11 +3413,17 @@ export function buildOwnerControlApp(
   app.post('/v1/owner/onewin-route-control', async (request, reply) => {
     try {
       const body = exactObject(request.body, [
-        'confirmation', 'enabled', 'expectedChangedAt', 'requestId',
+        'confirmation',
+        'enabled',
+        'expectedChangedAt',
+        'requestId',
       ]);
-      if (!body || body.confirmation !== 'owner_confirmed_onewin_route_control' ||
+      if (
+        !body ||
+        body.confirmation !== 'owner_confirmed_onewin_route_control' ||
         typeof body.enabled !== 'boolean' ||
-        typeof body.requestId !== 'string' || !UUID_V4_PATTERN.test(body.requestId) ||
+        typeof body.requestId !== 'string' ||
+        !UUID_V4_PATTERN.test(body.requestId) ||
         typeof body.expectedChangedAt !== 'string' ||
         !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(body.expectedChangedAt) ||
         !Number.isFinite(Date.parse(body.expectedChangedAt)) ||
@@ -3427,13 +3433,17 @@ export function buildOwnerControlApp(
         !privatePilotMutationOrigins.has(exactRawHeader(request.raw.rawHeaders, 'origin') ?? '') ||
         exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
           'owner-onewin-route-v1' ||
-        exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId)
+        exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId
+      )
         return reply.code(400).send({ error: 'invalid_request' });
       const actor = await ownerSubject(request.raw.rawHeaders);
       if (!dependencies.runtime.onewinRouteControl?.set)
         return reply.code(503).send({ error: 'owner_control_unavailable' });
       const enabled = await dependencies.runtime.onewinRouteControl.set(
-        actor, body.requestId, body.enabled, body.expectedChangedAt,
+        actor,
+        body.requestId,
+        body.enabled,
+        body.expectedChangedAt,
       );
       return reply.header('Cache-Control', 'no-store').code(200).send({ enabled });
     } catch (error) {
@@ -3456,8 +3466,14 @@ export function buildOwnerControlApp(
           return reply.code(400).send({ error: 'invalid_request' });
         const limit = request.query.limit === undefined ? 25 : Number(request.query.limit);
         const offset = request.query.offset === undefined ? 0 : Number(request.query.offset);
-        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50 ||
-          !Number.isSafeInteger(offset) || offset < 0 || offset > 10000)
+        if (
+          !Number.isSafeInteger(limit) ||
+          limit < 1 ||
+          limit > 50 ||
+          !Number.isSafeInteger(offset) ||
+          offset < 0 ||
+          offset > 10000
+        )
           return reply.code(400).send({ error: 'invalid_request' });
         await ownerSubject(request.raw.rawHeaders);
         if (!dependencies.runtime.onewinPaymentReviews?.list)
@@ -3480,25 +3496,37 @@ export function buildOwnerControlApp(
     async (request, reply) => {
       try {
         const body = exactObject(request.body, ['decision', 'reason', 'requestId', 'confirmed']);
-        if (!body || !UUID_V4_PATTERN.test(request.params.caseId) ||
-          typeof body.requestId !== 'string' || !UUID_V4_PATTERN.test(body.requestId) ||
+        if (
+          !body ||
+          !UUID_V4_PATTERN.test(request.params.caseId) ||
+          typeof body.requestId !== 'string' ||
+          !UUID_V4_PATTERN.test(body.requestId) ||
           (body.decision !== 'approve' && body.decision !== 'reject') ||
           (body.decision === 'approve' && body.reason !== null) ||
-          (body.decision === 'reject' && (typeof body.reason !== 'string' ||
-            body.reason.trim() !== body.reason || body.reason.length < 10 ||
-            body.reason.length > 240 || /[\u0000-\u001f\u007f]/u.test(body.reason))) ||
-          body.confirmed !== true || Object.keys(request.query as object).length !== 0 ||
+          (body.decision === 'reject' &&
+            (typeof body.reason !== 'string' ||
+              body.reason.trim() !== body.reason ||
+              body.reason.length < 10 ||
+              body.reason.length > 240 ||
+              /[\u0000-\u001f\u007f]/u.test(body.reason))) ||
+          body.confirmed !== true ||
+          Object.keys(request.query as object).length !== 0 ||
           exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
-          !privatePilotMutationOrigins.has(exactRawHeader(request.raw.rawHeaders, 'origin') ?? '') ||
+          !privatePilotMutationOrigins.has(
+            exactRawHeader(request.raw.rawHeaders, 'origin') ?? '',
+          ) ||
           exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
             'owner-onewin-review-v1' ||
-          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId)
+          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId
+        )
           return reply.code(400).send({ error: 'invalid_request' });
         const actor = await ownerSubject(request.raw.rawHeaders);
         if (!dependencies.runtime.onewinPaymentReviews?.decide)
           return reply.code(503).send({ error: 'owner_control_unavailable' });
         const decision = await dependencies.runtime.onewinPaymentReviews.decide(
-          actor, request.params.caseId, body.decision,
+          actor,
+          request.params.caseId,
+          body.decision,
           body.reason as string | null,
         );
         return reply.header('Cache-Control', 'no-store').code(200).send({ decision });
@@ -3520,21 +3548,29 @@ export function buildOwnerControlApp(
     async (request, reply) => {
       try {
         const body = exactObject(request.body, ['playerCreditedConfirmed', 'requestId']);
-        if (!body || !UUID_V4_PATTERN.test(request.params.caseId) ||
-          typeof body.requestId !== 'string' || !UUID_V4_PATTERN.test(body.requestId) ||
+        if (
+          !body ||
+          !UUID_V4_PATTERN.test(request.params.caseId) ||
+          typeof body.requestId !== 'string' ||
+          !UUID_V4_PATTERN.test(body.requestId) ||
           body.playerCreditedConfirmed !== true ||
           Object.keys(request.query as object).length !== 0 ||
           exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
-          !privatePilotMutationOrigins.has(exactRawHeader(request.raw.rawHeaders, 'origin') ?? '') ||
+          !privatePilotMutationOrigins.has(
+            exactRawHeader(request.raw.rawHeaders, 'origin') ?? '',
+          ) ||
           exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
             'owner-onewin-review-v1' ||
-          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId)
+          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId
+        )
           return reply.code(400).send({ error: 'invalid_request' });
         const actor = await ownerSubject(request.raw.rawHeaders);
         if (!dependencies.runtime.onewinPaymentReviews?.complete)
           return reply.code(503).send({ error: 'owner_control_unavailable' });
         const completed = await dependencies.runtime.onewinPaymentReviews.complete(
-          actor, request.params.caseId, true,
+          actor,
+          request.params.caseId,
+          true,
         );
         return reply.header('Cache-Control', 'no-store').code(200).send({ completed });
       } catch (error) {
@@ -3555,23 +3591,35 @@ export function buildOwnerControlApp(
     async (request, reply) => {
       try {
         const body = exactObject(request.body, [
-          'playerCreditedConfirmed', 'originalAttemptReviewed', 'requestId',
+          'playerCreditedConfirmed',
+          'originalAttemptReviewed',
+          'requestId',
         ]);
-        if (!body || !UUID_V4_PATTERN.test(request.params.caseId) ||
-          typeof body.requestId !== 'string' || !UUID_V4_PATTERN.test(body.requestId) ||
-          body.playerCreditedConfirmed !== true || body.originalAttemptReviewed !== true ||
+        if (
+          !body ||
+          !UUID_V4_PATTERN.test(request.params.caseId) ||
+          typeof body.requestId !== 'string' ||
+          !UUID_V4_PATTERN.test(body.requestId) ||
+          body.playerCreditedConfirmed !== true ||
+          body.originalAttemptReviewed !== true ||
           Object.keys(request.query as object).length !== 0 ||
           exactRawHeader(request.raw.rawHeaders, 'content-type') !== 'application/json' ||
-          !privatePilotMutationOrigins.has(exactRawHeader(request.raw.rawHeaders, 'origin') ?? '') ||
+          !privatePilotMutationOrigins.has(
+            exactRawHeader(request.raw.rawHeaders, 'origin') ?? '',
+          ) ||
           exactRawHeader(request.raw.rawHeaders, 'x-fetanagent-owner-csrf') !==
             'owner-onewin-review-v1' ||
-          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId)
+          exactRawHeader(request.raw.rawHeaders, 'x-idempotency-key') !== body.requestId
+        )
           return reply.code(400).send({ error: 'invalid_request' });
         const actor = await ownerSubject(request.raw.rawHeaders);
         if (!dependencies.runtime.onewinPaymentReviews?.recordFencedOutsideCredit)
           return reply.code(503).send({ error: 'owner_control_unavailable' });
         const recorded = await dependencies.runtime.onewinPaymentReviews.recordFencedOutsideCredit(
-          actor, request.params.caseId, true, true,
+          actor,
+          request.params.caseId,
+          true,
+          true,
         );
         return reply.header('Cache-Control', 'no-store').code(200).send({ recorded });
       } catch (error) {

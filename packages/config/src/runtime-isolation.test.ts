@@ -136,9 +136,9 @@ describe('runtime configuration isolation', () => {
         'postgres://fetanagent_player_actions_runtime:password@db.xzztugbgtulptnbpoelr.supabase.co:5432/postgres?sslmode=verify-full',
     });
     expect(config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled).toBe(false);
-    expect(redactedApiConfigForLog(config).telegramPlayerActionRuntime.onewinCustomerFlowEnabled).toBe(
-      false,
-    );
+    expect(
+      redactedApiConfigForLog(config).telegramPlayerActionRuntime.onewinCustomerFlowEnabled,
+    ).toBe(false);
     expect(
       loadApiConfig({
         ...playerActionEnvironment,

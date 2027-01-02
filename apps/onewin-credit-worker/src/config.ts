@@ -48,10 +48,9 @@ async function secret(path: string, dependencies: OneWinConfigDependencies): Pro
   return value;
 }
 
-function databaseFromUrl(raw: string): Omit<
-  Extract<OneWinCreditConfig, { enabled: true }>['database'],
-  'ca'
-> {
+function databaseFromUrl(
+  raw: string,
+): Omit<Extract<OneWinCreditConfig, { enabled: true }>['database'], 'ca'> {
   let url: URL;
   try {
     url = new URL(raw);

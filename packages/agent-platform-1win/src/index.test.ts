@@ -71,15 +71,29 @@ describe('one-use 1win deposit HTTP transport', () => {
     for (const userId of ['1', '123456', '1234567890', '123456789012345']) {
       const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
         expect(JSON.parse(String(init.body))).toEqual({
-          userId: Number(userId), amount: 100.25,
+          userId: Number(userId),
+          amount: 100.25,
         });
-        return jsonResponse({
-          id: 531, cashId: 74, amount: 100.25, userId: Number(userId),
-        }, 201);
+        return jsonResponse(
+          {
+            id: 531,
+            cashId: 74,
+            amount: 100.25,
+            userId: Number(userId),
+          },
+          201,
+        );
       });
-      expect(await postOneWinDepositOnce({ ...request, userId }, {
-        enabled: true, apiKey, fetch: fetchMock as unknown as typeof fetch,
-      })).toMatchObject({ kind: 'confirmed', userId });
+      expect(
+        await postOneWinDepositOnce(
+          { ...request, userId },
+          {
+            enabled: true,
+            apiKey,
+            fetch: fetchMock as unknown as typeof fetch,
+          },
+        ),
+      ).toMatchObject({ kind: 'confirmed', userId });
       expect(fetchMock).toHaveBeenCalledTimes(1);
     }
   });

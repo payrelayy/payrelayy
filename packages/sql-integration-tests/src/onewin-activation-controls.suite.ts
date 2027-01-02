@@ -302,6 +302,26 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
       const client = getClient();
       await client.query('begin');
       try {
+        const privileges = await one<{
+          runtime_execute: boolean;
+          public_execute: boolean;
+          service_execute: boolean;
+        }>(
+          client,
+          `select has_function_privilege('fetanagent_player_actions_runtime',
+            'app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)', 'EXECUTE') as runtime_execute,
+            exists(select 1 from pg_proc proc
+              cross join lateral aclexplode(proc.proacl) acl
+              where proc.oid='app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)'::regprocedure
+                and acl.grantee=0 and acl.privilege_type='EXECUTE') as public_execute,
+            has_function_privilege('service_role',
+            'app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)', 'EXECUTE') as service_execute`,
+        );
+        expect(privileges).toEqual({
+          runtime_execute: true,
+          public_execute: false,
+          service_execute: false,
+        });
         const first = await walletFixture(client, 0);
         const paymentEventId = await fixturePaymentEvent(
           client,
@@ -368,7 +388,7 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
         ).toBe(false);
         const blocked = await one<{ state: string; platform_code: string }>(
           client,
-          'select state,platform_code from app.cancel_telegram_onewin_user_id_capture_for_kemerbet($1::uuid)',
+          'select * from app.cancel_telegram_onewin_user_id_capture_for_kemerbet($1::uuid)',
           [await menuEvent(client, duplicate.telegramUserId)],
         );
         expect(blocked).toMatchObject({
@@ -394,13 +414,35 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
             [duplicate.session.id],
           )).eligible,
         ).toBe(true);
-        const selected = await one<{ state: string; platform_code: string }>(
+        const selectionEventId = await menuEvent(client, duplicate.telegramUserId);
+        const selected = await one<{
+          state: string;
+          platform_code: string;
+          already_processed: boolean;
+        }>(
           client,
-          'select state,platform_code from app.cancel_telegram_onewin_user_id_capture_for_kemerbet($1::uuid)',
-          [await menuEvent(client, duplicate.telegramUserId)],
+          'select * from app.cancel_telegram_onewin_user_id_capture_for_kemerbet($1::uuid)',
+          [selectionEventId],
         );
-        expect(selected.platform_code).toBe('kemerbet');
-        expect(['none', 'cancelled']).toContain(selected.state);
+        expect(selected).toMatchObject({
+          state: 'cancelled',
+          platform_code: 'kemerbet',
+          already_processed: false,
+        });
+        const replay = await one<{
+          state: string;
+          platform_code: string;
+          already_processed: boolean;
+        }>(
+          client,
+          'select * from app.cancel_telegram_onewin_user_id_capture_for_kemerbet($1::uuid)',
+          [selectionEventId],
+        );
+        expect(replay).toMatchObject({
+          state: 'cancelled',
+          platform_code: 'kemerbet',
+          already_processed: true,
+        });
         const after = await one<{
           duplicate_status: string;
           first_status: string;

@@ -165,6 +165,7 @@ declare
   v_capture app.onewin_user_id_capture_sessions%rowtype;
   v_event app.inbound_events%rowtype;
   v_mode app.telegram_deposit_platform_modes%rowtype;
+  v_closed_duplicate_sessions integer := 0;
 begin
   select * into v_scope from app.onewin_private_telegram_event_scope(p_origin_inbound_event_id);
   select receipt.* into v_receipt from app.telegram_deposit_platform_mode_receipts receipt
@@ -205,6 +206,7 @@ begin
    where payment_session.customer_identity_id=v_scope.customer_identity_id
      and payment_session.status in ('proof_pending','expired_review')
      and app.onewin_duplicate_session_return_eligible(payment_session.id);
+  get diagnostics v_closed_duplicate_sessions = row_count;
   if exists (select 1 from app.onewin_payment_sessions payment_session
     where payment_session.customer_identity_id=v_scope.customer_identity_id
       and payment_session.status in ('active','proof_pending','expired_review','correction_pending')) then
@@ -224,7 +226,7 @@ begin
          where capture.id=v_capture.id;
         state:='cancelled';
       else
-        state:='none';
+        state:=case when v_closed_duplicate_sessions > 0 then 'cancelled' else 'none' end;
       end if;
       platform_code:=app.set_telegram_deposit_platform_mode_for_event(
         p_origin_inbound_event_id,'kemerbet');
@@ -249,4 +251,6 @@ revoke all on function app.guard_onewin_payment_session()
 revoke all on function app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)
   from public,anon,authenticated,service_role,
        fetanagent_player_actions,fetanagent_player_actions_runtime;
+grant execute on function app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)
+  to fetanagent_player_actions_runtime;
 commit;

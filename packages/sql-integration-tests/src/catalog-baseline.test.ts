@@ -69,6 +69,7 @@ import { registerTelegramSavedPlayerSelectionSqlTests } from './telegram-saved-p
 import { registerOneWinInertUserIdCaptureSqlTests } from './onewin-inert-user-id-capture.suite.js';
 import { registerOneWinReceiverSmsSettlementSqlTests } from './onewin-receiver-sms-settlement.suite.js';
 import { registerOneWinCbeBankSettlementSqlTests } from './onewin-cbe-bank-settlement.suite.js';
+import { registerOneWinPriorMediaSettlementSqlTests } from './onewin-prior-media-settlement.suite.js';
 import { registerOneWinActivationControlsSqlTests } from './onewin-activation-controls.suite.js';
 import { registerOneWinCreditLedgerSqlTests } from './onewin-credit-ledger.suite.js';
 import { registerReferralRewardsSqlTests } from './referral-rewards.suite.js';
@@ -1004,6 +1005,7 @@ describe('disposable SQL migration baseline', () => {
         name !== '20270102213000_telegram_platform_switch_proof_binding.sql' &&
         name !== '20270102220000_onewin_combined_instruction_sources.sql' &&
         name !== '20270102221000_onewin_new_request_after_submitted_proof.sql' &&
+        name !== '20270102222000_onewin_prior_media_settlement_guard.sql' &&
         name !== '20270101225000_onewin_receiver_sms_settlement.sql' &&
         name !== '20270101225100_onewin_receiver_sms_source_notice.sql' &&
         name !== '20270101226000_onewin_cbe_bank_settlement.sql' &&
@@ -11092,6 +11094,7 @@ describe('production deposit policy cutovers', () => {
       '20270102213000_telegram_platform_switch_proof_binding.sql',
       '20270102220000_onewin_combined_instruction_sources.sql',
       '20270102221000_onewin_new_request_after_submitted_proof.sql',
+      '20270102222000_onewin_prior_media_settlement_guard.sql',
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),
@@ -11340,6 +11343,7 @@ describe('production deposit policy cutovers', () => {
   registerOneWinInertUserIdCaptureSqlTests(() => postCutoverClient);
   registerOneWinReceiverSmsSettlementSqlTests(() => postCutoverClient);
   registerOneWinCbeBankSettlementSqlTests(() => postCutoverClient);
+  registerOneWinPriorMediaSettlementSqlTests(() => postCutoverClient);
   registerOneWinActivationControlsSqlTests(() => postCutoverClient);
   registerOneWinCreditLedgerSqlTests(() => postCutoverClient);
 

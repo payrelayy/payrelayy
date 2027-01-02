@@ -455,7 +455,7 @@ export async function preparePilot(
   };
 }
 
-async function ensureTelebirrBoundary(client: Client): Promise<ProviderBoundary> {
+export async function ensureTelebirrBoundary(client: Client): Promise<ProviderBoundary> {
   let boundary = await client.query<{
     readonly payment_provider_id: string;
     readonly receiver_account_id: string;

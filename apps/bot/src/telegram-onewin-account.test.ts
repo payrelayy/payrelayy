@@ -8,6 +8,7 @@ import {
   TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
   KEMERBET_SWITCH_BUTTON_TEXT,
   TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
+  TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
   buildOnewinAccountMenu,
   buildOnewinPaymentMethodMenu,
   isPotentialOnewinUserIdText,
@@ -144,6 +145,7 @@ describe('inert 1win account menu', () => {
     expect(menu).toEqual({
       text: '🎮 1win User ID: 123456789',
       buttons: [
+        { text: '✏️ Change User ID', callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA },
         { text: '▶️ Play', url: 'https://onewin.example/play' },
         { text: '💸 Withdraw', url: 'https://t.me/withdraw_operator' },
         { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
@@ -168,6 +170,10 @@ describe('inert 1win account menu', () => {
       text: '💰 Deposit',
       callbackData: TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
     });
+    expect(menu.buttons[1]).toEqual({
+      text: '✏️ Change User ID',
+      callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
+    });
     expect(TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA).not.toBe(TELEGRAM_GUIDED_COMBINED_CALLBACK_DATA);
   });
 
@@ -180,6 +186,7 @@ describe('inert 1win account menu', () => {
         fetchContact,
       });
       expect(menu.buttons).toEqual([
+        { text: '✏️ Change User ID', callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA },
         { text: '▶️ Play', url: 'https://onewin.example/play' },
         { text: '💸 Withdraw', url: 'https://t.me/withdraw_operator' },
         { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
@@ -199,6 +206,7 @@ describe('inert 1win account menu', () => {
     });
     expect(menu.buttons).toEqual([
       { text: '💰 Deposit', callbackData: TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA },
+      { text: '✏️ Change User ID', callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA },
       { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
     ]);
   });

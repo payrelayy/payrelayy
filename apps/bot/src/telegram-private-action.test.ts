@@ -23,6 +23,7 @@ import {
   reduceOnewinPaymentMethodCallbackAction,
   reduceOnewinTextProofAction,
   reduceOnewinUserIdBeginCallbackAction,
+  reduceOnewinSavedUserIdChangeCallbackAction,
   reduceOnewinUserIdTextAction,
   isCbeBirrReceiptText,
   isTelegramPrivateHelpCommand,
@@ -70,6 +71,7 @@ import {
   TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
   TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA,
   TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
+  TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
 } from './telegram-onewin-account.js';
 import {
   reduceOnewinCombinedProofCandidate,
@@ -180,6 +182,18 @@ describe('private Telegram action reducers', () => {
         callbackData: TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
       }),
     ).toMatchObject({ kind: 'onewin_user_id_begin_command' });
+    expect(
+      reduceOnewinSavedUserIdChangeCallbackAction({
+        ...privateMetadata,
+        callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
+      }),
+    ).toMatchObject({ kind: 'onewin_saved_user_id_change_begin_command' });
+    expect(
+      reduceOnewinUserIdBeginCallbackAction({
+        ...privateMetadata,
+        callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
+      }),
+    ).toBeUndefined();
     const input = { ...privateMetadata, text: 'User ID: 123456789' };
     expect(reduceOnewinCaptureProbeAction(input)).toMatchObject({
       kind: 'onewin_capture_probe_command',

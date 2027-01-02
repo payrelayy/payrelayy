@@ -96,6 +96,7 @@ describe('provisional 1win User ID actions', () => {
       { ...identity, kind: 'onewin_payment_session_probe_command' },
       { ...identity, kind: 'onewin_payment_session_descriptor_command' },
       { ...identity, kind: 'onewin_user_id_begin_command' },
+      { ...identity, kind: 'onewin_saved_user_id_change_begin_command' },
       { ...identity, kind: 'onewin_user_id_text_command', userId: '123456789' },
       { ...identity, kind: 'onewin_user_id_text_command', userId: '1' },
       { ...identity, kind: 'onewin_user_id_text_command', userId: '12345678' },
@@ -121,6 +122,7 @@ describe('provisional 1win User ID actions', () => {
       { ...identity, kind: 'onewin_payment_session_probe_command', sessionId: 'arbitrary' },
       { ...identity, kind: 'onewin_payment_session_descriptor_command', providerCode: 'telebirr' },
       { ...identity, kind: 'onewin_user_id_begin_command', depositIntentId: 'arbitrary' },
+      { ...identity, kind: 'onewin_saved_user_id_change_begin_command', purpose: 'correction' },
       { ...identity, kind: 'onewin_payment_method_command', providerCode: 'cbe' },
       {
         ...identity,

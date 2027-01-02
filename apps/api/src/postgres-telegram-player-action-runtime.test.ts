@@ -305,6 +305,7 @@ describe('default-off 1win account boundary', () => {
     for (const action of [
       { ...rootAction, kind: 'onewin_menu_command' },
       { ...rootAction, kind: 'onewin_user_id_begin_command' },
+      { ...rootAction, kind: 'onewin_saved_user_id_change_begin_command' },
       { ...rootAction, kind: 'onewin_user_id_text_command', userId: '123456789' },
       { ...rootAction, kind: 'onewin_payment_method_command', providerCode: 'telebirr' },
       { ...rootAction, kind: 'deposit_platform_mode_probe_command' },
@@ -828,6 +829,85 @@ describe('default-off 1win account boundary', () => {
     await runtime.close();
   });
 
+  it('begins an ordinary saved User ID change without correction authority', async () => {
+    const captureId = '54df53a8-af4b-4c78-b5b3-a55df997e89f';
+    const calls: string[] = [];
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(enabledConfig, {
+      async query(sql) {
+        calls.push(sql);
+        if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+        if (sql.includes('record_public_telegram_action_inbound_event'))
+          return { rows: [{
+            inbound_event_id: inboundEventId,
+            received_at: new Date(),
+            inbound_event_already_recorded: false,
+          }] };
+        if (sql.includes('from app.begin_telegram_onewin_saved_user_id_change'))
+          return { rows: [{
+            capture_id: captureId,
+            purpose: 'selection',
+            state: 'awaiting_first',
+            already_processed: false,
+          }] };
+        throw new Error('Unexpected query');
+      },
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'onewin_saved_user_id_change_begin_command' } as const;
+    await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_user_id_prompt',
+      purpose: 'selection',
+    });
+    expect(calls.some((sql) => sql.includes('from app.begin_telegram_onewin_user_id_capture'))).toBe(false);
+    await runtime.close();
+  });
+
+  it('does not record Change User ID before its separate SQL grant exists', async () => {
+    const query = vi.fn(async (sql: string) => ({
+      rows: [{ ready: !sql.includes('app.begin_telegram_onewin_saved_user_id_change(uuid)') }],
+    }));
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(enabledConfig, {
+      query,
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'onewin_saved_user_id_change_begin_command' } as const;
+    await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_unavailable',
+    });
+    expect(query.mock.calls.some(([sql]) => sql.includes('record_public_telegram_action_inbound_event'))).toBe(false);
+    await runtime.close();
+  });
+
+  it('refuses a saved User ID change if SQL reports a correction capture', async () => {
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(enabledConfig, {
+      async query(sql) {
+        if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+        if (sql.includes('record_public_telegram_action_inbound_event'))
+          return { rows: [{
+            inbound_event_id: inboundEventId,
+            received_at: new Date(),
+            inbound_event_already_recorded: false,
+          }] };
+        if (sql.includes('from app.begin_telegram_onewin_saved_user_id_change'))
+          return { rows: [{
+            capture_id: '54df53a8-af4b-4c78-b5b3-a55df997e89f',
+            purpose: 'correction',
+            state: 'awaiting_first',
+            already_processed: false,
+          }] };
+        throw new Error('Unexpected query');
+      },
+      end: async () => undefined,
+    });
+    const action = { ...rootAction, kind: 'onewin_saved_user_id_change_begin_command' } as const;
+    await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).rejects.toThrow(
+      'The Telegram Player-ID action runtime is unavailable.',
+    );
+    await runtime.close();
+  });
+
   it('records a private event and projects a provisional confirmed User ID without payment authority', async () => {
     const captureId = '54df53a8-af4b-4c78-b5b3-a55df997e89f';
     const selectionId = 'aac8e2e7-0971-4815-a984-e4118980e631';
@@ -1157,7 +1237,8 @@ describe('default-off 1win account boundary', () => {
           queries.push(sql);
           if (sql.includes('has_function_privilege'))
             return { rows: [{ ready: !sql.includes('media(') && !sql.includes('media_binding') }] };
-          if (sql.includes('record_public_telegram_action_inbound_event'))
+          if (sql.includes('record_public_telegram_action_inbound_event')) {
+            expect(values?.[0]).toBe('123450');
             return {
               rows: [
                 {
@@ -1167,6 +1248,13 @@ describe('default-off 1win account boundary', () => {
                 },
               ],
             };
+          }
+          if (sql.includes('from app.reserve_telegram_onewin_combined_reference_followup')) {
+            expect(values?.[0]).toBe(inboundEventId);
+            expect(values?.[1]).toBe('cbe_birr');
+            expect(values?.[2]).toMatch(/^[0-9a-f]{64}$/u);
+            return { rows: [] };
+          }
           if (sql.includes('from app.reserve_telegram_onewin_combined_proof_event')) {
             expect(values).toEqual([inboundEventId, requestId, 'cbe_birr', 'text']);
             return {
@@ -1204,6 +1292,7 @@ describe('default-off 1win account boundary', () => {
     );
     const action = {
       ...rootAction,
+      updateId: '123450',
       kind: 'onewin_combined_reference_command',
       requestToken: encodeTelegramCapabilityId(requestId),
       providerCode: 'cbe_birr',
@@ -1242,6 +1331,8 @@ describe('default-off 1win account boundary', () => {
               received_at: new Date(),
               inbound_event_already_recorded: false,
             }] };
+          if (sql.includes('from app.reserve_telegram_onewin_combined_reference_followup'))
+            return { rows: [] };
           if (sql.includes('from app.reserve_telegram_onewin_combined_proof_event'))
             throw Object.assign(new Error('This 1win request is already bound to another payment method.'), {
               code: 'P0001',
@@ -1264,6 +1355,136 @@ describe('default-off 1win account boundary', () => {
       outcome: 'onewin_payment_proof_invalid',
     });
     expect(queries.some((sql) => sql.includes('from app.capture_telegram_onewin_payment_candidate'))).toBe(false);
+    await runtime.close();
+  });
+
+  it('keeps a repeated typed reference on its earlier 1win payment after a new card', async () => {
+    const newerCardHint = 'f923315a-57af-4434-8174-2f89c8d5b201';
+    const originalPaymentSession = 'bd33c306-7d7a-44a1-a124-73458f0e901f';
+    const queries: string[] = [];
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      {
+        async query(sql, values) {
+          queries.push(sql);
+          if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+          if (sql.includes('record_public_telegram_action_inbound_event'))
+            return { rows: [{
+              inbound_event_id: inboundEventId,
+              received_at: new Date(),
+              inbound_event_already_recorded: false,
+            }] };
+          if (sql.includes('from app.reserve_telegram_onewin_combined_reference_followup')) {
+            expect(values?.[0]).toBe(inboundEventId);
+            expect(values?.[1]).toBe('cbe_bank');
+            expect(values?.[2]).toMatch(/^[0-9a-f]{64}$/u);
+            return { rows: [{
+              payment_session_id: originalPaymentSession,
+              provider_code: 'cbe_bank',
+              late_review_required: false,
+              submission_review_required: false,
+              already_bound: false,
+            }] };
+          }
+          if (sql.includes('from app.capture_telegram_onewin_payment_candidate')) {
+            expect(values?.[1]).toBe(originalPaymentSession);
+            return { rows: [{
+              candidate_id: '58eeef22-21eb-4fe6-9f64-8637daed6874',
+              proof_status: 'duplicate_review',
+              submitted_at: new Date(),
+              request_replayed: false,
+              duplicate_state: 'candidate_conflict',
+            }] };
+          }
+          throw new Error('Unexpected query');
+        },
+        end: async () => undefined,
+      },
+    );
+    const action = {
+      ...rootAction,
+      kind: 'onewin_combined_reference_command',
+      requestToken: encodeTelegramCapabilityId(newerCardHint),
+      providerCode: 'cbe_bank',
+      proofKind: 'text',
+      transactionReference: 'FT26361ABCDE',
+    } as const;
+    await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toMatchObject({
+      outcome: 'onewin_payment_candidate_received',
+      providerCode: 'cbe_bank',
+      status: 'duplicate_review',
+    });
+    expect(queries.some((sql) => sql.includes('from app.reserve_telegram_onewin_combined_proof_event'))).toBe(false);
+    await runtime.close();
+  });
+
+  it('sends an unsafe repeated typed reference to Support before a new claim', async () => {
+    const queries: string[] = [];
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      {
+        async query(sql) {
+          queries.push(sql);
+          if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+          if (sql.includes('record_public_telegram_action_inbound_event'))
+            return { rows: [{
+              inbound_event_id: inboundEventId,
+              received_at: new Date(),
+              inbound_event_already_recorded: false,
+            }] };
+          if (sql.includes('from app.reserve_telegram_onewin_combined_reference_followup'))
+            throw Object.assign(new Error('This payment needs Support review. Keep your receipt.'), {
+              code: 'P0001',
+            });
+          throw new Error('Unexpected query');
+        },
+        end: async () => undefined,
+      },
+    );
+    const action = {
+      ...rootAction,
+      kind: 'onewin_combined_reference_command',
+      requestToken: encodeTelegramCapabilityId('f923315a-57af-4434-8174-2f89c8d5b201'),
+      providerCode: 'cbe_birr',
+      proofKind: 'text',
+      transactionReference: 'ABCDEF1234',
+    } as const;
+    await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_payment_proof_invalid',
+    });
+    expect(queries.some((sql) => sql.includes('from app.reserve_telegram_onewin_combined_proof_event'))).toBe(false);
+    expect(queries.some((sql) => sql.includes('from app.capture_telegram_onewin_payment_candidate'))).toBe(false);
+    await runtime.close();
+  });
+
+  it('does not intake typed combined proof without its reference-follow-up grant', async () => {
+    const queries: string[] = [];
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      {
+        async query(sql) {
+          queries.push(sql);
+          if (sql.includes('has_function_privilege'))
+            return { rows: [{ ready: !sql.includes('reserve_telegram_onewin_combined_reference_followup') }] };
+          throw new Error('A missing follow-up grant must block proof before intake.');
+        },
+        end: async () => undefined,
+      },
+    );
+    const action = {
+      ...rootAction,
+      kind: 'onewin_combined_reference_command',
+      requestToken: encodeTelegramCapabilityId('f923315a-57af-4434-8174-2f89c8d5b201'),
+      providerCode: 'telebirr',
+      proofKind: 'text',
+      transactionReference: 'ABCDEF1234',
+    } as const;
+    await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_unavailable',
+    });
+    expect(queries.some((sql) => sql.includes('record_public_telegram_action_inbound_event'))).toBe(false);
     await runtime.close();
   });
 
@@ -1364,6 +1585,12 @@ describe('default-off 1win account boundary', () => {
               received_at: new Date(),
               inbound_event_already_recorded: false,
             }] };
+          if (sql.includes('from app.reserve_telegram_onewin_combined_v2_followup')) {
+            events.push('followup_check');
+            expect(values?.[0]).toBe(inboundEventId);
+            expect(values?.[1]).toMatch(/^[0-9a-f]{64}$/u);
+            return { rows: [] };
+          }
           if (sql.includes('from app.reserve_telegram_onewin_combined_proof_event')) {
             events.push('reserve');
             expect(values).toEqual([inboundEventId, requestId, 'cbe_bank', 'v2_link']);
@@ -1406,7 +1633,7 @@ describe('default-off 1win account boundary', () => {
         providerCode: 'cbe_bank',
         status: 'pending_source',
       });
-      expect(events).toEqual(['reserve', 'bank_fetch', 'capture']);
+      expect(events).toEqual(['bank_fetch', 'followup_check', 'reserve', 'capture']);
       expect(queries.some((sql) => sql.includes('enqueue_telegram_onewin_combined_media'))).toBe(false);
       expect(queries.some((sql) => sql.includes('enqueue_telegram_onewin_deposit_media'))).toBe(false);
     } finally {
@@ -1414,6 +1641,210 @@ describe('default-off 1win account boundary', () => {
       await runtime.close();
     }
   });
+
+  it('keeps an FT receipt-link follow-up on the original submitted User ID', async () => {
+    const newerCardHint = 'f923315a-57af-4434-8174-2f89c8d5b201';
+    const originalPaymentSession = 'bd33c306-7d7a-44a1-a124-73458f0e901f';
+    const queries: string[] = [];
+    vi.stubGlobal('fetch', async () =>
+      new Response(JSON.stringify({
+        payment: {
+          referenceNo: 'FT26361ABCDE',
+          receiver: 'Example Receiver',
+          receiverAccount: '1****8468',
+          dateTime: 'Dec 27, 2026, 6:04 PM',
+          amount: '200.00 ETB',
+          status: 'COMPLETED',
+        },
+      }), { headers: { 'content-type': 'application/json' } }),
+    );
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      {
+        async query(sql, values) {
+          queries.push(sql);
+          if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+          if (sql.includes('record_public_telegram_action_inbound_event'))
+            return { rows: [{
+              inbound_event_id: inboundEventId,
+              received_at: new Date(),
+              inbound_event_already_recorded: false,
+            }] };
+          if (sql.includes('from app.reserve_telegram_onewin_combined_v2_followup')) {
+            expect(values?.[0]).toBe(inboundEventId);
+            expect(values?.[1]).toMatch(/^[0-9a-f]{64}$/u);
+            return { rows: [{
+              payment_session_id: originalPaymentSession,
+              provider_code: 'cbe_bank',
+              late_review_required: false,
+              submission_review_required: false,
+              already_bound: false,
+            }] };
+          }
+          if (sql.includes('from app.capture_telegram_onewin_payment_candidate')) {
+            expect(values?.[1]).toBe(originalPaymentSession);
+            return { rows: [{
+              candidate_id: '58eeef22-21eb-4fe6-9f64-8637daed6874',
+              proof_status: 'pending_source',
+              submitted_at: new Date(),
+              request_replayed: false,
+              duplicate_state: 'none',
+            }] };
+          }
+          throw new Error('Unexpected query');
+        },
+        end: async () => undefined,
+      },
+    );
+    const action = {
+      ...rootAction,
+      kind: 'onewin_combined_cbe_bank_v2_command',
+      requestToken: encodeTelegramCapabilityId(newerCardHint),
+      proofKind: 'v2_link',
+      receiptUrl: 'https://mbreciept.cbe.com.et/v2-AbCdEfGhIjKlMnOp',
+    } as const;
+    try {
+      await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toMatchObject({
+        outcome: 'onewin_payment_candidate_received',
+        providerCode: 'cbe_bank',
+      });
+      expect(queries.some((sql) => sql.includes('from app.reserve_telegram_onewin_combined_proof_event'))).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      await runtime.close();
+    }
+  });
+
+  it('rejects a bank link before intake if its follow-up reservation grant is missing', async () => {
+    const queries: string[] = [];
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      {
+        async query(sql) {
+          queries.push(sql);
+          if (sql.includes('has_function_privilege'))
+            return { rows: [{ ready: !sql.includes('reserve_telegram_onewin_combined_v2_followup') }] };
+          throw new Error('A missing follow-up grant must block this link before intake.');
+        },
+        end: async () => undefined,
+      },
+    );
+    const action = {
+      ...rootAction,
+      kind: 'onewin_combined_cbe_bank_v2_command',
+      requestToken: encodeTelegramCapabilityId('f923315a-57af-4434-8174-2f89c8d5b201'),
+      proofKind: 'v2_link',
+      receiptUrl: 'https://mbreciept.cbe.com.et/v2-AbCdEfGhIjKlMnOp',
+    } as const;
+    await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_unavailable',
+    });
+    expect(queries.some((sql) => sql.includes('record_public_telegram_action_inbound_event'))).toBe(false);
+    await runtime.close();
+  });
+
+  it('does not attach a terminal FT follow-up to a newer User ID', async () => {
+    const queries: string[] = [];
+    vi.stubGlobal('fetch', async () =>
+      new Response(JSON.stringify({
+        payment: {
+          referenceNo: 'FT26361ABCDE',
+          receiver: 'Example Receiver',
+          receiverAccount: '1****8468',
+          dateTime: 'Dec 27, 2026, 6:04 PM',
+          amount: '200.00 ETB',
+          status: 'COMPLETED',
+        },
+      }), { headers: { 'content-type': 'application/json' } }),
+    );
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      {
+        async query(sql) {
+          queries.push(sql);
+          if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+          if (sql.includes('record_public_telegram_action_inbound_event'))
+            return { rows: [{
+              inbound_event_id: inboundEventId,
+              received_at: new Date(),
+              inbound_event_already_recorded: false,
+            }] };
+          if (sql.includes('from app.reserve_telegram_onewin_combined_v2_followup'))
+            throw Object.assign(new Error('This payment needs Support review. Keep your receipt.'), {
+              code: 'P0001',
+            });
+          throw new Error('Unexpected query');
+        },
+        end: async () => undefined,
+      },
+    );
+    const action = {
+      ...rootAction,
+      kind: 'onewin_combined_cbe_bank_v2_command',
+      requestToken: encodeTelegramCapabilityId('f923315a-57af-4434-8174-2f89c8d5b201'),
+      proofKind: 'v2_link',
+      receiptUrl: 'https://mbreciept.cbe.com.et/v2-AbCdEfGhIjKlMnOp',
+    } as const;
+    try {
+      await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toEqual({
+        version: 1,
+        outcome: 'onewin_payment_proof_invalid',
+      });
+      expect(queries.some((sql) => sql.includes('from app.reserve_telegram_onewin_combined_proof_event'))).toBe(false);
+      expect(queries.some((sql) => sql.includes('from app.capture_telegram_onewin_payment_candidate'))).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      await runtime.close();
+    }
+  });
+
+  it('accepts the event-time parent selected by combined media enqueue', async () => {
+    const newerHint = 'f923315a-57af-4434-8174-2f89c8d5b201';
+    const olderEventParent = 'c28d7d1e-02fd-4984-b971-85bdb2933f3d';
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      {
+        async query(sql, values) {
+          if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+          if (sql.includes('record_public_telegram_action_inbound_event'))
+            return { rows: [{
+              inbound_event_id: inboundEventId,
+              received_at: new Date(),
+              inbound_event_already_recorded: false,
+            }] };
+          if (sql.includes('from app.enqueue_telegram_onewin_combined_media')) {
+            expect(values[1]).toBe(newerHint);
+            return { rows: [{
+              accepted: true,
+              newly_enqueued: true,
+              media_update_id: '10',
+              request_id: olderEventParent,
+            }] };
+          }
+          throw new Error('Unexpected query');
+        },
+        end: async () => undefined,
+      },
+    );
+    const action = {
+      ...rootAction,
+      kind: 'onewin_combined_media_enqueue',
+      requestToken: encodeTelegramCapabilityId(newerHint),
+      fileId: 'photo-id',
+      fileKind: 'photo',
+      fileSize: 500,
+      caption: null,
+    } as const;
+    await expect(runtime.handle(action, Buffer.from(JSON.stringify(action)))).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_combined_media_enqueued',
+      accepted: true,
+      newlyEnqueued: true,
+    });
+    await runtime.close();
+  });
+
 
   it('keeps the staged combined request inert without its exact SQL grants', async () => {
     const query = vi.fn(async (sql: string) => ({
@@ -1693,6 +2124,40 @@ describe('default-off 1win account boundary', () => {
     expect(
       queries.some((sql) => sql.includes('from app.capture_telegram_onewin_payment_candidate')),
     ).toBe(false);
+    await runtime.close();
+  });
+
+  it('does not attach an earlier bank payment from leased media to a newer 1win card', async () => {
+    const newerCard = 'f923315a-57af-4434-8174-2f89c8d5b201';
+    const leaseToken = '58eeef22-21eb-4fe6-9f64-8637daed6874';
+    const runtime = createPostgresTelegramPlayerActionRuntimeCore(
+      { ...enabledConfig, financialActionsMode: 'live' },
+      {
+        async query(sql) {
+          if (sql.includes('has_function_privilege')) return { rows: [{ ready: true }] };
+          if (sql.includes('from app.get_leased_telegram_onewin_combined_media_binding'))
+            return { rows: [{ origin_inbound_event_id: inboundEventId, request_id: newerCard }] };
+          if (sql.includes('from app.capture_leased_telegram_onewin_combined_media_candidate'))
+            throw Object.assign(new Error('This payment needs Support review. Keep your receipt.'), {
+              code: 'P0001',
+            });
+          throw new Error('Unexpected query');
+        },
+        end: async () => undefined,
+      },
+    );
+    const action = {
+      version: 1,
+      kind: 'onewin_combined_media_reference_candidate',
+      updateId: '10',
+      leaseToken,
+      providerCode: 'cbe_bank',
+      transactionReference: 'FT26361ABCDE',
+    } as const;
+    await expect(runtime.handle(action, Buffer.alloc(0))).resolves.toEqual({
+      version: 1,
+      outcome: 'onewin_payment_proof_invalid',
+    });
     await runtime.close();
   });
 

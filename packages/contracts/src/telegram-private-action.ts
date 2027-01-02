@@ -321,6 +321,10 @@ export type TelegramPrivateActionEnvelope =
       readonly kind: 'onewin_user_id_begin_command';
     })
   | (TelegramPrivateActionIdentity & {
+      /** Changes the saved User ID for later receipts without correcting an older claim. */
+      readonly kind: 'onewin_saved_user_id_change_begin_command';
+    })
+  | (TelegramPrivateActionIdentity & {
       /** SQL owns the first-entry versus confirmation phase and consumes the inbound event. */
       readonly kind: 'onewin_user_id_text_command';
       readonly userId: string;

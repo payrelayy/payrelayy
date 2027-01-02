@@ -123,6 +123,7 @@ import {
   reduceOnewinPaymentSessionProbeAction,
   reduceOnewinTextProofAction,
   reduceOnewinUserIdBeginCallbackAction,
+  reduceOnewinSavedUserIdChangeCallbackAction,
   reduceOnewinUserIdTextAction,
   reduceTelegramStandalonePlayerIdSubmission,
   reduceTelegramPlayerRegistrationCallbackAction,
@@ -672,6 +673,7 @@ async function deliverPlayerAction(
       action.kind === 'onewin_menu_command' ||
       action.kind === 'onewin_platform_select_command' ||
       action.kind === 'onewin_user_id_begin_command' ||
+      action.kind === 'onewin_saved_user_id_change_begin_command' ||
       action.kind === 'onewin_user_id_text_command' ||
       action.kind === 'onewin_payment_method_command' ||
       action.kind === 'onewin_payment_reference_command' ||
@@ -1329,13 +1331,9 @@ bot.on('message', async (context) => {
             await context.reply(onewinHiddenText, { reply_markup: await hiddenOnewinKeyboard() });
             return;
           }
-          if (descriptor.status !== 'none') {
-            await replyOnewinRouteSupport(
-              (replyText, options) => context.reply(replyText, options),
-              onewinOpenSessionSupportText,
-            );
-            return;
-          }
+          // SQL admission reuses an unproven card or opens the next card after
+          // an earlier proof was durably submitted. Prior payments keep their
+          // original request and User ID; the menu never decides that binding.
           const combinedAction = reduceOnewinCombinedStartAction(metadata);
           if (combinedAction)
             await deliverPlayerAction(combinedAction, (replyText, keyboard) =>
@@ -1837,7 +1835,8 @@ if (playerActions.enabled) {
         : undefined;
     const onewinAction =
       reduceOnewinMenuCallbackAction(callbackMetadata) ??
-      reduceOnewinUserIdBeginCallbackAction(callbackMetadata);
+      reduceOnewinUserIdBeginCallbackAction(callbackMetadata) ??
+      reduceOnewinSavedUserIdChangeCallbackAction(callbackMetadata);
     const onewinDepositMenuAction = reduceOnewinCombinedDepositCallbackAction(callbackMetadata);
     const onewinMethodAction = reduceOnewinPaymentMethodCallbackAction(callbackMetadata);
     const referralAction = reduceTelegramReferralCallbackAction(callbackMetadata);

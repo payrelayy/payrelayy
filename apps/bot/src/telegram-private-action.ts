@@ -43,6 +43,7 @@ import {
   TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
   TELEGRAM_ONEWIN_MENU_CALLBACK_DATA,
   TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
+  TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA,
   onewinPaymentProviderFromCallback,
   type OnewinPaymentProviderCode,
 } from './telegram-onewin-account.js';
@@ -299,6 +300,15 @@ export function reduceOnewinUserIdBeginCallbackAction(
   const identity = toTelegramPrivateActionIdentity(metadata);
   return identity && metadata.callbackData === TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA
     ? { ...identity, kind: 'onewin_user_id_begin_command' }
+    : undefined;
+}
+
+export function reduceOnewinSavedUserIdChangeCallbackAction(
+  metadata: TelegramPlayerRegistrationCallbackMetadata,
+): Extract<TelegramPrivateActionEnvelope, { kind: 'onewin_saved_user_id_change_begin_command' }> | undefined {
+  const identity = toTelegramPrivateActionIdentity(metadata);
+  return identity && metadata.callbackData === TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA
+    ? { ...identity, kind: 'onewin_saved_user_id_change_begin_command' }
     : undefined;
 }
 

@@ -16,6 +16,7 @@ export const ONEWIN_USER_ID_INPUT_TEXT = '🎮 Send your 1win User ID.';
 export const TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA = 'onewin.deposit.v1';
 /** A signed begin action handles this only when the 1win customer flow is enabled. */
 export const TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA = 'onewin.user_id.begin.v1';
+export const TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA = 'onewin.user_id.change.v1';
 export const TELEGRAM_ONEWIN_MENU_CALLBACK_DATA = 'onewin.menu.v1';
 export const TELEGRAM_KEMERBET_MENU_CALLBACK_DATA = 'platform.kemerbet.v1';
 export const KEMERBET_SWITCH_BUTTON_TEXT = '🔄 Switch to KemerBet';
@@ -250,6 +251,7 @@ export async function buildOnewinAccountMenu(
       ...(options.depositRouteReady === true && availableMethods.length > 0
         ? [{ text: '💰 Deposit', callbackData: TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA }]
         : []),
+      { text: '✏️ Change User ID', callbackData: TELEGRAM_ONEWIN_SAVED_USER_ID_CHANGE_CALLBACK_DATA },
       ...(playUrl ? [{ text: '▶️ Play', url: playUrl }] : []),
       ...(withdrawalUrl ? [{ text: '💸 Withdraw', url: withdrawalUrl }] : []),
       { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },

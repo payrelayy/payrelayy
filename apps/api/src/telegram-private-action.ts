@@ -780,7 +780,8 @@ export function parseTelegramPrivateActionEnvelope(
     case 'onewin_payment_session_probe_command':
     case 'onewin_payment_session_descriptor_command':
     case 'onewin_combined_start_command':
-    case 'onewin_user_id_begin_command': {
+    case 'onewin_user_id_begin_command':
+    case 'onewin_saved_user_id_change_begin_command': {
       if (!hasOnlyKeys(parsed, ROOT_MENU_KEYS)) return undefined;
       const identity = parseActionIdentity(parsed);
       return identity ? { ...identity, kind: parsed.kind } : undefined;

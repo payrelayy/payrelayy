@@ -298,6 +298,139 @@ export function registerOneWinActivationControlsSqlTests(getClient: () => Client
       }
     });
 
+    it('returns a delivered, globally claimed duplicate to KemerBet but keeps other holds', async () => {
+      const client = getClient();
+      await client.query('begin');
+      try {
+        const first = await walletFixture(client, 0);
+        const paymentEventId = await fixturePaymentEvent(
+          client,
+          first.paymentFingerprint,
+          new Date(Date.now() - 20_000).toISOString(),
+          'cbe_birr',
+          9900,
+        );
+        const event = await one<{
+          payment_provider_id: string;
+          receiver_account_id: string;
+          receiver_account_version: number;
+          occurred_at: Date;
+          amount_minor: string;
+          event_body_digest: string;
+        }>(
+          client,
+          'select payment_provider_id,receiver_account_id,receiver_account_version,occurred_at,amount_minor,event_body_digest from app.receiver_sms_payment_events where id=$1::uuid',
+          [paymentEventId],
+        );
+        const evidence = await one<{ id: string }>(
+          client,
+          "insert into app.provider_payment_evidence(payment_provider_id,canonical_reference_ciphertext,canonical_reference_fingerprint,canonical_reference_masked,reference_encryption_key_version,evidence_source,provider_final_status,amount_minor,currency_code,occurred_at,matched_receiver_account_id,matched_receiver_account_version,evidence_digest,adapter_version,normalization_version,retrieved_at) values($1::uuid,$2::text,$3::text,'***AB12',2,'receiver_sms','completed',$4::bigint,'ETB',$5::timestamptz,$6::uuid,$7::integer,$8::text,'receiver-sms-paired-phone-v1','receiver-sms-v1',clock_timestamp()) returning id",
+          [
+            event.payment_provider_id,
+            first.proofCiphertext,
+            first.paymentFingerprint,
+            event.amount_minor,
+            event.occurred_at,
+            event.receiver_account_id,
+            event.receiver_account_version,
+            event.event_body_digest,
+          ],
+        );
+        // A rolled-back fixture for a prior KemerBet one-use claim.
+        await client.query('set local session_replication_role=replica');
+        await client.query(
+          'insert into app.deposit_payment_claims(deposit_intent_id,provider_payment_evidence_id,verification_attempt_id) values(gen_random_uuid(),$1::uuid,gen_random_uuid())',
+          [evidence.id],
+        );
+        await client.query('set local session_replication_role=origin');
+
+        const duplicate = await walletFixture(client, 0, first.paymentFingerprint);
+        expect(duplicate.candidate.proof_status).toBe('duplicate_review');
+        const candidate = await one<{ duplicate_state: string }>(
+          client,
+          'select duplicate_state from app.onewin_payment_proof_candidates where id=$1::uuid',
+          [duplicate.candidate.candidate_id],
+        );
+        expect(candidate.duplicate_state).toBe('already_claimed');
+        await client.query(
+          'alter table app.onewin_payment_sessions enable trigger onewin_payment_session_guard',
+        );
+        const before = await one<{ claims: string; reviews: string }>(
+          client,
+          'select (select count(*)::text from app.deposit_payment_claims) as claims,(select count(*)::text from app.onewin_owner_review_cases) as reviews',
+        );
+        expect(
+          (await one<{ eligible: boolean }>(
+            client,
+            'select app.onewin_duplicate_session_return_eligible($1::uuid) as eligible',
+            [duplicate.session.id],
+          )).eligible,
+        ).toBe(false);
+        const blocked = await one<{ state: string; platform_code: string }>(
+          client,
+          'select state,platform_code from app.cancel_telegram_onewin_user_id_capture_for_kemerbet($1::uuid)',
+          [await menuEvent(client, duplicate.telegramUserId)],
+        );
+        expect(blocked).toMatchObject({
+          state: 'blocked_payment_session',
+          platform_code: 'onewin',
+        });
+
+        const notice = await one<{
+          notification_id: string;
+          lease_token: string;
+          outcome_code: string;
+        }>(client, 'select * from app.claim_telegram_onewin_outcome()');
+        expect(notice.outcome_code).toBe('duplicate_payment');
+        await one<{ completed: boolean }>(
+          client,
+          "select app.complete_telegram_onewin_outcome($1::uuid,$2::uuid,'sent',177::bigint) as completed",
+          [notice.notification_id, notice.lease_token],
+        );
+        expect(
+          (await one<{ eligible: boolean }>(
+            client,
+            'select app.onewin_duplicate_session_return_eligible($1::uuid) as eligible',
+            [duplicate.session.id],
+          )).eligible,
+        ).toBe(true);
+        const selected = await one<{ state: string; platform_code: string }>(
+          client,
+          'select state,platform_code from app.cancel_telegram_onewin_user_id_capture_for_kemerbet($1::uuid)',
+          [await menuEvent(client, duplicate.telegramUserId)],
+        );
+        expect(selected.platform_code).toBe('kemerbet');
+        expect(['none', 'cancelled']).toContain(selected.state);
+        const after = await one<{
+          duplicate_status: string;
+          first_status: string;
+          claims: string;
+          reviews: string;
+        }>(
+          client,
+          'select (select status from app.onewin_payment_sessions where id=$1::uuid) as duplicate_status,(select status from app.onewin_payment_sessions where id=$2::uuid) as first_status,(select count(*)::text from app.deposit_payment_claims) as claims,(select count(*)::text from app.onewin_owner_review_cases) as reviews',
+          [duplicate.session.id, first.session.id],
+        );
+        expect(after).toEqual({
+          duplicate_status: 'cancelled',
+          first_status: 'proof_pending',
+          claims: before.claims,
+          reviews: before.reviews,
+        });
+        const firstChoice = await one<{ state: string; platform_code: string }>(
+          client,
+          'select state,platform_code from app.cancel_telegram_onewin_user_id_capture_for_kemerbet($1::uuid)',
+          [await menuEvent(client, first.telegramUserId)],
+        );
+        expect(firstChoice).toMatchObject({
+          state: 'blocked_payment_session',
+          platform_code: 'onewin',
+        });
+      } finally {
+        await client.query('rollback');
+      }
+    });
+
     it('keeps the profile and notifier until a paid Owner case has its final notice', async () => {
       const client = getClient();
       await client.query('begin');

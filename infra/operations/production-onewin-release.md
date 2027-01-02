@@ -45,6 +45,17 @@ catalog until the post-deploy grant is applied. Granting the v2 function and
 restoring the paused 1win API and Owner function grants must happen only after
 the successor API and Owner are healthy. The old Owner and API images have
 exact function-grant allowlists and must not receive these grants while live.
+The required order is: apply `242000` grant pause, stage `243000` ungranted
+catalog, deploy the successor API and Owner with the 1win route Off, verify
+both `/readyz` checks and release identities, then apply `244000` grant resume.
+Do not include `244000` in an ordinary migration push before that deploy.
+It may be merged into the exact release commit before deployment, but the
+production Supabase workflow applies **every pending migration**; do not run
+that workflow from the `244000` commit until the successor health checks pass.
+`244000` requires zero 1win capture sessions, payment sessions, verified
+openings, and API attempts. It leaves the route Off and adds the v2 Owner
+catalog grant to route readiness. Any failed guard stops the handoff for
+investigation; it is not a reason to delete or retry 1win work.
 
 ## Rollback after activation
 

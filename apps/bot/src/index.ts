@@ -463,13 +463,9 @@ async function replyDepositMediaEnqueueFailure(
     );
     return;
   }
-  if (descriptor.status !== 'none') {
-    await replyOnewinRouteSupport(reply, depositRouteCheckUnavailableText);
-    return;
-  }
-  await reply(
-    'Receipt reading is busy. Try again or type the reference.',
-    await depositActionOptions(),
+  await replyOnewinRouteSupport(
+    reply,
+    '⚠️ I couldn’t receive this receipt right now. Try again or type the reference. If you already paid, contact /support.',
   );
 }
 

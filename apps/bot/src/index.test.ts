@@ -1797,6 +1797,32 @@ describe('Telegram admission, private action, and ingress composition', () => {
     ]);
   });
 
+  it('does not describe a KemerBet receipt enqueue failure as 1win review or OCR capacity', async () => {
+    runtime.config = {
+      ...botConfig(false, true, true, false, true, true, true),
+      onewinCustomerFlowEnabled: false,
+    };
+    runtime.observeOnewinSessionDescriptor = true;
+    runtime.actionResultsByKind.onewin_payment_session_descriptor_command = {
+      version: 1,
+      outcome: 'onewin_payment_session_descriptor',
+      status: 'proof_pending',
+      platformCode: 'kemerbet',
+      sessionToken: 'A'.repeat(22),
+      providerCode: 'telebirr',
+      paymentDeadline: '2027-01-02T00:00:00.000Z',
+    };
+    await import('./index.js');
+    const receipt = {
+      ...messageContext(''),
+      message: { photo: [{ file_id: 'photo-id', file_size: 100 }] },
+    };
+    await runtime.messageHandler!(receipt);
+    expect(receipt.replies[0]).toContain('couldn’t receive this receipt right now');
+    expect(receipt.replies[0]).not.toContain('earlier 1win');
+    expect(receipt.replies[0]).not.toContain('Receipt reading is busy');
+  });
+
   it('lets an explicit KemerBet Deposit callback select KemerBet while an older 1win request stays open', async () => {
     runtime.config = {
       ...botConfig(false, true, true, false, true),

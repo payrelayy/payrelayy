@@ -1,7 +1,10 @@
 import { BOT_PUBLIC_SUPPORT_CONTACT_URL } from '@fetanagent/config/bot';
 import { describe, expect, it, vi } from 'vitest';
 
-import { loadTelegramPaymentMethods } from './telegram-payment-methods.js';
+import {
+  loadTelegramOnewinAvailability,
+  loadTelegramPaymentMethods,
+} from './telegram-payment-methods.js';
 
 const endpoint = 'https://owner.fetanagent.com/v1/public/payment-methods';
 const catalogEndpoint = 'https://owner.fetanagent.com/v1/public/deposit-catalog';
@@ -130,6 +133,47 @@ describe('Telegram payment-method availability', () => {
         loadTelegramPaymentMethods(BOT_PUBLIC_SUPPORT_CONTACT_URL, true, fetchMethods),
       ).resolves.toEqual({ telebirr: true, cbe_birr: true });
       expect(fetchMethods).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('shows 1win only when the exact approved catalog says its route is available', async () => {
+    for (const available of [false, true]) {
+      const fetchCatalog = vi.fn<typeof fetch>(async () =>
+        Response.json({
+          ...catalog,
+          platforms: [...catalog.platforms, { code: 'onewin', displayName: '1win', available }],
+        }),
+      );
+      await expect(
+        loadTelegramOnewinAvailability(BOT_PUBLIC_SUPPORT_CONTACT_URL, fetchCatalog),
+      ).resolves.toBe(available);
+      expect(fetchCatalog).toHaveBeenCalledWith(
+        catalogEndpoint,
+        expect.objectContaining({ redirect: 'error', credentials: 'omit', cache: 'no-store' }),
+      );
+    }
+    const fetchCatalog = vi.fn<typeof fetch>();
+    await expect(loadTelegramOnewinAvailability(undefined, fetchCatalog)).resolves.toBe(false);
+    await expect(
+      loadTelegramOnewinAvailability('https://other.example/support', fetchCatalog),
+    ).resolves.toBe(false);
+    expect(fetchCatalog).not.toHaveBeenCalled();
+  });
+
+  it('keeps 1win hidden when the catalog is missing, malformed or unavailable', async () => {
+    for (const response of [
+      Response.json(catalog),
+      Response.json({
+        ...catalog,
+        platforms: [{ code: 'onewin', displayName: '1win', available: true }],
+      }),
+      Response.json({ ...catalog, version: 2 }),
+      Response.json({ error: 'unavailable' }, { status: 503 }),
+    ]) {
+      const fetchCatalog = vi.fn<typeof fetch>(async () => response);
+      await expect(
+        loadTelegramOnewinAvailability(BOT_PUBLIC_SUPPORT_CONTACT_URL, fetchCatalog),
+      ).resolves.toBe(false);
     }
   });
 

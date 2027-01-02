@@ -5,6 +5,8 @@ import { TELEGRAM_GUIDED_COMBINED_CALLBACK_DATA } from './telegram-guided-deposi
 import {
   TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
   TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA,
+  TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
+  KEMERBET_SWITCH_BUTTON_TEXT,
   TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
   buildOnewinAccountMenu,
   buildOnewinPaymentMethodMenu,
@@ -144,6 +146,7 @@ describe('inert 1win account menu', () => {
       buttons: [
         { text: '▶️ Play', url: 'https://onewin.example/play' },
         { text: '💸 Withdraw', url: 'https://t.me/withdraw_operator' },
+        { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
       ],
     });
     expect(fetchDestination).toHaveBeenCalledWith(
@@ -179,6 +182,7 @@ describe('inert 1win account menu', () => {
       expect(menu.buttons).toEqual([
         { text: '▶️ Play', url: 'https://onewin.example/play' },
         { text: '💸 Withdraw', url: 'https://t.me/withdraw_operator' },
+        { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
       ]);
     }
     await expect(
@@ -195,6 +199,7 @@ describe('inert 1win account menu', () => {
     });
     expect(menu.buttons).toEqual([
       { text: '💰 Deposit', callbackData: TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA },
+      { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
     ]);
   });
 
@@ -204,9 +209,12 @@ describe('inert 1win account menu', () => {
       buttons: [
         { text: 'TeleBirr', callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA.telebirr },
         { text: 'CBE Bank', callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA.cbe_bank },
+        { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
       ],
     });
-    expect(buildOnewinPaymentMethodMenu([]).buttons).toEqual([]);
+    expect(buildOnewinPaymentMethodMenu([]).buttons).toEqual([
+      { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
+    ]);
     expect(() => buildOnewinPaymentMethodMenu(['telebirr', 'telebirr'])).toThrow(
       'Invalid 1win payment method availability.',
     );
@@ -232,6 +240,7 @@ describe('inert 1win account menu', () => {
           { text: 'TeleBirr', callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA.telebirr },
           { text: 'CBE Birr', callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA.cbe_birr },
           { text: 'CBE Bank', callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA.cbe_bank },
+          { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
         ],
       },
     });
@@ -242,7 +251,7 @@ describe('inert 1win account menu', () => {
         selectedUserId: '123456789',
         availableProviderCodes: [],
       }).kind,
-    ).toBe('support');
+    ).toBe('menu');
     expect(
       presentOnewinDepositChoices({
         version: 1,
@@ -281,6 +290,7 @@ describe('inert 1win account menu', () => {
         text: 'Add your 1win User ID to continue.',
         buttons: [
           { text: '➕ Add User ID', callbackData: TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA },
+          { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
         ],
       },
     });

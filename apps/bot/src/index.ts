@@ -49,7 +49,10 @@ import {
   TELEGRAM_MULTIPLE_PAYMENT_REFERENCES_TEXT,
   TELEGRAM_PAYMENT_SUBMISSION_UNCONFIRMED_TEXT,
 } from './telegram-customer-copy.js';
-import { loadTelegramPaymentMethods } from './telegram-payment-methods.js';
+import {
+  loadTelegramOnewinAvailability,
+  loadTelegramPaymentMethods,
+} from './telegram-payment-methods.js';
 import { loadTelegramWithdrawalContact } from './telegram-withdrawal-contact.js';
 import { loadTelegramPlatformPlayLink } from './telegram-play-link.js';
 import {
@@ -60,6 +63,7 @@ import {
   ONEWIN_USER_ID_INPUT_TEXT,
   presentOnewinDepositChoices,
   presentOnewinPrivateActionResult,
+  TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
   TELEGRAM_ONEWIN_MENU_CALLBACK_DATA,
 } from './telegram-onewin-account.js';
 import {
@@ -102,6 +106,7 @@ import {
   reduceOnewinCaptureProbeAction,
   reduceDepositPlatformModeProbeAction,
   reduceKemerbetPlatformSelectAction,
+  reduceKemerbetMenuCallbackAction,
   reduceOnewinDepositMenuCallbackAction,
   reduceOnewinMenuCallbackAction,
   reduceOnewinMenuCommandAction,
@@ -135,7 +140,11 @@ import {
   deliverTelegramPrivateAction,
   deliverTelegramPrivateActionWithRetry,
 } from './telegram-private-action-client.js';
-import { renderTelegramOutcomeActions, type PrivateTelegramMenuButton } from './private-menu.js';
+import {
+  renderTelegramOutcomeActions,
+  type PrivateTelegramMenu,
+  type PrivateTelegramMenuButton,
+} from './private-menu.js';
 import {
   TELEGRAM_PRIVATE_HOME_COMMANDS,
   TELEGRAM_PRIVATE_SAVED_PLAYER_COMMANDS,
@@ -248,6 +257,34 @@ async function availableButtonsWithPlayAndWithdrawal(
     ...(withdrawalUrl ? [{ text: WITHDRAW_BUTTON_TEXT, url: withdrawalUrl }] : []),
   ];
 }
+async function kemerbetMenuKeyboard(
+  menu: PrivateTelegramMenu,
+  hasSavedPlayer: boolean,
+  playEligible: boolean,
+  showPlatformSwitch: boolean,
+): Promise<InlineKeyboard | undefined> {
+  const menuButtons = await availableButtonsWithPlayAndWithdrawal(
+    'kemerbet',
+    menu.buttons,
+    hasSavedPlayer,
+    playEligible,
+  );
+  let keyboard = menuButtons.length > 0 ? inlineMenu(menuButtons) : undefined;
+  if (menu.buttons.some(isDepositMenuButton) && !menuButtons.some(isDepositMenuButton)) {
+    const contact = await supportContact.resolve();
+    if (contact) {
+      keyboard ??= new InlineKeyboard();
+      if (menuButtons.length > 0) keyboard.row();
+      keyboard.url('💬 Support', contact);
+    }
+  }
+  if (showPlatformSwitch && (await onewinDiscoveryEnabled())) {
+    if (keyboard) keyboard.row().text('🔄 Switch to 1win', TELEGRAM_ONEWIN_MENU_CALLBACK_DATA);
+    else
+      keyboard = new InlineKeyboard().text('🔄 Switch to 1win', TELEGRAM_ONEWIN_MENU_CALLBACK_DATA);
+  }
+  return keyboard;
+}
 function hasVerifiedPlayerForPlay(
   action: TelegramPrivateActionEnvelope,
   result: TelegramPrivateActionResult,
@@ -355,15 +392,22 @@ const depositRouteCheckUnavailableText =
   '⚠️ I can’t check which deposit this belongs to right now. Please try again shortly. If you already paid, contact /support.';
 const onewinSelectionGuidanceText =
   'Your 1win account is selected. Use the 1win menu to enter or confirm your User ID and choose a payment method before sending a receipt.';
-// Temporarily remove 1win discovery while its customer copy and return navigation are corrected.
-// Keep the runtime enabled so already admitted proofs, reviews, and outcome notices can finish.
-const onewinDiscoveryEnabled = config.nodeEnv !== 'production';
+// Discovery requires both the explicit customer-flow gate and current public route readiness.
+// A missing or malformed catalog keeps 1win hidden without affecting KemerBet menus.
+async function onewinDiscoveryEnabled(): Promise<boolean> {
+  return (
+    config.onewinDiscoveryEnabled === true &&
+    config.onewinCustomerFlowEnabled &&
+    (await loadTelegramOnewinAvailability(config.supportContactUrl, fetch))
+  );
+}
 const onewinHiddenText =
-  '1win deposits are unavailable right now. If you have no pending payment, send /menu to switch to KemerBet. If you already paid, contact /support.';
+  '1win deposits are unavailable right now. Tap Switch to KemerBet. If you already paid, contact /support.';
 const onewinReturnGuidanceText =
-  '1win deposits are unavailable right now. Send /menu to switch to KemerBet. If you already paid, contact /support.';
+  '1win deposits are unavailable right now. Tap Switch to KemerBet. If you already paid, contact /support.';
 const onewinOpenSessionSupportText =
   '⚠️ An earlier 1win payment request is still open for this chat. Please contact /support before sending another deposit. We’ll update you here.';
+const KEMERBET_OPEN_MENU_CALLBACK_DATA = 'platform.kemerbet.open.v1';
 
 type OnewinSessionDescriptor = Extract<
   TelegramPrivateActionResult,
@@ -389,6 +433,16 @@ async function replyOnewinRouteSupport(
 ): Promise<void> {
   const keyboard = await supportKeyboard();
   await reply(text, keyboard ? { reply_markup: keyboard } : undefined);
+}
+
+async function hiddenOnewinKeyboard(): Promise<InlineKeyboard> {
+  const keyboard = new InlineKeyboard().text(
+    '🔄 Switch to KemerBet',
+    TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
+  );
+  const contact = await supportContact.resolve();
+  if (contact) keyboard.row().url('💬 Support', contact);
+  return keyboard;
 }
 
 async function replyDepositMediaEnqueueFailure(
@@ -419,6 +473,12 @@ async function selectKemerbetForExplicitChoice(
   metadata: Parameters<typeof reduceKemerbetPlatformSelectAction>[0],
   reply: (text: string, options?: { reply_markup: InlineKeyboard }) => Promise<unknown>,
   checkedDescriptor?: OnewinSessionDescriptor,
+  onSelected?: (
+    result: Extract<
+      TelegramPrivateActionResult,
+      { readonly outcome: 'kemerbet_platform_selected' }
+    >,
+  ) => void,
 ): Promise<boolean> {
   let descriptor = checkedDescriptor;
   if (!config.onewinCustomerFlowEnabled) {
@@ -427,7 +487,9 @@ async function selectKemerbetForExplicitChoice(
       await replyOnewinRouteSupport(reply, depositRouteCheckUnavailableText);
       return false;
     }
-    if (descriptor.status === 'none' && descriptor.platformCode === 'kemerbet') return true;
+    if (descriptor.status === 'none' && descriptor.platformCode === 'kemerbet') {
+      return true;
+    }
   }
   const action = reduceKemerbetPlatformSelectAction(metadata);
   try {
@@ -436,7 +498,14 @@ async function selectKemerbetForExplicitChoice(
     const result = await deliverTelegramPrivateActionWithRetry(action, playerActions);
     if (result.outcome !== 'kemerbet_platform_selected')
       throw new Error('Unexpected KemerBet platform selection result.');
-    if (result.state === 'none' || result.state === 'cancelled') return true;
+    if (
+      result.state === 'none' ||
+      result.state === 'cancelled' ||
+      String(result.state) === 'selected_with_pending_onewin'
+    ) {
+      onSelected?.(result);
+      return true;
+    }
   } catch {
     // A failed transition must never expose the KemerBet receiver for this update.
   }
@@ -445,6 +514,38 @@ async function selectKemerbetForExplicitChoice(
     descriptor?.status !== 'none' ? onewinOpenSessionSupportText : onewinProofIntakeUnavailableText,
   );
   return false;
+}
+
+async function replyKemerbetMenuAfterSelection(
+  reply: (text: string, keyboard?: InlineKeyboard) => Promise<unknown>,
+  previousOnewinPaymentPending = false,
+): Promise<void> {
+  const pendingNote = previousOnewinPaymentPending
+    ? '\n\n⚠️ Your earlier 1win request stays with 1win; it was not moved. If you already paid, contact /support.'
+    : '';
+  // These fixed buttons start separate guarded actions on the customer's next update.
+  // The selection update cannot also issue root_menu: its inbound HMAC is already bound.
+  const fixedButtons: readonly PrivateTelegramMenuButton[] = [
+    { text: '💰 Deposit', callbackData: TELEGRAM_GUIDED_COMBINED_CALLBACK_DATA },
+    { text: '🏠 Open KemerBet menu', callbackData: KEMERBET_OPEN_MENU_CALLBACK_DATA },
+  ];
+  const [availableButtons, showOnewinSwitch] = await Promise.all([
+    availableMenuButtons(fixedButtons),
+    onewinDiscoveryEnabled(),
+  ]);
+  const keyboard = inlineMenu(availableButtons);
+  if (showOnewinSwitch)
+    keyboard.row().text('🔄 Switch to 1win', TELEGRAM_ONEWIN_MENU_CALLBACK_DATA);
+  if (
+    previousOnewinPaymentPending ||
+    !availableButtons.some(
+      (button) => button.callbackData === TELEGRAM_GUIDED_COMBINED_CALLBACK_DATA,
+    )
+  ) {
+    const contact = await supportContact.resolve();
+    if (contact) keyboard.row().url('💬 Support', contact);
+  }
+  await reply(`✅ KemerBet selected. Choose an option:${pendingNote}`, keyboard);
 }
 
 function replyOptions(keyboard?: InlineKeyboard, text?: string) {
@@ -675,33 +776,12 @@ async function deliverPlayerAction(
       }
       return;
     }
-    const menuButtons = await availableButtonsWithPlayAndWithdrawal(
-      'kemerbet',
-      presentation.menu.buttons,
+    const keyboard = await kemerbetMenuKeyboard(
+      presentation.menu,
       hasSavedPlayerForResult(action, result),
       hasVerifiedPlayerForPlay(action, result),
+      action.kind === 'root_menu' && result.outcome === 'menu',
     );
-    let keyboard = menuButtons.length > 0 ? inlineMenu(menuButtons) : undefined;
-    if (
-      presentation.menu.buttons.some(isDepositMenuButton) &&
-      !menuButtons.some(isDepositMenuButton)
-    ) {
-      const contact = await supportContact.resolve();
-      if (contact) {
-        keyboard ??= new InlineKeyboard();
-        if (menuButtons.length > 0) keyboard.row();
-        keyboard.url('💬 Support', contact);
-      }
-    }
-    if (
-      config.onewinCustomerFlowEnabled &&
-      onewinDiscoveryEnabled &&
-      action.kind === 'root_menu' &&
-      result.outcome === 'menu'
-    ) {
-      if (keyboard) keyboard.row().text('1win', TELEGRAM_ONEWIN_MENU_CALLBACK_DATA);
-      else keyboard = new InlineKeyboard().text('1win', TELEGRAM_ONEWIN_MENU_CALLBACK_DATA);
-    }
     await reply(presentation.menu.text, keyboard);
     if (
       'privateChatId' in action &&
@@ -816,6 +896,17 @@ bot.on('message', async (context) => {
       await context.reply(telegramDepositHelpText(config.receiverSmsCandidateEnabled));
       return;
     }
+    if (
+      text === '/platform' &&
+      context.chat?.type === 'private' &&
+      context.from?.id === context.chat.id
+    ) {
+      const keyboard = new InlineKeyboard().text('KemerBet', TELEGRAM_KEMERBET_MENU_CALLBACK_DATA);
+      if (await onewinDiscoveryEnabled())
+        keyboard.row().text('1win', TELEGRAM_ONEWIN_MENU_CALLBACK_DATA);
+      await context.reply('Choose your platform:', { reply_markup: keyboard });
+      return;
+    }
     if (isTelegramSavedPlayerChangeCommand({ ...metadata, command: text })) {
       if (
         !(await selectKemerbetForExplicitChoice(metadata, (replyText, options) =>
@@ -838,15 +929,24 @@ bot.on('message', async (context) => {
           return;
         }
         if (descriptor.status !== 'none' || descriptor.platformCode !== 'kemerbet') {
+          let previousOnewinPaymentPending = false;
           if (
             !(await selectKemerbetForExplicitChoice(
               metadata,
               (replyText, options) => context.reply(replyText, options),
               descriptor,
+              (result) => {
+                previousOnewinPaymentPending =
+                  String(result.state) === 'selected_with_pending_onewin';
+              },
             ))
           )
             return;
-          await context.reply('✅ KemerBet selected. Send /menu to open the KemerBet menu.');
+          await replyKemerbetMenuAfterSelection(
+            (replyText, keyboard) =>
+              context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+            previousOnewinPaymentPending,
+          );
           return;
         }
       }
@@ -867,7 +967,7 @@ bot.on('message', async (context) => {
           return;
         }
         if (mode.platformCode === 'onewin' && modeAction) {
-          if (onewinDiscoveryEnabled) {
+          if (await onewinDiscoveryEnabled()) {
             await deliverPlayerAction(
               { ...modeAction, kind: 'onewin_menu_command' },
               (replyText, keyboard) =>
@@ -897,14 +997,24 @@ bot.on('message', async (context) => {
             );
             return;
           }
+          let previousOnewinPaymentPending = false;
           if (
-            !(await selectKemerbetForExplicitChoice(metadata, (replyText, options) =>
-              context.reply(replyText, options),
+            !(await selectKemerbetForExplicitChoice(
+              metadata,
+              (replyText, options) => context.reply(replyText, options),
+              undefined,
+              (result) => {
+                previousOnewinPaymentPending =
+                  String(result.state) === 'selected_with_pending_onewin';
+              },
             ))
           )
             return;
-          // Platform selection consumes this update. A fresh /menu opens the KemerBet menu.
-          await context.reply('✅ KemerBet selected. Send /menu to open the KemerBet menu.');
+          await replyKemerbetMenuAfterSelection(
+            (replyText, keyboard) =>
+              context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+            previousOnewinPaymentPending,
+          );
           return;
         }
       }
@@ -913,13 +1023,12 @@ bot.on('message', async (context) => {
       );
       return;
     }
-    if (config.onewinCustomerFlowEnabled && !onewinDiscoveryEnabled && text === '/onewin') {
-      const keyboard = await supportKeyboard();
-      await context.reply(onewinHiddenText, keyboard ? { reply_markup: keyboard } : undefined);
+    if (text === '/onewin' && !(await onewinDiscoveryEnabled())) {
+      await context.reply(onewinHiddenText, { reply_markup: await hiddenOnewinKeyboard() });
       return;
     }
     const onewinMenuAction =
-      config.onewinCustomerFlowEnabled && onewinDiscoveryEnabled
+      text === '/onewin' && config.onewinCustomerFlowEnabled
         ? reduceOnewinMenuCommandAction({ ...metadata, command: text })
         : undefined;
     if (onewinMenuAction) {
@@ -970,7 +1079,7 @@ bot.on('message', async (context) => {
         // need no second 1win capture round trip, while a selected 1win capture still wins.
         if (
           result.platformCode === 'onewin' &&
-          (onewinDiscoveryEnabled || result.status !== 'none') &&
+          (result.status !== 'none' || (await onewinDiscoveryEnabled())) &&
           isPotentialOnewinUserIdText(text)
         ) {
           const captureAction = reduceOnewinCaptureProbeAction({ ...metadata, text });
@@ -1098,14 +1207,12 @@ bot.on('message', async (context) => {
             isTelegramCbeSmsDepositStartCommand({ ...metadata, command: text })
           )
         ) {
-          if (onewinDiscoveryEnabled) {
+          if (await onewinDiscoveryEnabled()) {
             await context.reply(onewinSelectionGuidanceText);
           } else {
-            const keyboard = await supportKeyboard();
-            await context.reply(
-              onewinReturnGuidanceText,
-              keyboard ? { reply_markup: keyboard } : undefined,
-            );
+            await context.reply(onewinReturnGuidanceText, {
+              reply_markup: await hiddenOnewinKeyboard(),
+            });
           }
           return;
         }
@@ -1574,29 +1681,69 @@ if (playerActions.enabled) {
       callbackData: context.callbackQuery.data,
     };
     const guidedDepositStart = isTelegramGuidedDepositStartCallback(callbackMetadata);
-    const onewinAction = config.onewinCustomerFlowEnabled
-      ? (reduceOnewinMenuCallbackAction(callbackMetadata) ??
-        reduceOnewinUserIdBeginCallbackAction(callbackMetadata))
-      : undefined;
-    const onewinDepositMenuAction = config.onewinCustomerFlowEnabled
-      ? reduceOnewinDepositMenuCallbackAction(callbackMetadata)
-      : undefined;
-    const onewinMethodAction = config.onewinCustomerFlowEnabled
-      ? reduceOnewinPaymentMethodCallbackAction(callbackMetadata)
-      : undefined;
+    const kemerbetSwitchAction = reduceKemerbetMenuCallbackAction(callbackMetadata);
+    const kemerbetOpenMenuAction =
+      callbackMetadata.callbackData === KEMERBET_OPEN_MENU_CALLBACK_DATA
+        ? reduceTelegramRootMenuAction({ ...callbackMetadata, command: '/menu' })
+        : undefined;
+    const onewinAction =
+      reduceOnewinMenuCallbackAction(callbackMetadata) ??
+      reduceOnewinUserIdBeginCallbackAction(callbackMetadata);
+    const onewinDepositMenuAction = reduceOnewinDepositMenuCallbackAction(callbackMetadata);
+    const onewinMethodAction = reduceOnewinPaymentMethodCallbackAction(callbackMetadata);
     const referralAction = reduceTelegramReferralCallbackAction(callbackMetadata);
     const changePlayer = isTelegramSavedPlayerChangeCallback(callbackMetadata);
     const action =
       reduceTelegramDepositProofStatusCallbackAction(callbackMetadata) ??
       reduceTelegramPlayerRegistrationCallbackAction(callbackMetadata);
     await context.answerCallbackQuery();
+    if (kemerbetOpenMenuAction) {
+      const modeAction = reduceDepositPlatformModeProbeAction(callbackMetadata);
+      let mode: TelegramPrivateActionResult | undefined;
+      try {
+        if (modeAction) mode = await deliverTelegramPrivateAction(modeAction, playerActions);
+      } catch {
+        // A stale button must not open a different platform's menu when the mode is unknown.
+      }
+      if (mode?.outcome !== 'deposit_platform_mode' || mode.platformCode !== 'kemerbet') {
+        await context.reply('Choose KemerBet to open its menu.', {
+          reply_markup: new InlineKeyboard().text(
+            '🔄 Switch to KemerBet',
+            TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
+          ),
+        });
+        return;
+      }
+      await deliverPlayerAction(kemerbetOpenMenuAction, (replyText, keyboard) =>
+        context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+      );
+      return;
+    }
+    if (kemerbetSwitchAction) {
+      let previousOnewinPaymentPending = false;
+      if (
+        !(await selectKemerbetForExplicitChoice(
+          callbackMetadata,
+          (replyText, options) => context.reply(replyText, options),
+          undefined,
+          (result) => {
+            previousOnewinPaymentPending = String(result.state) === 'selected_with_pending_onewin';
+          },
+        ))
+      )
+        return;
+      await replyKemerbetMenuAfterSelection(
+        (replyText, keyboard) =>
+          context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+        previousOnewinPaymentPending,
+      );
+      return;
+    }
     if (
-      config.onewinCustomerFlowEnabled &&
-      !onewinDiscoveryEnabled &&
-      (onewinAction || onewinDepositMenuAction || onewinMethodAction)
+      (onewinAction || onewinDepositMenuAction || onewinMethodAction) &&
+      !(await onewinDiscoveryEnabled())
     ) {
-      const keyboard = await supportKeyboard();
-      await context.reply(onewinHiddenText, keyboard ? { reply_markup: keyboard } : undefined);
+      await context.reply(onewinHiddenText, { reply_markup: await hiddenOnewinKeyboard() });
       return;
     }
     if (onewinAction) {

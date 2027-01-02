@@ -39,6 +39,7 @@ import {
 } from './platform-account-input.js';
 import {
   ONEWIN_PLATFORM_CODE,
+  TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
   TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA,
   TELEGRAM_ONEWIN_MENU_CALLBACK_DATA,
   TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA,
@@ -326,6 +327,15 @@ export function reduceKemerbetPlatformSelectAction(
   Extract<TelegramPrivateActionEnvelope, { kind: 'kemerbet_platform_select_command' }> | undefined {
   const identity = toTelegramPrivateActionIdentity(metadata);
   return identity ? { ...identity, kind: 'kemerbet_platform_select_command' } : undefined;
+}
+
+export function reduceKemerbetMenuCallbackAction(
+  metadata: TelegramPlayerRegistrationCallbackMetadata,
+):
+  Extract<TelegramPrivateActionEnvelope, { kind: 'kemerbet_platform_select_command' }> | undefined {
+  return metadata.callbackData === TELEGRAM_KEMERBET_MENU_CALLBACK_DATA
+    ? reduceKemerbetPlatformSelectAction(metadata)
+    : undefined;
 }
 
 /** Convert an extracted text candidate into a signed proof action for the original session. */

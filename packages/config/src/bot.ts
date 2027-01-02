@@ -77,6 +77,7 @@ export interface BotConfig extends RuntimeConfig {
   readonly telegramActionChannel: BotTelegramActionChannelConfig;
   readonly playerValidationIntakeEnabled: boolean;
   readonly onewinCustomerFlowEnabled: boolean;
+  readonly onewinDiscoveryEnabled: boolean;
   readonly onewinOutcomeNotifierEnabled: boolean;
   readonly receiverSmsCandidateEnabled: boolean;
   readonly cbeBankCandidateEnabled?: boolean;
@@ -379,6 +380,11 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
     false,
     'INTERNAL_TELEGRAM_ONEWIN_CUSTOMER_FLOW_ENABLED',
   );
+  const onewinDiscoveryEnabled = booleanFromEnv(
+    environment.INTERNAL_TELEGRAM_ONEWIN_DISCOVERY_ENABLED,
+    false,
+    'INTERNAL_TELEGRAM_ONEWIN_DISCOVERY_ENABLED',
+  );
   const onewinOutcomeNotifierEnabled = booleanFromEnv(
     environment.INTERNAL_TELEGRAM_ONEWIN_OUTCOME_NOTIFIER_ENABLED,
     false,
@@ -510,6 +516,7 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
       telegramActionChannel,
       playerValidationIntakeEnabled,
       onewinCustomerFlowEnabled,
+      onewinDiscoveryEnabled,
       onewinOutcomeNotifierEnabled,
       receiverSmsCandidateEnabled,
       cbeBankCandidateEnabled,
@@ -562,6 +569,7 @@ export function loadBotConfig(environment: NodeJS.ProcessEnv = process.env): Bot
     telegramActionChannel,
     playerValidationIntakeEnabled,
     onewinCustomerFlowEnabled,
+    onewinDiscoveryEnabled,
     onewinOutcomeNotifierEnabled,
     receiverSmsCandidateEnabled,
     cbeBankCandidateEnabled,
@@ -595,6 +603,7 @@ export function redactedBotConfigForLog(config: BotConfig): Omit<
   };
   readonly playerValidationIntakeEnabled: boolean;
   readonly onewinCustomerFlowEnabled: boolean;
+  readonly onewinDiscoveryEnabled: boolean;
   readonly onewinOutcomeNotifierEnabled: boolean;
   readonly receiverSmsCandidateEnabled: boolean;
   readonly depositMediaQueueEnabled: boolean;
@@ -627,6 +636,7 @@ export function redactedBotConfigForLog(config: BotConfig): Omit<
     },
     playerValidationIntakeEnabled: config.playerValidationIntakeEnabled,
     onewinCustomerFlowEnabled: config.onewinCustomerFlowEnabled,
+    onewinDiscoveryEnabled: config.onewinDiscoveryEnabled,
     onewinOutcomeNotifierEnabled: config.onewinOutcomeNotifierEnabled,
     receiverSmsCandidateEnabled: config.receiverSmsCandidateEnabled,
     depositMediaQueueEnabled: config.depositMediaQueueEnabled,

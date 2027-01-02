@@ -8,6 +8,11 @@ export interface TelegramPaymentMethods {
   readonly cbe_bank?: boolean;
 }
 
+interface TelegramCatalogFlags {
+  readonly methods: TelegramPaymentMethods;
+  readonly onewinAvailable: boolean;
+}
+
 const CATALOG_URL = 'https://owner.fetanagent.com/v1/public/deposit-catalog';
 const PAYMENT_METHODS_URL = 'https://owner.fetanagent.com/v1/public/payment-methods';
 const OFF: TelegramPaymentMethods = Object.freeze({ telebirr: false, cbe_birr: false });
@@ -60,7 +65,7 @@ function legacyFlags(value: unknown): TelegramPaymentMethods | undefined {
   return { telebirr: flags.telebirr, cbe_birr: flags.cbe_birr };
 }
 
-function catalogFlags(value: unknown): TelegramPaymentMethods | undefined {
+function catalogFlags(value: unknown): TelegramCatalogFlags | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const catalog = value as Record<string, unknown>;
   if (
@@ -76,6 +81,7 @@ function catalogFlags(value: unknown): TelegramPaymentMethods | undefined {
     return undefined;
   const platformCodes = new Set<string>();
   let kemerbetAvailable = false;
+  let onewinAvailable = false;
   for (const item of catalog.platforms) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return undefined;
     const platform = item as Record<string, unknown>;
@@ -93,6 +99,7 @@ function catalogFlags(value: unknown): TelegramPaymentMethods | undefined {
       return undefined;
     platformCodes.add(platform.code);
     if (platform.code === 'kemerbet') kemerbetAvailable = platform.available;
+    if (platform.code === 'onewin') onewinAvailable = platform.available;
   }
   if (!platformCodes.has('kemerbet')) return undefined;
   const methodCodes = new Set<string>();
@@ -120,10 +127,40 @@ function catalogFlags(value: unknown): TelegramPaymentMethods | undefined {
   }
   if (!methodCodes.has('telebirr') || !methodCodes.has('cbe_birr')) return undefined;
   return {
-    telebirr: flags.get('telebirr')!,
-    cbe_birr: flags.get('cbe_birr')!,
-    ...(flags.get('cbe_bank') === true ? { cbe_bank: true } : {}),
+    methods: {
+      telebirr: flags.get('telebirr')!,
+      cbe_birr: flags.get('cbe_birr')!,
+      ...(flags.get('cbe_bank') === true ? { cbe_bank: true } : {}),
+    },
+    onewinAvailable,
   };
+}
+
+/** Discovery fails closed; the legacy method endpoint cannot advertise a credit platform. */
+export async function loadTelegramOnewinAvailability(
+  supportContactUrl: string | undefined,
+  fetchCatalog: typeof fetch = fetch,
+): Promise<boolean> {
+  if (supportContactUrl !== BOT_PUBLIC_SUPPORT_CONTACT_URL) return false;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1200);
+  try {
+    const response = await fetchCatalog(CATALOG_URL, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    return catalogFlags(await boundedJson(response, 4096))?.onewinAvailable === true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
 }
 
 /** A malformed or unavailable catalog falls back to the existing validated endpoint. */
@@ -158,9 +195,9 @@ export async function loadTelegramPaymentMethods(
       const catalog = catalogFlags(await boundedJson(await request(CATALOG_URL), 4096));
       if (catalog)
         return Object.freeze({
-          telebirr: catalog.telebirr,
-          cbe_birr: receiverSmsCandidateEnabled && catalog.cbe_birr,
-          ...(cbeBankCandidateEnabled && catalog.cbe_bank ? { cbe_bank: true } : {}),
+          telebirr: catalog.methods.telebirr,
+          cbe_birr: receiverSmsCandidateEnabled && catalog.methods.cbe_birr,
+          ...(cbeBankCandidateEnabled && catalog.methods.cbe_bank ? { cbe_bank: true } : {}),
         });
     } catch {
       // The old endpoint stays authoritative while the catalog is rolled out.

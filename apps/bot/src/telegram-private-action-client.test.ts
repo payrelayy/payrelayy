@@ -125,6 +125,13 @@ describe('Telegram private-action bot client', () => {
     };
     await expect(deliver('deposit_platform_mode_probe_command', mode)).resolves.toEqual(mode);
     await expect(deliver('kemerbet_platform_select_command', selected)).resolves.toEqual(selected);
+    const selectedWithPendingOnewin = {
+      ...selected,
+      state: 'selected_with_pending_onewin',
+    };
+    await expect(
+      deliver('kemerbet_platform_select_command', selectedWithPendingOnewin),
+    ).resolves.toEqual(selectedWithPendingOnewin);
     await expect(deliver('onewin_platform_select_command', menu)).resolves.toEqual(menu);
     for (const invalid of [
       { ...mode, platformCode: 'other' },
@@ -137,6 +144,7 @@ describe('Telegram private-action bot client', () => {
       { ...selected, state: 'blocked_payment_session' },
       { ...selected, alreadyProcessed: 'false' },
       { ...selected, extra: true },
+      { ...selectedWithPendingOnewin, platformCode: 'onewin' },
     ])
       await expect(deliver('kemerbet_platform_select_command', invalid)).rejects.toBeInstanceOf(
         TelegramPrivateActionDeliveryError,

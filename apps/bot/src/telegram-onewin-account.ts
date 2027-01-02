@@ -18,6 +18,8 @@ export const TELEGRAM_ONEWIN_DEPOSIT_CALLBACK_DATA = 'onewin.deposit.v1';
 /** A signed begin action handles this only when the 1win customer flow is enabled. */
 export const TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA = 'onewin.user_id.begin.v1';
 export const TELEGRAM_ONEWIN_MENU_CALLBACK_DATA = 'onewin.menu.v1';
+export const TELEGRAM_KEMERBET_MENU_CALLBACK_DATA = 'platform.kemerbet.v1';
+export const KEMERBET_SWITCH_BUTTON_TEXT = '🔄 Switch to KemerBet';
 export const TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA = Object.freeze({
   telebirr: 'onewin.method.telebirr.v1',
   cbe_birr: 'onewin.method.cbe_birr.v1',
@@ -192,10 +194,13 @@ export function buildOnewinPaymentMethodMenu(
       methods.length === 0
         ? '⚠️ 1win deposits are unavailable right now. Please contact /support if you already paid.'
         : 'Choose a payment method for your 1win deposit (100–25,000 ETB).',
-    buttons: methods.map((code) => ({
-      text: ONEWIN_METHOD_LABELS[code],
-      callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA[code],
-    })),
+    buttons: [
+      ...methods.map((code) => ({
+        text: ONEWIN_METHOD_LABELS[code],
+        callbackData: TELEGRAM_ONEWIN_METHOD_CALLBACK_DATA[code],
+      })),
+      { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
+    ],
   };
 }
 
@@ -218,13 +223,9 @@ export function presentOnewinDepositChoices(
         text: 'Add your 1win User ID before choosing a payment method.',
         buttons: [
           { text: '➕ Add User ID', callbackData: TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA },
+          { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
         ],
       },
-    };
-  if (result.availableProviderCodes.length === 0)
-    return {
-      kind: 'support',
-      text: '⚠️ 1win deposits are unavailable right now. If you already paid, contact /support.',
     };
   return { kind: 'menu', menu: buildOnewinPaymentMethodMenu(result.availableProviderCodes) };
 }
@@ -252,6 +253,7 @@ export async function buildOnewinAccountMenu(
         : []),
       ...(playUrl ? [{ text: '▶️ Play', url: playUrl }] : []),
       ...(withdrawalUrl ? [{ text: '💸 Withdraw', url: withdrawalUrl }] : []),
+      { text: KEMERBET_SWITCH_BUTTON_TEXT, callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA },
     ],
   };
 }
@@ -317,6 +319,10 @@ export async function presentOnewinPrivateActionResult(
             text: 'Add your 1win User ID to continue.',
             buttons: [
               { text: '➕ Add User ID', callbackData: TELEGRAM_ONEWIN_USER_ID_BEGIN_CALLBACK_DATA },
+              {
+                text: KEMERBET_SWITCH_BUTTON_TEXT,
+                callbackData: TELEGRAM_KEMERBET_MENU_CALLBACK_DATA,
+              },
             ],
           },
         };

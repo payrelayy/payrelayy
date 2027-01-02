@@ -22,7 +22,7 @@ export interface ImplementedPaymentMethodCapability {
   readonly exactCatalogDisplayName?: string;
 }
 
-const KEMERBET = Object.freeze(['kemerbet']);
+const KEMERBET_AND_ONEWIN = Object.freeze(['kemerbet', 'onewin']);
 
 export const IMPLEMENTED_PAYMENT_METHOD_CAPABILITIES: Readonly<
   Record<ImplementedPaymentMethodCode, ImplementedPaymentMethodCapability>
@@ -32,21 +32,21 @@ export const IMPLEMENTED_PAYMENT_METHOD_CAPABILITIES: Readonly<
     adapterKey: 'telebirr',
     sourceKind: 'receiver_sms',
     receiverReferenceFormat: 'mobile_digits',
-    supportedPlatformCodes: KEMERBET,
+    supportedPlatformCodes: KEMERBET_AND_ONEWIN,
   }),
   cbe_birr: Object.freeze({
     code: 'cbe_birr',
     adapterKey: 'cbe_birr',
     sourceKind: 'receiver_sms',
     receiverReferenceFormat: 'cbe_birr_phone',
-    supportedPlatformCodes: KEMERBET,
+    supportedPlatformCodes: KEMERBET_AND_ONEWIN,
   }),
   cbe_bank: Object.freeze({
     code: 'cbe_bank',
     adapterKey: 'cbe-bank-vat-receipt-v1',
     sourceKind: 'provider_receipt_lookup',
     receiverReferenceFormat: 'cbe_bank_account',
-    supportedPlatformCodes: KEMERBET,
+    supportedPlatformCodes: KEMERBET_AND_ONEWIN,
     exactCatalogDisplayName: 'CBE Bank',
   }),
 });

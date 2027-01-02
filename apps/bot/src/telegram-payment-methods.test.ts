@@ -118,6 +118,21 @@ describe('Telegram payment-method availability', () => {
     expect(fetchMethods.mock.calls.map(([url]) => url)).toEqual([catalogEndpoint, endpoint]);
   });
 
+  it('accepts either 1win catalog state without changing KemerBet method flags', async () => {
+    for (const available of [false, true]) {
+      const fetchMethods = vi.fn<typeof fetch>(async () =>
+        Response.json({
+          ...catalog,
+          platforms: [...catalog.platforms, { code: 'onewin', displayName: '1win', available }],
+        }),
+      );
+      await expect(
+        loadTelegramPaymentMethods(BOT_PUBLIC_SUPPORT_CONTACT_URL, true, fetchMethods),
+      ).resolves.toEqual({ telebirr: true, cbe_birr: true });
+      expect(fetchMethods).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('hides methods when the owner endpoint is unavailable or malformed', async () => {
     for (const response of [
       Response.json({ methods: { telebirr: true } }),

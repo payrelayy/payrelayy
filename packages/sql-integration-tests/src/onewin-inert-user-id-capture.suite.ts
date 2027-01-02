@@ -479,7 +479,7 @@ export function registerOneWinInertUserIdCaptureSqlTests(getClient: () => Client
             where entry_kind='platform' and code='onewin'`,
           [],
         );
-        expect(platform).toEqual({ record_status: 'active', accepting: null });
+        expect(platform).toEqual({ record_status: 'active', accepting: false });
         const grants = await queryOne<{
           readonly begin_allowed: boolean;
           readonly submit_allowed: boolean;

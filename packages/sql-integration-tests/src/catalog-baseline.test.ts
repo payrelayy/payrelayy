@@ -998,6 +998,7 @@ describe('disposable SQL migration baseline', () => {
         name !== '20270101228000_onewin_credit_one_shot_worker.sql' &&
         name !== '20270101240000_onewin_guarded_activation_controls.sql' &&
         name !== '20270101242000_pause_onewin_player_action_grants_for_api_handoff.sql' &&
+        name !== '20270101243000_onewin_public_catalog_availability.sql' &&
         name !== '20270101225000_onewin_receiver_sms_settlement.sql' &&
         name !== '20270101225100_onewin_receiver_sms_source_notice.sql' &&
         name !== '20270101226000_onewin_cbe_bank_settlement.sql' &&
@@ -11080,6 +11081,7 @@ describe('production deposit policy cutovers', () => {
       '20270101239000_onewin_owner_manual_resolution.sql',
       '20270101240000_onewin_guarded_activation_controls.sql',
       '20270101242000_pause_onewin_player_action_grants_for_api_handoff.sql',
+      '20270101243000_onewin_public_catalog_availability.sql',
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),

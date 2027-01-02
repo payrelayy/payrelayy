@@ -101,7 +101,14 @@ function registryRow(value: unknown): Record<string, unknown> {
   )
     throw new OwnerPaymentMethodsUnavailableError();
   if (row.entry_kind === 'platform') {
-    if (row.adapter_key !== null || row.accepting !== null)
+    // The 1win registry projection carries its live route readiness. Older
+    // database revisions may still return null, which must remain Off.
+    if (
+      row.adapter_key !== null ||
+      (row.code === 'onewin'
+        ? row.accepting !== null && typeof row.accepting !== 'boolean'
+        : row.accepting !== null)
+    )
       throw new OwnerPaymentMethodsUnavailableError();
   } else if (
     typeof row.adapter_key !== 'string' ||
@@ -341,7 +348,10 @@ export class PostgresOwnerPaymentMethods {
             Object.freeze({
               code: row.code as string,
               displayName: row.display_name as string,
-              available: isCreditPlatformCatalogReady(row.code) && row.record_status === 'active',
+              available:
+                isCreditPlatformCatalogReady(row.code) &&
+                row.record_status === 'active' &&
+                (row.code !== 'onewin' || row.accepting === true),
             }),
           ),
         ),

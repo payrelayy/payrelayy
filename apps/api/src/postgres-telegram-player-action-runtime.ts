@@ -3213,15 +3213,18 @@ export function createPostgresTelegramPlayerActionRuntime(
           }
           const row = oneRow(
             (
-              await pool.query(config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled
-                ? ONEWIN_EVENT_PAYMENT_SESSION_DESCRIPTOR_SQL
-                : ONEWIN_PAYMENT_SESSION_DESCRIPTOR_SQL, [
-                action.telegramUserId,
-                action.privateChatId,
-                ...(config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled
-                  ? [action.updateId]
-                  : []),
-              ])
+              await pool.query(
+                config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled
+                  ? ONEWIN_EVENT_PAYMENT_SESSION_DESCRIPTOR_SQL
+                  : ONEWIN_PAYMENT_SESSION_DESCRIPTOR_SQL,
+                [
+                  action.telegramUserId,
+                  action.privateChatId,
+                  ...(config.telegramPlayerActionRuntime.onewinCustomerFlowEnabled
+                    ? [action.updateId]
+                    : []),
+                ],
+              )
             ).rows,
           );
           if (

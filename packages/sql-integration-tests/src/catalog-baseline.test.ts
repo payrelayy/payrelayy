@@ -997,6 +997,7 @@ describe('disposable SQL migration baseline', () => {
         name !== '20270101227000_onewin_credit_transport_and_drain.sql' &&
         name !== '20270101228000_onewin_credit_one_shot_worker.sql' &&
         name !== '20270101240000_onewin_guarded_activation_controls.sql' &&
+        name !== '20270101242000_pause_onewin_player_action_grants_for_api_handoff.sql' &&
         name !== '20270101225000_onewin_receiver_sms_settlement.sql' &&
         name !== '20270101225100_onewin_receiver_sms_source_notice.sql' &&
         name !== '20270101226000_onewin_cbe_bank_settlement.sql' &&
@@ -11078,6 +11079,7 @@ describe('production deposit policy cutovers', () => {
       '20270101228000_onewin_credit_one_shot_worker.sql',
       '20270101239000_onewin_owner_manual_resolution.sql',
       '20270101240000_onewin_guarded_activation_controls.sql',
+      '20270101242000_pause_onewin_player_action_grants_for_api_handoff.sql',
     ]) {
       await postCutoverClient.query(
         await readFile(join(environment.migrationsDirectory, migrationName), 'utf8'),
@@ -11110,6 +11112,79 @@ describe('production deposit policy cutovers', () => {
         as runtime_allowed`,
     );
     expect(restoredGrant.rows).toEqual([{ runtime_allowed: true }]);
+    // This disposable post-cutover fixture exercises the later 1win activation
+    // tests with the successor grant state. Production's 242000 migration only
+    // revokes these grants; the separate post-deploy migration restores them.
+    const pausedOneWinGrants = await postCutoverClient.query<{
+      readonly player_grants: string;
+      readonly owner_grants: string;
+    }>(`select
+      (select count(*)::text from pg_catalog.pg_proc routine
+        join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
+        cross join lateral pg_catalog.aclexplode(coalesce(routine.proacl,
+          pg_catalog.acldefault('f', routine.proowner))) privilege
+        where namespace.nspname = 'app'
+          and (routine.proname like '%onewin%'
+            or routine.proname = 'probe_telegram_deposit_platform_mode')
+          and privilege.grantee = 'fetanagent_player_actions_runtime'::regrole
+          and privilege.privilege_type = 'EXECUTE') as player_grants,
+      (select count(*)::text from pg_catalog.pg_proc routine
+        join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
+        cross join lateral pg_catalog.aclexplode(coalesce(routine.proacl,
+          pg_catalog.acldefault('f', routine.proowner))) privilege
+        where namespace.nspname = 'app'
+          and routine.proname like '%owner_onewin%'
+          and privilege.grantee = 'fetanagent_owner_control_runtime'::regrole
+          and privilege.privilege_type = 'EXECUTE') as owner_grants`);
+    expect(pausedOneWinGrants.rows).toEqual([{ player_grants: '0', owner_grants: '0' }]);
+    await postCutoverClient.query(`do $onewin_successor_fixture$
+      declare routine record;
+      begin
+        if (select count(*) from pg_catalog.pg_proc procedure
+          join pg_catalog.pg_namespace namespace on namespace.oid=procedure.pronamespace
+          where namespace.nspname='app' and (procedure.proname like '%onewin%'
+            or procedure.proname='probe_telegram_deposit_platform_mode')) < 19 then
+          raise exception 'The reviewed 1win Player-action functions are absent.';
+        end if;
+        for routine in select procedure.oid::regprocedure as signature
+          from pg_catalog.pg_proc procedure
+          join pg_catalog.pg_namespace namespace on namespace.oid=procedure.pronamespace
+          where namespace.nspname='app' and (procedure.proname like '%onewin%'
+            or procedure.proname='probe_telegram_deposit_platform_mode')
+            and procedure.oid::regprocedure::text in (
+              'app.get_telegram_onewin_menu(uuid)',
+              'app.begin_telegram_onewin_user_id_capture(uuid)',
+              'app.submit_telegram_onewin_user_id(uuid,text,text)',
+              'app.probe_telegram_onewin_capture(bigint,bigint)',
+              'app.probe_telegram_onewin_payment_session(bigint,bigint)',
+              'app.describe_active_telegram_onewin_payment_session(bigint,bigint)',
+              'app.admit_telegram_onewin_payment_method(uuid,text)',
+              'app.bind_telegram_onewin_proof_event(uuid,uuid,text,text)',
+              'app.capture_telegram_onewin_payment_candidate(uuid,uuid,text,text,text,text,smallint,smallint,text,text,text)',
+              'app.enqueue_telegram_onewin_deposit_media(uuid,uuid,text,text,text,integer,text)',
+              'app.get_leased_telegram_onewin_media_binding(bigint,uuid)',
+              'app.claim_telegram_onewin_deposit_media()',
+              'app.capture_leased_telegram_onewin_media_candidate(bigint,uuid,text,text,text,text,smallint,smallint,text,text,text)',
+              'app.probe_telegram_deposit_platform_mode(bigint,bigint)',
+              'app.select_telegram_onewin_platform_mode(uuid)',
+              'app.cancel_telegram_onewin_user_id_capture_for_kemerbet(uuid)',
+              'app.claim_telegram_onewin_outcome()',
+              'app.claim_telegram_onewin_sms_source_unavailable()',
+              'app.complete_telegram_onewin_outcome(uuid,uuid,text,bigint)'
+            ) loop
+          execute format('grant execute on function %s to fetanagent_player_actions_runtime',
+            routine.signature);
+        end loop;
+        for routine in select procedure.oid::regprocedure as signature
+          from pg_catalog.pg_proc procedure
+          join pg_catalog.pg_namespace namespace on namespace.oid=procedure.pronamespace
+          where namespace.nspname='app' and procedure.proname like '%owner_onewin%'
+          loop
+          execute format('grant execute on function %s to fetanagent_owner_control_runtime',
+            routine.signature);
+        end loop;
+      end;
+    $onewin_successor_fixture$;`);
     await postCutoverClient.query(
       `insert into app.receiver_accounts (
         provider_id,version,account_holder_name,account_reference_ciphertext,
@@ -11175,6 +11250,97 @@ describe('production deposit policy cutovers', () => {
       expect(result.rows).toEqual([
         { kemerbet_rows: 1, onewin_rows: 1, readiness_guard_enabled: true },
       ]);
+    } finally {
+      await postCutoverClient.query('rollback');
+    }
+  });
+
+  it('pauses only the exact new API grants during the predecessor handoff', async () => {
+    const result = await postCutoverClient.query<{
+      readonly onewin_runtime_grants: string;
+      readonly onewin_owner_grants: string;
+      readonly kemerbet_runtime_grant: boolean;
+      readonly kemerbet_owner_grant: boolean;
+      readonly route_enabled: boolean;
+      readonly credit_attempts: string;
+      readonly capture_sessions: string;
+    }>(`select
+      (select count(*)::text from pg_catalog.pg_proc routine
+        join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
+        cross join lateral pg_catalog.aclexplode(coalesce(routine.proacl,
+          pg_catalog.acldefault('f', routine.proowner))) privilege
+        where namespace.nspname = 'app'
+          and (routine.proname like '%onewin%'
+            or routine.proname = 'probe_telegram_deposit_platform_mode')
+          and privilege.grantee = 'fetanagent_player_actions_runtime'::regrole
+          and privilege.privilege_type = 'EXECUTE') as onewin_runtime_grants,
+      (select count(*)::text from pg_catalog.pg_proc routine
+        join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
+        cross join lateral pg_catalog.aclexplode(coalesce(routine.proacl,
+          pg_catalog.acldefault('f', routine.proowner))) privilege
+        where namespace.nspname = 'app'
+          and routine.proname like '%owner_onewin%'
+          and privilege.grantee = 'fetanagent_owner_control_runtime'::regrole
+          and privilege.privilege_type = 'EXECUTE') as onewin_owner_grants,
+      pg_catalog.has_function_privilege('fetanagent_player_actions_runtime',
+        'app.save_telegram_player_selection(uuid,text)', 'EXECUTE')
+        as kemerbet_runtime_grant,
+      pg_catalog.has_function_privilege('fetanagent_owner_control_runtime',
+        'app.get_owner_business_metrics(uuid)', 'EXECUTE')
+        as kemerbet_owner_grant,
+      (select enabled from app.onewin_route_control where singleton) as route_enabled,
+      (select count(*)::text from app.onewin_api_credit_attempts) as credit_attempts,
+      (select count(*)::text from app.onewin_user_id_capture_sessions) as capture_sessions`);
+    expect(result.rows).toEqual([
+      {
+        onewin_runtime_grants: '19',
+        onewin_owner_grants: '6',
+        kemerbet_runtime_grant: true,
+        kemerbet_owner_grant: true,
+        route_enabled: false,
+        credit_attempts: '0',
+        capture_sessions: '0',
+      },
+    ]);
+
+    // Rehearse fresh and repeat application without changing the later-profile
+    // fixture: the transaction rolls back its temporary grant pause.
+    const migration = await readFile(
+      join(
+        environment.migrationsDirectory,
+        '20270101242000_pause_onewin_player_action_grants_for_api_handoff.sql',
+      ),
+      'utf8',
+    );
+    const body = migration.replace(/^begin;$/mu, '').replace(/\scommit;\s*$/u, '');
+    await postCutoverClient.query('begin');
+    try {
+      await postCutoverClient.query(body);
+      await postCutoverClient.query(body);
+      const repeated = await postCutoverClient.query<{
+        readonly direct_grants: string;
+        readonly owner_grants: string;
+      }>(`
+      select (select count(*)::text
+      from pg_catalog.pg_proc routine
+      join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
+      cross join lateral pg_catalog.aclexplode(coalesce(routine.proacl,
+        pg_catalog.acldefault('f', routine.proowner))) privilege
+      where namespace.nspname = 'app'
+        and (routine.proname like '%onewin%'
+          or routine.proname = 'probe_telegram_deposit_platform_mode')
+        and privilege.grantee = 'fetanagent_player_actions_runtime'::regrole
+        and privilege.privilege_type = 'EXECUTE') as direct_grants,
+      (select count(*)::text
+      from pg_catalog.pg_proc routine
+      join pg_catalog.pg_namespace namespace on namespace.oid = routine.pronamespace
+      cross join lateral pg_catalog.aclexplode(coalesce(routine.proacl,
+        pg_catalog.acldefault('f', routine.proowner))) privilege
+      where namespace.nspname = 'app'
+        and routine.proname like '%owner_onewin%'
+        and privilege.grantee = 'fetanagent_owner_control_runtime'::regrole
+        and privilege.privilege_type = 'EXECUTE') as owner_grants`);
+      expect(repeated.rows).toEqual([{ direct_grants: '0', owner_grants: '0' }]);
     } finally {
       await postCutoverClient.query('rollback');
     }

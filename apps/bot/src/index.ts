@@ -390,7 +390,8 @@ const onewinProofIntakeUnavailableText =
   '⚠️ I can’t accept your 1win payment proof right now. If you already paid, contact /support and keep your receipt.';
 const depositRouteCheckUnavailableText =
   '⚠️ I can’t check which deposit this belongs to right now. Please try again shortly. If you already paid, contact /support.';
-const onewinSelectionGuidanceText = '✅ 1win selected. Send /menu to continue.';
+const onewinSelectionGuidanceText =
+  '⚠️ No 1win deposit is open yet. Open /menu to start. Already paid? Keep your receipt and contact /support.';
 // Discovery requires both the explicit customer-flow gate and current public route readiness.
 // A missing or malformed catalog keeps 1win hidden without affecting KemerBet menus.
 async function onewinDiscoveryEnabled(): Promise<boolean> {
@@ -480,7 +481,21 @@ async function selectKemerbetForExplicitChoice(
   ) => void,
 ): Promise<boolean> {
   let descriptor = checkedDescriptor;
-  if (!config.onewinCustomerFlowEnabled) {
+  if (config.onewinCustomerFlowEnabled) {
+    const modeAction = reduceDepositPlatformModeProbeAction(metadata);
+    let mode: TelegramPrivateActionResult | undefined;
+    try {
+      if (!playerActions.enabled) throw new Error('Telegram private actions are disabled.');
+      if (modeAction) mode = await deliverTelegramPrivateAction(modeAction, playerActions);
+    } catch {
+      // A failed current-mode read cannot authorize a KemerBet receiver or transition.
+    }
+    if (mode?.outcome !== 'deposit_platform_mode') {
+      await replyOnewinRouteSupport(reply, depositRouteCheckUnavailableText);
+      return false;
+    }
+    if (mode.platformCode === 'kemerbet') return true;
+  } else {
     descriptor ??= await describeOnewinSession(metadata);
     if (!descriptor) {
       await replyOnewinRouteSupport(reply, depositRouteCheckUnavailableText);
@@ -988,13 +1003,13 @@ bot.on('message', async (context) => {
             descriptor?.outcome !== 'onewin_payment_session_descriptor' ||
             descriptor.status !== 'none'
           ) {
-            const keyboard = await supportKeyboard();
+            const keyboard = await hiddenOnewinKeyboard();
             await context.reply(
               descriptor?.outcome === 'onewin_payment_session_descriptor' &&
                 descriptor.status === 'active'
                 ? 'Your 1win payment request is still open. Send its receipt here or contact /support.'
                 : onewinProofIntakeUnavailableText,
-              keyboard ? { reply_markup: keyboard } : undefined,
+              { reply_markup: keyboard },
             );
             return;
           }
@@ -1054,6 +1069,10 @@ bot.on('message', async (context) => {
       context.from?.id === context.chat.id &&
       !context.from.is_bot &&
       text !== '/deposit' &&
+      !(
+        config.receiverSmsCandidateEnabled &&
+        isTelegramCbeSmsDepositStartCommand({ ...metadata, command: text })
+      ) &&
       isPotentialOnewinPaymentMaterial({
         text,
         hasMedia: 'photo' in context.message || 'document' in context.message,
@@ -1217,7 +1236,11 @@ bot.on('message', async (context) => {
           )
         ) {
           if (await onewinDiscoveryEnabled()) {
-            await context.reply(onewinSelectionGuidanceText);
+            const keyboard = await supportKeyboard();
+            await context.reply(
+              onewinSelectionGuidanceText,
+              keyboard ? { reply_markup: keyboard } : undefined,
+            );
           } else {
             await context.reply(onewinReturnGuidanceText, {
               reply_markup: await hiddenOnewinKeyboard(),
@@ -1284,12 +1307,24 @@ bot.on('message', async (context) => {
           return;
         }
       }
+      let selectedKemerbetNow = false;
       if (
-        !(await selectKemerbetForExplicitChoice(metadata, (replyText, options) =>
-          context.reply(replyText, options),
+        !(await selectKemerbetForExplicitChoice(
+          metadata,
+          (replyText, options) => context.reply(replyText, options),
+          undefined,
+          () => {
+            selectedKemerbetNow = true;
+          },
         ))
       )
         return;
+      if (selectedKemerbetNow) {
+        await replyKemerbetMenuAfterSelection((replyText, keyboard) =>
+          context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+        );
+        return;
+      }
       const methods = await loadTelegramPaymentMethods(
         config.supportContactUrl,
         config.receiverSmsCandidateEnabled,
@@ -1313,12 +1348,24 @@ bot.on('message', async (context) => {
       config.receiverSmsCandidateEnabled &&
       isTelegramCbeSmsDepositStartCommand({ ...metadata, command: text })
     ) {
+      let selectedKemerbetNow = false;
       if (
-        !(await selectKemerbetForExplicitChoice(metadata, (replyText, options) =>
-          context.reply(replyText, options),
+        !(await selectKemerbetForExplicitChoice(
+          metadata,
+          (replyText, options) => context.reply(replyText, options),
+          undefined,
+          () => {
+            selectedKemerbetNow = true;
+          },
         ))
       )
         return;
+      if (selectedKemerbetNow) {
+        await replyKemerbetMenuAfterSelection((replyText, keyboard) =>
+          context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+        );
+        return;
+      }
       const action = reduceTelegramSavedCbeSmsDestinationAction(metadata);
       if (action)
         await deliverPlayerAction(action, (replyText, keyboard) =>
@@ -1863,12 +1910,28 @@ if (playerActions.enabled) {
     if (guidedDepositStart) {
       // The old KemerBet Deposit button is an explicit choice of KemerBet.
       // The signed selector preserves any earlier 1win payment independently.
+      let selectedKemerbetNow = false;
+      let previousOnewinPaymentPending = false;
       if (
-        !(await selectKemerbetForExplicitChoice(callbackMetadata, (replyText, options) =>
-          context.reply(replyText, options),
+        !(await selectKemerbetForExplicitChoice(
+          callbackMetadata,
+          (replyText, options) => context.reply(replyText, options),
+          undefined,
+          (result) => {
+            selectedKemerbetNow = true;
+            previousOnewinPaymentPending = String(result.state) === 'selected_with_pending_onewin';
+          },
         ))
       )
         return;
+      if (selectedKemerbetNow) {
+        await replyKemerbetMenuAfterSelection(
+          (replyText, keyboard) =>
+            context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+          previousOnewinPaymentPending,
+        );
+        return;
+      }
       const methods = await loadTelegramPaymentMethods(
         config.supportContactUrl,
         config.receiverSmsCandidateEnabled,
@@ -1914,13 +1977,26 @@ if (playerActions.enabled) {
       }
       return;
     }
-    if (
-      action.kind === 'player_registration_callback' &&
-      !(await selectKemerbetForExplicitChoice(callbackMetadata, (replyText, options) =>
-        context.reply(replyText, options),
-      ))
-    )
-      return;
+    if (action.kind === 'player_registration_callback') {
+      let selectedKemerbetNow = false;
+      if (
+        !(await selectKemerbetForExplicitChoice(
+          callbackMetadata,
+          (replyText, options) => context.reply(replyText, options),
+          undefined,
+          () => {
+            selectedKemerbetNow = true;
+          },
+        ))
+      )
+        return;
+      if (selectedKemerbetNow) {
+        await replyKemerbetMenuAfterSelection((replyText, keyboard) =>
+          context.reply(replyText, keyboard ? { reply_markup: keyboard } : undefined),
+        );
+        return;
+      }
+    }
     await deliverPlayerAction(action, (replyText, keyboard) =>
       context.reply(replyText, replyOptions(keyboard, replyText)),
     );
